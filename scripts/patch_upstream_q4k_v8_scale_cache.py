@@ -37,7 +37,7 @@ cpu_src = root / "ggml/src/ggml-cpu/ggml-cpu.c"
 source = cpu_src.read_text()
 prep_marker = "void ggml_cpu_init(void)"
 prep_fn = r"""
-void ggml_cpu_q4k_scale_cache_prepare(const struct ggml_tensor * weights, struct ggml_tensor * cache) {
+GGML_BACKEND_API void ggml_cpu_q4k_scale_cache_prepare(const struct ggml_tensor * weights, struct ggml_tensor * cache) {
     GGML_ASSERT(weights != NULL && cache != NULL);
     GGML_ASSERT(weights->type == GGML_TYPE_Q4_K);
     GGML_ASSERT(cache->type == GGML_TYPE_I8);
