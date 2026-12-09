@@ -1,0 +1,96 @@
+#include "qwen35_session.h"
+
+#include "qwen35_linear.h"
+#include "qwen35_ops.h"
+#include "qwen35_q4k_projection.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace ronin::qwen35 {
+namespace {
+constexpr std::size_t kHidden = 2560;
+constexpr std::size_t kVocab = 248320;
+constexpr float kRmsEpsilon = 1e-6f;
+}
+
+void Qwen35Session::reset() {
+    for (auto& state : recurrent_states_) state.reset();
+    for (auto& state : attention_states_) state.reset();
+    tokens_seen_ = 0;
+}
+
+bool Qwen35Session::forward_token(const Qwen35Model& model, std::uint32_t token_id,
+                                  std::vector<float>& logits,
+                                  std::size_t max_context, bool force_scalar,
+                                  std::string* error) {
+    auto fail = [&](const std::string& message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (!model.ready()) return fail("Qwen3.5 model registry is not ready");
+    if (token_id >= kVocab) return fail("Qwen3.5 token ID is outside vocabulary");
+    const auto* embeddings = model.find_tensor("token_embd.weight");
+    const auto* output_norm = model.find_tensor("output_norm.weight");
+    if (!embeddings || embeddings->ggml_type != 12 ||
+        embeddings->dimensions.size() != 2 ||
+        embeddings->dimensions[0] != kHidden ||
+        embeddings->dimensions[1] != kVocab)
+        return fail("Qwen3.5 tied embedding matrix has unexpected Q4_K shape");
+    if (!output_norm || output_norm->ggml_type != 0 ||
+        output_norm->dimensions.size() != 1 ||
+        output_norm->dimensions[0] != kHidden ||
+        output_norm->bytes != kHidden * sizeof(float))
+        return fail("Qwen3.5 final output norm is missing or malformed");
+
+    std::vector<float> hidden(kHidden);
+    std::vector<float> next_hidden(kHidden);
+    if (!q4k_dequantize_row_f32(*embeddings, token_id, hidden.data(), error))
+        return false;
+
+    std::size_t recurrent_index = 0;
+    std::size_t attention_index = 0;
+    for (std::size_t layer = 0; layer < 32; ++layer) {
+        bool ok = false;
+        if ((layer + 1) % 4 == 0) {
+            ok = full_attention_layer_step_f32(
+                model, layer, attention_states_[attention_index], hidden.data(),
+                next_hidden.data(), max_context, force_scalar, error);
+            ++attention_index;
+        } else {
+            ok = recurrent_layer_step_f32(
+                model, layer, recurrent_states_[recurrent_index], hidden.data(),
+                next_hidden.data(), force_scalar, error);
+            ++recurrent_index;
+        }
+        if (!ok) return false;
+        hidden.swap(next_hidden);
+    }
+    if (recurrent_index != recurrent_states_.size() ||
+        attention_index != attention_states_.size())
+        return fail("Qwen3.5 hybrid layer dispatch count mismatch");
+
+    std::vector<float> normalized(kHidden);
+    if (!rms_norm_f32(hidden.data(),
+                      reinterpret_cast<const float*>(output_norm->data),
+                      normalized.data(), kHidden, kRmsEpsilon))
+        return fail("Qwen3.5 final RMSNorm failed");
+
+    logits.resize(kVocab);
+    if (!linear_f32(*embeddings, normalized.data(), logits.data(),
+                    force_scalar, error))
+        return false;
+    for (float value : logits) {
+        if (!std::isfinite(value))
+            return fail("Qwen3.5 output head produced a non-finite logit");
+    }
+    ++tokens_seen_;
+    if (error) error->clear();
+    return true;
+}
+
+} // namespace ronin::qwen35
