@@ -90,9 +90,9 @@ Record commit and dirty state; CPU/ISA/core/RAM; OS/compiler/flags; selected dis
 - Q4_K × Q8_K: AVX2 6.62× and AVX-512 VNNI 6.89× over the project's scalar microbenchmark on Intel Xeon 6975P-C.
 - VNNI is only 1.04× faster than AVX2 in that Q4_K test.
 - Independent canonical GGML arithmetic parity passed on 10,000 deterministic randomized valid block pairs (Actions run 48299588931).
-- A three-runner Q4_K multi-row matrix (Actions run 48304407580) covered 16 KiB, 256 KiB, 8 MiB, 64 MiB and 512 MiB working sets, with 4/16/64 output rows: 45 measured cases across AMD EPYC 9V45 (32 MiB L3), AMD EPYC 9V74 (32 MiB L3) and Intel Xeon 6975P-C (480 MiB L3). Scalar, AVX2 and shared-activation parity/checksums matched in every case.
-- On the 512 MiB set (actual 540–545 MB), shared activation was 1.023–1.215× faster across all nine host/row combinations (about 2.3–17.7% lower median ns/output block). At 64 MiB the range was 0.897–1.117×; small L1 cases were noisy and one 64-row case regressed substantially. The result is cache/CPU/shape-dependent, not a universal win.
-- These remain kernel-level measurements, not end-to-end model speed or a comparison against llama.cpp's optimized kernel. The 512 MiB set exceeds the observed LLCs, including the 480 MiB Xeon LLC, but only narrowly on that host.
+- The three-replica Q4_K multi-row matrix (Actions run 48304689059) covered 16 KiB, 256 KiB, 8 MiB, 64 MiB and 512 MiB working sets at 4/16/64 output rows. All 45 cases passed scalar/AVX2/shared-activation parity with matching checksums on two AMD EPYC 9V74 runners (32 MiB L3) and one Intel Xeon 6973P-C (480 MiB L3).
+- The shared-activation path improved all 16- and 64-row cases on all three replicas. Speedup ranges were 1.066–1.228× for 16 rows and 1.008–1.150× for 64 rows. Four rows had two small regressions on the Intel runner (8 MiB and 512 MiB); its overall range was 0.973–1.111×. The 64 MiB set fits the Intel LLC but exceeds the AMD LLC; 512 MiB exceeds all observed LLCs.
+- The 16/64-row cases repeatedly invoke the existing four-row primitive; they are not dedicated 16/64-row kernels. This is promising evidence for batching the four-row primitive, not a universal dispatch win. It remains a kernel microbenchmark, not end-to-end model speed or a comparison against llama.cpp.
 - Remaining gates: sanitizers and edge cases, same-host comparison against the pinned llama.cpp kernel, then minimal GGUF/operator integration and logits parity.
 
 ### Scope boundary
@@ -186,9 +186,9 @@ Registrar commit y estado dirty; CPU/ISA/núcleos/RAM; SO/compilador/flags; ruta
 - Q4_0 AVX2: 2,53× frente al microbenchmark escalar del proyecto en AMD EPYC 7763.
 - Q4_K × Q8_K: AVX2 6,62× y AVX-512 VNNI 6,89× frente al microbenchmark escalar del proyecto en Intel Xeon 6975P-C.
 - Paridad independiente con la aritmética genérica GGML: PASS en 10.000 pares de bloques aleatorios (run 48299588931).
-- La matriz GEMV Q4_K de tres runners (Actions run 48304407580) cubrió working sets de 16 KiB, 256 KiB, 8 MiB, 64 MiB y 512 MiB, con 4/16/64 filas: 45 casos en AMD EPYC 9V45 (L3 32 MiB), AMD EPYC 9V74 (L3 32 MiB) e Intel Xeon 6975P-C (L3 480 MiB). La paridad y los checksums escalar/AVX2/activaciones compartidas coincidieron en todos los casos.
-- En el conjunto de 512 MiB (540–545 MB reales), compartir activaciones fue 1,023–1,215× más rápido en las nueve combinaciones de host/filas (aprox. 2,3–17,7% menos ns/bloque de salida). En 64 MiB el rango fue 0,897–1,117×; los casos L1 pequeños tienen ruido y un caso de 64 filas regresó de forma notable. Depende de CPU, caché y forma: no es una victoria universal.
-- Siguen siendo mediciones de kernel, no velocidad integral de modelos ni comparación contra el kernel optimizado de llama.cpp. Los 512 MiB superan las LLC observadas, incluida la LLC de 480 MiB del Xeon, aunque por poco en ese host.
+- La matriz GEMV Q4_K de tres réplicas (Actions run 48304689059) cubrió working sets de 16 KiB, 256 KiB, 8 MiB, 64 MiB y 512 MiB con 4/16/64 filas. Los 45 casos pasaron paridad escalar/AVX2/activaciones compartidas y checksums en dos runners AMD EPYC 9V74 (L3 32 MiB) y un Intel Xeon 6973P-C (L3 480 MiB).
+- La ruta compartida mejoró todos los casos de 16 y 64 filas en las tres réplicas. Rangos: 1,066–1,228× para 16 filas y 1,008–1,150× para 64 filas. Con cuatro filas hubo dos pequeñas regresiones en Intel (8 MiB y 512 MiB); el rango total fue 0,973–1,111×. Los 64 MiB caben en la LLC Intel pero superan la AMD; 512 MiB supera todas las LLC observadas.
+- Los casos de 16/64 filas reutilizan repetidamente el primitivo existente de cuatro filas; no son kernels dedicados de 16/64 filas. Es una señal prometedora para agrupar el primitivo de cuatro filas, no una política universal de dispatch. Sigue siendo un microbenchmark de kernel, no velocidad integral de modelos ni comparación contra llama.cpp.
 - Siguientes puertas: sanitizers y casos límite, comparación en el mismo host contra el kernel llama.cpp fijado, e integración GGUF/operadores con paridad de logits.
 
 ### Límites del proyecto
