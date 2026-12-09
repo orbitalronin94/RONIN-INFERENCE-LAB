@@ -7,6 +7,7 @@
 #include "q4_k_layout.h"
 #include "ggml-cpu/quants.h"
 #include "ggml-quants.h"
+#include "ggml-cpu.h"
 
 #include <algorithm>
 #include <array>
@@ -234,6 +235,10 @@ int main() {
               << " ggml q8[0]=" << static_cast<int>(p.ggml_activations[0].qs[0])
               << " custom bs0=" << p.activations[0].bsums[0]
               << " ggml bs0=" << p.ggml_activations[0].bsums[0] << '\\n';
+    float ggml_half_value = -1.0f;
+    ggml_cpu_fp16_to_fp32(&p.ggml_row_major[0].d, &ggml_half_value, 1);
+    std::cerr << "debug half custom=" << fp16_to_fp32(p.row_major[0].d)
+              << " ggml_api=" << ggml_half_value << '\\n';
     float ggml_one_block = 123.0f;
     ggml_vec_dot_q4_K_q8_K_generic(
         256, &ggml_one_block, sizeof(float), p.ggml_row_major.data(),
