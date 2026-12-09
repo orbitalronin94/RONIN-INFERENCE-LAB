@@ -69,7 +69,9 @@ The old Ronin GGUF reader, model registry and Qwen3.5 session remain useful as i
 - No recurring or self-triggering benchmark loops.
 
 **M1 — Establish the upstream control build**
-- Start from the pinned upstream commit and build its normal CPU CLI/server using a fixed Release profile.
+- Run the manual-only `.github/workflows/bootstrap-upstream-base.yml` to import the complete pinned upstream history into a new branch named `ronin-upstream-base`, rooted at the exact upstream commit. This does not touch Ronin `main` or the research branch.
+- Verify the created branch head equals `756aea708a097e27c1aa437c4f1a2059c592ab8a`; only then create the Ronin development branch from that upstream base.
+- Build the normal CPU CLI/server using a fixed Release profile.
 - Record compiler, flags, CPU model, available ISA, logical/physical cores, memory and exact upstream SHA.
 - Confirm that the pinned source supports the target Qwen3.5-4B GGUF and its tokenizer/template path.
 - Keep this build pristine and immutable for the paired experiment.
