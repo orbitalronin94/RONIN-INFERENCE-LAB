@@ -113,14 +113,25 @@ replacement = """void ggml_vec_dot_q4_K_q8_K(int n, float * GGML_RESTRICT s, siz
     assert(n % QK_K == 0);
 #if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
     if (nrc == 1) {
-        __builtin_cpu_init();
-        if (__builtin_cpu_supports("avx2") &&
-            __builtin_cpu_supports("avx512f") &&
-            __builtin_cpu_supports("avx512bw") &&
-            __builtin_cpu_supports("avx512dq") &&
-            __builtin_cpu_supports("avx512vl") &&
-            __builtin_cpu_supports("avx512vnni") &&
-            __builtin_cpu_supports("fma")) {
+        // Cache CPU feature detection: this dot function is called once per row.
+        static int vnni_state = 0; // 0=unknown, 1=unavailable, 2=available
+        int state = __atomic_load_n(&vnni_state, __ATOMIC_ACQUIRE);
+        if (state == 0) {
+            __builtin_cpu_init();
+            const int detected =
+                __builtin_cpu_supports("avx2") &&
+                __builtin_cpu_supports("avx512f") &&
+                __builtin_cpu_supports("avx512bw") &&
+                __builtin_cpu_supports("avx512dq") &&
+                __builtin_cpu_supports("avx512vl") &&
+                __builtin_cpu_supports("avx512vnni") &&
+                __builtin_cpu_supports("fma");
+            int expected = 0;
+            __atomic_compare_exchange_n(&vnni_state, &expected,
+                detected ? 2 : 1, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+            state = __atomic_load_n(&vnni_state, __ATOMIC_ACQUIRE);
+        }
+        if (state == 2) {
             *s = ggml_vec_dot_q4_K_q8_K_vnni(n, vx, vy);
             return;
         }
