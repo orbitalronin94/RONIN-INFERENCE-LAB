@@ -52,10 +52,20 @@ def parse_rate(output, label):
 
 
 def sanitize_model_output(raw):
-    """Drop the entire tail from the first reasoning marker before persistence."""
-    patterns = [r"(?is)\\[Start thinking\\]", r"(?is)<think>", r"(?is)<\\|thinking\\|>"]
-    positions = [m.start() for pattern in patterns if (m := re.search(pattern, raw))]
-    return raw[:min(positions)] if positions else raw
+    """Remove private reasoning traces before any artifact or dataset write."""
+    text = raw
+    pairs = (("[Start thinking]", "[End thinking]"), ("<think>", "</think>"), ("<|thinking|>", "<|/thinking|>"))
+    for opening, closing in pairs:
+        if opening in text:
+            before, after = text.split(opening, 1)
+            if closing in after:
+                text = before + after.split(closing, 1)[1]
+            else:
+                text = before
+    lower = text.lower()
+    if "thinking process:" in lower:
+        text = text[:lower.index("thinking process:")]
+    return text
 
 def extract_response(raw, prompt):
     """Separate assistant text from the CLI banner, echoed prompt and timing footer."""
