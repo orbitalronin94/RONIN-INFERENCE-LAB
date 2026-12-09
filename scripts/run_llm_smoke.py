@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+"""Legacy per-prompt llama-cli runner; retained for manual diagnostics only.
+The persistent llama-server workflow is the full-model benchmark path.
+"""
 """Run a reproducible CPU smoke benchmark; preserve raw model outputs."""
 import argparse
 import hashlib
