@@ -5,6 +5,7 @@
 #define main ronin_embedded_microbench_main
 #include "q4_k_vnni.cpp"
 #undef main
+#include "q4_k_layout.h"
 
 #include <cstring>
 #include <limits>
@@ -54,6 +55,24 @@ static float ggml_reference_one(const BlockQ4K& x, const BlockQ8K& y) {
 }
 
 int main() {
+    // Verify the reusable layout transform and its inverse independently.
+    std::vector<BlockQ4K> layout_source(12), layout_packed, layout_roundtrip;
+    std::mt19937 layout_rng(0xB10C);
+    for (auto& block : layout_source) {
+        block.d = static_cast<std::uint16_t>(layout_rng());
+        block.dmin = static_cast<std::uint16_t>(layout_rng());
+        for (auto& v : block.scales) v = static_cast<std::uint8_t>(layout_rng());
+        for (auto& v : block.qs) v = static_cast<std::uint8_t>(layout_rng());
+    }
+    if (!pack_q4k_row_major_to_block_major(layout_source, 4, 3, layout_packed) ||
+        !unpack_q4k_block_major_to_row_major(layout_packed, 4, 3, layout_roundtrip) ||
+        std::memcmp(layout_source.data(), layout_roundtrip.data(),
+                    layout_source.size() * sizeof(BlockQ4K)) != 0 ||
+        pack_q4k_row_major_to_block_major(layout_source, 5, 3, layout_packed)) {
+        std::cerr << "Q4_K layout transform round-trip/shape validation failed\\n";
+        return 7;
+    }
+
     // Exercise dispatch ordering without invoking unsupported instructions.
     if (select_q4k_dot(CpuFeatures{false, false}) != dot_q4k_q8k_scalar ||
         std::strcmp(selected_q4k_backend(CpuFeatures{false, false}), "scalar") != 0) {
