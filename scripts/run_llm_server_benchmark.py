@@ -352,6 +352,9 @@ def main():
                 process.kill()
                 process.wait(timeout=10)
 
+    manifest["server_startup_seconds"] = manifest.get("server_startup_seconds")
+    (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
     with (output / "responses.jsonl").open("w", encoding="utf-8") as stream:
         for row in responses:
             stream.write(json.dumps(row, ensure_ascii=False) + "\n")
