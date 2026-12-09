@@ -1,7 +1,7 @@
 #include "qwen35_ffn.h"
 
 #include "qwen35_ops.h"
-#include "qwen35_q4k_projection.h"
+#include "qwen35_linear.h"
 
 #include <cstddef>
 #include <vector>
@@ -59,15 +59,15 @@ bool ffn_block_f32(const gguf::TensorView& post_attention_norm,
                       reinterpret_cast<const float*>(post_attention_norm.data),
                       normalized.data(), hidden, 1e-6f))
         return fail("Qwen3.5 FFN RMSNorm failed");
-    if (!q4k_gemv_f32(gate_weights, normalized.data(), gate.data(),
+    if (!linear_f32(gate_weights, normalized.data(), gate.data(),
                       force_scalar, error))
         return false;
-    if (!q4k_gemv_f32(up_weights, normalized.data(), up.data(),
+    if (!linear_f32(up_weights, normalized.data(), up.data(),
                       force_scalar, error))
         return false;
     if (!swiglu_f32(gate.data(), up.data(), activated.data(), intermediate))
         return fail("Qwen3.5 FFN SwiGLU failed");
-    if (!q4k_gemv_f32(down_weights, activated.data(), projected.data(),
+    if (!linear_f32(down_weights, activated.data(), projected.data(),
                       force_scalar, error))
         return false;
 
