@@ -163,6 +163,10 @@ def main():
         for row in outputs:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
+    def optional_mean(key):
+        values = [r[key] for r in outputs if r[key] is not None]
+        return round(sum(values) / len(values), 3) if values else None
+
     summary = {
         "schema_version": 1,
         "status": "completed" if all(r["exit_code"] == 0 for r in outputs) else "partial",
@@ -179,14 +183,8 @@ def main():
             }
             for r in bench_rows
         ],
-        "mean_prefill_tokens_per_second": (
-            sum(r["prefill_tokens_per_second"] for r in outputs if r["prefill_tokens_per_second"] is not None)
-            / max(1, sum(r["prefill_tokens_per_second"] is not None for r in outputs))
-        ),
-        "mean_decode_tokens_per_second": (
-            sum(r["decode_tokens_per_second"] for r in outputs if r["decode_tokens_per_second"] is not None)
-            / max(1, sum(r["decode_tokens_per_second"] is not None for r in outputs))
-        ),
+        "mean_prefill_tokens_per_second": optional_mean("prefill_tokens_per_second"),
+        "mean_decode_tokens_per_second": optional_mean("decode_tokens_per_second"),
         "note": "Pilot smoke only. Raw outputs include evaluator references for artifact review; references were never sent to the model. No automated quality score is claimed.",
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
