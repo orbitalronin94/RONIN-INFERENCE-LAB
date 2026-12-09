@@ -79,6 +79,45 @@ static std::vector<float> run_block_major_selected(
     return out;
 }
 
+template <Q4KDotFn Kernel>
+static std::vector<float> run_row_major_direct(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int row = 0; row < kRows; ++row)
+        for (int block = 0; block < kBlocks; ++block)
+            out[row] += Kernel(p.row_major[static_cast<std::size_t>(row) * kBlocks + block],
+                               p.activations[block]);
+    return out;
+}
+
+template <Q4KDotFn Kernel>
+static std::vector<float> run_block_major_direct(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int block = 0; block < kBlocks; ++block)
+        for (int row = 0; row < kRows; ++row)
+            out[row] += Kernel(p.block_major[static_cast<std::size_t>(block) * kRows + row],
+                               p.activations[block]);
+    return out;
+}
+
+// Resolve ISA/function-pointer dispatch once per projection rather than for every block.
+static std::vector<float> run_row_major_hoisted(
+    const Projection& p, Q4KDotFn kernel) {
+#if defined(RONIN_X86_TARGETS)
+    if (kernel == dot_q4k_q8k_vnni) return run_row_major_direct<dot_q4k_q8k_vnni>(p);
+    if (kernel == dot_q4k_q8k_avx2) return run_row_major_direct<dot_q4k_q8k_avx2>(p);
+#endif
+    return run_row_major_direct<dot_q4k_q8k_scalar>(p);
+}
+
+static std::vector<float> run_block_major_hoisted(
+    const Projection& p, Q4KDotFn kernel) {
+#if defined(RONIN_X86_TARGETS)
+    if (kernel == dot_q4k_q8k_vnni) return run_block_major_direct<dot_q4k_q8k_vnni>(p);
+    if (kernel == dot_q4k_q8k_avx2) return run_block_major_direct<dot_q4k_q8k_avx2>(p);
+#endif
+    return run_block_major_direct<dot_q4k_q8k_scalar>(p);
+}
+
 static std::vector<float> run_row_major_avx2(const Projection& p) {
     std::vector<float> out(kRows, 0.0f);
     for (int row = 0; row < kRows; ++row)
@@ -118,6 +157,41 @@ static std::vector<float> run_block_major_shared(
         }
     }
     return out;
+}
+
+template <Q4K4RowFn Kernel>
+static std::vector<float> run_block_major_shared_direct(
+    const Projection& p, const std::array<BlockQ8K, kBlocks>& activations,
+    int tile_rows, bool skip_exact_zero_blocks) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int b = 0; b < kBlocks; ++b) {
+        if (skip_exact_zero_blocks && activations[b].d == 0.0f) continue;
+        for (int tile = 0; tile < kRows; tile += tile_rows) {
+            const int tile_end = std::min(kRows, tile + tile_rows);
+            for (int row = tile; row < tile_end; row += 4) {
+                float partial[4];
+                Kernel(p.block_major.data() + static_cast<std::size_t>(b) * kRows + row,
+                       activations[b], partial);
+                for (int lane = 0; lane < 4; ++lane) out[row + lane] += partial[lane];
+            }
+        }
+    }
+    return out;
+}
+
+static std::vector<float> run_block_major_shared_hoisted(
+    const Projection& p, const std::array<BlockQ8K, kBlocks>& activations,
+    int tile_rows, bool skip_exact_zero_blocks, Q4K4RowFn kernel) {
+#if defined(RONIN_X86_TARGETS)
+    if (kernel == dot_q4k_q8k_vnni_4row)
+        return run_block_major_shared_direct<dot_q4k_q8k_vnni_4row>(
+            p, activations, tile_rows, skip_exact_zero_blocks);
+    if (kernel == dot_q4k_q8k_avx2_4row)
+        return run_block_major_shared_direct<dot_q4k_q8k_avx2_4row>(
+            p, activations, tile_rows, skip_exact_zero_blocks);
+#endif
+    return run_block_major_shared_direct<dot_q4k_q8k_scalar_4row>(
+        p, activations, tile_rows, skip_exact_zero_blocks);
 }
 
 static std::vector<float> run_block_major_shared_vnni(
@@ -191,9 +265,12 @@ int main() {
               << selected_q4k_4row_backend(features) << "\\n";
     const auto row_major_selected = run_row_major_selected(p, selected_kernel);
     const auto block_major_selected = run_block_major_selected(p, selected_kernel);
+    const auto row_major_hoisted = run_row_major_hoisted(p, selected_kernel);
+    const auto block_major_hoisted = run_block_major_hoisted(p, selected_kernel);
     const auto row_major = run_row_major_avx2(p);
     const auto block_individual = run_block_major_individual(p);
     if (!same(scalar, row_major_selected) || !same(scalar, block_major_selected) ||
+        !same(scalar, row_major_hoisted) || !same(scalar, block_major_hoisted) ||
         !same(scalar, row_major) || !same(scalar, block_individual)) {
         std::cerr << "projection scalar/AVX2 layout parity failure\n";
         return 2;
@@ -216,16 +293,22 @@ int main() {
     std::cout << "Q4K_projection," << kRows << "," << kK << "," << kBlocks << ","
               << matrix_bytes << "," << matrix_bytes * 2 << "," << kMeasuredReps << "\n";
     std::cout << "variant,tile_rows,pack_ms,median_ns_per_output_block,p90_ns_per_output_block,checksum\n";
-    measure("row_major_selected_dispatch", kRows, 0.0,
+    measure("row_major_selected_dispatch_indirect", kRows, 0.0,
             [&] { return run_row_major_selected(p, selected_kernel); });
-    measure("block_major_individual_selected_dispatch", kRows, pack_ms,
+    measure("row_major_selected_dispatch_hoisted", kRows, 0.0,
+            [&] { return run_row_major_hoisted(p, selected_kernel); });
+    measure("block_major_selected_dispatch_indirect", kRows, pack_ms,
             [&] { return run_block_major_selected(p, selected_kernel); });
+    measure("block_major_selected_dispatch_hoisted", kRows, pack_ms,
+            [&] { return run_block_major_hoisted(p, selected_kernel); });
     measure("row_major_avx2", kRows, 0.0, [&] { return run_row_major_avx2(p); });
     measure("block_major_individual_avx2", kRows, pack_ms,
             [&] { return run_block_major_individual(p); });
     for (int tile : {64, 128, 256, 512, 1024, 4096})
-        measure("block_major_shared_avx2_4row", tile, pack_ms,
+        measure("block_major_shared_4row_indirect_dispatch", tile, pack_ms,
                 [&] { return run_block_major_shared(p, p.activations, tile, false, selected_four_row_kernel); });
+        measure("block_major_shared_4row_hoisted_dispatch", tile, pack_ms,
+                [&] { return run_block_major_shared_hoisted(p, p.activations, tile, false, selected_four_row_kernel); });
     if (features.avx512_vnni) {
         for (int tile : {64, 128, 256, 512, 1024, 4096})
             measure("block_major_shared_vnni_4row", tile, pack_ms,
