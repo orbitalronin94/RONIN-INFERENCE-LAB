@@ -69,11 +69,13 @@ The updated workflow [run 48417847204](https://github.com/orbitalronin94/RONIN-I
 
 Median speedup: **1.073×**. All checksums matched. This increases confidence in the synthetic microkernel result, but it does not resolve the separate real-GGUF parity failure recorded below. The independent random-block test's tolerance is 0.5% relative; it must not be mistaken for real-tensor or full-model validation.
 
-## Real-GGUF validation: correctness gate currently fails
+## Real-GGUF validation: first attempts invalidated by harness initialization
 
-The first real-weight Qwen3.5 projection attempt [run 48415965972](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48415965972) successfully built the pinned GGML libraries and compiled the new harness on all three runners, but V7 failed output parity on the selected real tensor `blk.20.ffn_down.weight` (maximum absolute error 2.74774). No timing result from this run is valid; the harness stopped before measuring. This is a correctness failure, not evidence that V7 is faster or slower on the real tensor.
+The first real-weight Qwen3.5 attempts (runs [48415965972](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48415965972) and [48419644209](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48419644209)) reported an apparent V7 parity failure on `blk.20.ffn_down.weight`. Debugging showed the standalone harness had not called `ggml_cpu_init()`. Upstream GGML's Q4_K kernels use CPU FP16 lookup tables initialized there; without initialization, upstream returned zero while V7 and the independent scalar oracle returned 2.74774. Those runs are invalid and do **not** establish a V7 correctness failure or a speed result.
 
-The harness now also compares upstream x86 against upstream generic and emits first-row/scale diagnostics. The independent Q4_K reference test has been extended to exercise V7 on FP16 edge cases, and its dispatch expectation now reflects the speed-only decision to keep AVX2 selected instead of the slower VNNI candidate. The next run must resolve the parity failure before any real-weight speed claim or runtime integration.
+The harness now calls `ggml_cpu_init()` before invoking upstream kernels and compares upstream x86, upstream generic, an independent scalar row oracle and V7. Run [48420237579](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48420237579) is the corrected real-weight diagnostic. Until it completes and passes parity, no real-weight speed claim or runtime integration is allowed.
+
+The independent Q4_K reference test also exercises V7 on 10,000 random blocks and FP16 edge cases; it passed on all three runners at the documented 0.5% numerical tolerance. The dispatch test now keeps AVX2 selected instead of the slower VNNI candidate.
 
 ## Speed-only promotion rule
 
