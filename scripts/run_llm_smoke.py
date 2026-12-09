@@ -174,7 +174,7 @@ def main():
                "-t", str(args.threads),
                "--temp", "0", "--seed", "424242",
                "--no-display-prompt", "--simple-io", "--conversation", "--single-turn"]
-        cmd.extend(["-cnv", "-st", "--reasoning", "off", "--reasoning-budget", "0"])
+        cmd.extend(["-st", "--reasoning", "off", "--reasoning-budget", "0"])
         code, raw, diagnostics, elapsed = run_cli(cmd, timeout=900)
         safe_raw = sanitize_model_output(raw)
         response_text = extract_response(safe_raw, prompt)
