@@ -62,7 +62,7 @@ jobs:
           fi
           echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
           stat -c 'model_bytes=%s' "models/$MODEL_FILE" | tee artifacts/model-size.txt
-          printf 'model_repo=%s\\nmodel_revision=%s\\nmodel_file=%s\\nmodel_sha256=%s\\n' \
+          printf 'model_repo=%s\nmodel_revision=%s\nmodel_file=%s\nmodel_sha256=%s\n' \
             "$MODEL_REPO" "$MODEL_REVISION" "$MODEL_FILE" "$MODEL_SHA256" > artifacts/model-pins.txt
 
       - name: Save pinned model cache
