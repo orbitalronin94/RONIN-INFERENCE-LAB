@@ -263,14 +263,14 @@ bool benchmark_tensor(const ronin::gguf::TensorView& view,
     const double up_p90 = percentile(upstream_samples, 0.9);
     const double v7_p90 = percentile(v7_samples, 0.9);
     const double ratio = up_med / v7_med;
-    const double extra_bytes = prepared.size() * sizeof(BlockQ4KPrepared) - view.bytes;
+    const double sidecar_bytes = prepared.size() * sizeof(BlockQ4KPrepared);
+    const double sidecar_over_source = sidecar_bytes / static_cast<double>(view.bytes);
     const double break_even = ratio > 1.0
         ? prepare_ms / (up_med - v7_med) : 0.0;
 
     std::cout << '"' << info.name << '"' << ','
               << rows << ',' << k << ',' << blocks << ',' << view.bytes << ','
-              << prepared.size() * sizeof(BlockQ4KPrepared) << ','
-              << extra_bytes << ',' << std::fixed << std::setprecision(6)
+              << sidecar_bytes << ',' << sidecar_over_source << ',' << std::fixed << std::setprecision(6)
               << prepare_ms << ',' << up_med << ',' << v7_med << ','
               << ratio << ',' << up_p90 << ',' << v7_p90 << ','
               << max_abs << ',' << max_rel << ',' << rms_rel << ',' << p99_abs << ','
@@ -335,7 +335,7 @@ int main(int argc, char** argv) {
     }
     if (candidates.size() > kMaxTensors) candidates.resize(kMaxTensors);
 
-    std::cout << "tensor,rows,K,blocks_per_row,source_bytes,prepared_bytes,extra_bytes,"
+    std::cout << "tensor,rows,K,blocks_per_row,source_bytes,prepared_sidecar_bytes,sidecar_over_source_ratio,"
                  "prepare_ms,upstream_median_ms,v7_median_ms,warm_speedup,"
                  "upstream_p90_ms,v7_p90_ms,max_abs_error,max_rel_error,rms_rel_error,p99_abs_error,"
                  "upstream_checksum,v7_checksum,break_even_calls,repetitions\n";
