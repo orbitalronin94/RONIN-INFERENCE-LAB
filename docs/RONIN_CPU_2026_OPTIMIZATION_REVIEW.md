@@ -117,3 +117,22 @@ On the same run's Intel Xeon 6975P-C runner (4 logical CPUs), three-repeat hot-c
 - Both paths produced the same checksum. This repeats the direction of the earlier AMD EPYC 7763 result, but remains a small hot-cache benchmark; it is not evidence of a 12.5% end-to-end tokens/s gain.
 
 The four-row kernel remains experimental pending broader working-set tests (L1/L2/LLC/streaming), more independent runner executions, sanitizers and a minimal GGUF/logits-parity integration. No kernel is promoted based on this result alone.
+
+
+### Second independent working-set matrix (run 48304689059)
+
+A second three-runner matrix was executed after stabilizing small-set timings to a minimum of 65,536 output blocks per measurement. Each case used one warmup and three timed repetitions. Hosts: two AMD EPYC 9V74 runners (32 MiB L3) and one Intel Xeon 6973P-C runner (480 MiB L3). All 45 cases passed scalar/AVX2/shared parity with matching checksums.
+
+Speedup is individual-call latency divided by shared-kernel latency; values above 1 are faster:
+
+| Working set | 4 rows | 16 rows | 64 rows |
+|---|---:|---:|---:|
+| 16 KiB | 1.036–1.074× | 1.066–1.087× | 1.049–1.062× |
+| 256 KiB | 1.016–1.065× | 1.024–1.073× | 1.036–1.069× |
+| 8 MiB | 0.976–1.064× | 1.026–1.127× | 1.008–1.128× |
+| 64 MiB | 1.055–1.111× | 1.075–1.142× | 1.040–1.072× |
+| 512 MiB | 0.973–1.055× | 1.067–1.228× | 1.053–1.150× |
+
+In this sample, the 16- and 64-row workloads were faster in all three replicas across every working set. Four rows had small regressions on the Intel Xeon 6973P-C at 8 MiB and 512 MiB. The largest gains appeared with 16/64 rows at 512 MiB. The 64 MiB set fits inside the Intel's 480 MiB L3 but exceeds the AMD hosts' 32 MiB L3; 512 MiB exceeds all observed L3 sizes.
+
+The 16/64-row cases repeatedly invoke the existing four-row primitive; they are not dedicated 16/64-row kernels. This run supports further investigation of batched use, not a universal dispatch rule. Combined with the earlier Xeon 8573C and AMD 9V45 results, the optimization remains CPU-SKU- and working-set-dependent. It is still a kernel microbenchmark, not model tokens/s.
