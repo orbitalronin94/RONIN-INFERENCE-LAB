@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -60,7 +61,9 @@ bool Qwen35Session::forward_token(const Qwen35Model& model, std::uint32_t token_
         layer_inputs->clear();
         layer_inputs->reserve(32 * kHidden);
     }
-    const auto layers_start = std::chrono::steady_clock::now();
+    const bool profile_enabled = std::getenv("RONIN_PROFILE") != nullptr;
+    const auto layers_start = profile_enabled ? std::chrono::steady_clock::now()
+                                               : std::chrono::steady_clock::time_point{};
     std::size_t recurrent_index = 0;
     std::size_t attention_index = 0;
     for (std::size_t layer = 0; layer < 32; ++layer) {
@@ -85,8 +88,9 @@ bool Qwen35Session::forward_token(const Qwen35Model& model, std::uint32_t token_
         attention_index != attention_states_.size())
         return fail("Qwen3.5 hybrid layer dispatch count mismatch");
 
-    const double layers_ms = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - layers_start).count();
+    const double layers_ms = profile_enabled
+        ? std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - layers_start).count() : 0.0;
     std::vector<float> normalized(kHidden);
     if (!rms_norm_f32(hidden.data(),
                       reinterpret_cast<const float*>(output_norm->data),
@@ -96,7 +100,8 @@ bool Qwen35Session::forward_token(const Qwen35Model& model, std::uint32_t token_
     if (final_hidden) *final_hidden = normalized;
 
     logits.resize(kVocab);
-    const auto output_start = std::chrono::steady_clock::now();
+    const auto output_start = profile_enabled ? std::chrono::steady_clock::now()
+                                               : std::chrono::steady_clock::time_point{};
     if (!linear_f32(*embeddings, normalized.data(), logits.data(),
                     force_scalar, error))
         return false;
