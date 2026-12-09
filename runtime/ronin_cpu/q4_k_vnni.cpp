@@ -310,9 +310,10 @@ static float dot_q4k_q8k_vnni_row(
         unpacked[1] = (unpacked[2] & kmask2) |
                       (((unpacked[0] >> 6) & kmask3) << 4);
         unpacked[2] = upper;
+        unpacked[0] &= kmask1;
 
         const __m256i scales_and_mins = _mm256_cvtepu8_epi16(
-            _mm_set_epi32(unpacked[3], unpacked[2], unpacked[1], unpacked[0] & kmask1));
+            _mm_set_epi32(unpacked[3], unpacked[2], unpacked[1], unpacked[0]));
         const std::uint8_t* scales =
             reinterpret_cast<const std::uint8_t*>(&unpacked[0]);
 
