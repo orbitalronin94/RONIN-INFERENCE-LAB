@@ -34,7 +34,6 @@ permissions:
 env:
   LLAMA_CPP_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
   MODEL_FILTER: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.model || 'qwen3.5-4b-instruct' }}
-  MODEL_CACHE_REVISION: 8d43d97
   LLAMA_BUILD_PROFILE: native-server-bench-v1
 
 concurrency:
@@ -146,13 +145,6 @@ jobs:
         with:
           path: .runtime/llama.cpp
           key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ env.LLAMA_BUILD_PROFILE }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}-${{ steps.toolchain.outputs.cpu_model }}-${{ steps.toolchain.outputs.isa_hash }}
-      - name: Restore pinned Qwen3.5 GGUF cache
-        id: model-cache
-        if: env.MODEL_FILTER == 'qwen3.5-4b-instruct'
-        uses: actions/cache/restore@v4
-        with:
-          path: models
-          key: ${{ runner.os }}-ronin-model-qwen3.5-4b-instruct-${{ env.MODEL_CACHE_REVISION }}
       - name: Run each complete model on the same host, loading it once
         env:
           RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
@@ -222,12 +214,6 @@ jobs:
           cat "$status_file"
           exit "$failed"
 
-      - name: Save verified Qwen3.5 GGUF cache
-        if: always() && env.MODEL_FILTER == 'qwen3.5-4b-instruct' && steps.model-cache.outputs.cache-hit != 'true' && hashFiles('models/*.gguf.sha256') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: models
-          key: ${{ runner.os }}-ronin-model-qwen3.5-4b-instruct-${{ env.MODEL_CACHE_REVISION }}
       - name: Write immutable preparation manifest
         if: always()
         env:
