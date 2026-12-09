@@ -23,11 +23,12 @@ engines:
     formats: [Q4_0-kernel-prototype]
     build: "C++17 Release; runtime-dispatched scalar/AVX2 prototype; not a complete GGUF runtime"
   - id: ik_llama.cpp
-    repo: https://github.com/ik_llama/ik_llama.cpp
+    repo: https://github.com/ikawrakow/ik_llama.cpp
+    revision: 6b7f59784e9c434fe80d82c50116e4a3ab9b76e3
     class: cpp-fork
     priority: primary
     formats: [GGUF]
-    build: "Release; CPU-only; record CMake flags"
+    build: "Release; GGML_NATIVE=ON; GGML_CUDA=OFF; llama-server + llama-bench; CPU-only"
   - id: mistral.rs
     repo: https://github.com/EricLBuehler/mistral.rs
     class: rust
