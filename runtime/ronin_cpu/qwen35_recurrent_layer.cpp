@@ -259,14 +259,16 @@ bool recurrent_layer_step_f32(const Qwen35Model& model, std::size_t layer_index,
     if (!ffn_block_f32(*post_norm, *ffn_gate, *ffn_up, *ffn_down,
                        attention_residual.data(), output, force_scalar, error))
         return false;
-    const double ffn_ms = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - ffn_start).count();
-    std::cerr << "recurrent_profile layer=" << layer_index
-              << " projections_ms=" << projections_ms
-              << " recurrence_ms=" << recurrence_ms
-              << " ssm_norm_gate_ms=" << ssm_norm_gate_ms
-              << " ssm_projection_ms=" << ssm_projection_ms
-              << " ffn_ms=" << ffn_ms << '\n';
+    if (profile_enabled) {
+        const double ffn_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - ffn_start).count();
+        std::cerr << "recurrent_profile layer=" << layer_index
+                  << " projections_ms=" << projections_ms
+                  << " recurrence_ms=" << recurrence_ms
+                  << " ssm_norm_gate_ms=" << ssm_norm_gate_ms
+                  << " ssm_projection_ms=" << ssm_projection_ms
+                  << " ffn_ms=" << ffn_ms << '\n';
+    }
     if (error) error->clear();
     return true;
 }
