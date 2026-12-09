@@ -31,7 +31,7 @@ env:
 
 concurrency:
   group: ronin-qwen35-reference-parity-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   compare:
