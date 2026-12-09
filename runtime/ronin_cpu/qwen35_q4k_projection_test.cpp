@@ -48,7 +48,7 @@ int main() {
             std::cerr << "Q4_K GEMV produced non-finite output\n";
             return 2;
         }
-        const double tolerance = 5e-3 * std::max(1.0, std::fabs(reference[i]));
+        const double tolerance = 5e-3 * std::max(1.0, std::fabs(static_cast<double>(reference[i])));
         if (std::fabs(static_cast<double>(value) - reference[i]) > tolerance) {
             std::cerr << "AVX2/scalar Q4_K parity failed at row " << i << '\n';
             return 3;
