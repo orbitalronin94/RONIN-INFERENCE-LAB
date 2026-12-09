@@ -93,7 +93,7 @@ jobs:
             --holdout benchmarks/text-holdout-50.jsonl \
             --threads "$RONIN_THREADS" \
             --max-items 0 \
-            --max-new-tokens 96 \
+            --max-new-tokens 256 \
             --output artifacts/llm-smoke
 
       - name: Upload benchmark evidence
