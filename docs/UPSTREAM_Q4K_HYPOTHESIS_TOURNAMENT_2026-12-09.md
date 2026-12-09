@@ -91,6 +91,28 @@ Maximum absolute error was about (2\times10^{-6}); RMS relative error rounded to
 
 This is now a valid real-weight projection win, but still one CPU runner and deterministic synthetic Q8_K activations. It does not include actual model activations, GGML graph scheduling, cache lookup/lifetime, prefill/decode mix or end-to-end tokens/s. Next gate: repeat the real-weight A/B on three runners, then prototype a model-owned bounded prepared cache and run paired full-model A/B. No runtime patch is promoted yet.
 
+## Three-runner real-GGUF repeat: nine wins
+
+The three-runner repeat [run 48420739479](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48420739479) passed parity and beat upstream on all nine real-tensor comparisons (three tensors × three runners). The model weights were real Qwen3.5 Q4_K GGUF bytes; Q8_K activations remained deterministic synthetic inputs.
+
+| Runner | Tensor | Warm speedup | Prep |
+|---|---|---:|---:|
+| EPYC 9V74 (1) | `blk.20.ffn_down` | **1.289×** | 3.84 ms |
+| EPYC 9V74 (1) | `blk.23.ffn_up` | **1.063×** | 3.32 ms |
+| EPYC 9V74 (1) | `blk.23.ffn_gate` | **1.076×** | 3.36 ms |
+| EPYC 9V74 (2) | `blk.20.ffn_down` | **1.147×** | 3.36 ms |
+| EPYC 9V74 (2) | `blk.23.ffn_up` | **1.067×** | 3.00 ms |
+| EPYC 9V74 (2) | `blk.23.ffn_gate` | **1.069×** | 3.16 ms |
+| EPYC 7763 | `blk.20.ffn_down` | **1.059×** | 3.73 ms |
+| EPYC 7763 | `blk.23.ffn_up` | **1.026×** | 3.07 ms |
+| EPYC 7763 | `blk.23.ffn_gate` | **1.048×** | 3.01 ms |
+
+Median across all nine comparisons: **1.067×**; range **1.026×–1.289×**. By tensor, the three-runner median speedups were 1.147× (ffn_down), 1.063× (ffn_up) and 1.069× (ffn_gate). Maximum absolute error remained about 1e-6–2e-6, and checksums matched to reported precision. Break-even after preparation ranged from about 25 to 90 invocations.
+
+**Memory note:** the raw artifact has a legacy `extra_bytes` column that reports only `prepared_bytes - source_bytes`. It is not incremental allocation. The actual prepared sidecar is **13,639,680 bytes per tensor**, while the original mapped source is 13,271,040 bytes. Use `prepared_bytes` as the sidecar allocation. The benchmark source has been corrected for future runs.
+
+This is strong real-weight projection evidence across two CPU families, but it is still not an end-to-end llama.cpp result: activations are synthetic and the full model graph/cache/scheduler are not included. Next: benchmark a scale-only sidecar to reduce memory, then integrate only the winning representation behind the upstream GGML operation and measure paired full-model tokens/s, latency and RSS.
+
 ## Memory accounting correction and next optimization
 
 The table above reports the **full sidecar allocation**, not a net difference. For each real tensor the original mapped bytes are 13,271,040 and the prepared sidecar is 13,639,680 bytes. The earlier 368,640-byte value was only the difference between these sizes and understated incremental memory by a factor of about 37. The same correction applies to the synthetic +262,144-byte figure: the sidecar is 9,699,328 bytes, not 262,144 bytes.
