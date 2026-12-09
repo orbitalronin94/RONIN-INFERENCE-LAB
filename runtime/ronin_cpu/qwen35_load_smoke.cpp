@@ -1,5 +1,6 @@
 #include "qwen35_model.h"
 #include "qwen35_ffn.h"
+#include "qwen35_recurrent_layer.h"
 #include "qwen35_q4k_projection.h"
 
 #include <algorithm>
@@ -191,6 +192,156 @@ int main(int argc, char** argv) {
               << "real_qwen35_ffn_repetitions=" << ffn_repetitions << '\n'
               << "real_qwen35_ffn_scalar_auto_parity=PASS\n"
               << "real_qwen35_ffn=PASS\n";
+    std::vector<float> layer_input_0(ffn_hidden);
+    std::vector<float> layer_input_1(ffn_hidden);
+    std::vector<float> layer_auto_output(ffn_hidden);
+    std::vector<float> layer_scalar_output(ffn_hidden);
+    for (std::size_t i = 0; i < ffn_hidden; ++i) {
+        layer_input_0[i] = std::sin(static_cast<float>(i) * 0.0017f);
+        layer_input_1[i] = std::cos(static_cast<float>(i) * 0.0023f);
+    }
+
+    ronin::qwen35::Qwen35RecurrentState layer_auto_state;
+    ronin::qwen35::Qwen35RecurrentState layer_scalar_state;
+    const float* sequence_inputs[] = {layer_input_0.data(), layer_input_1.data()};
+    for (std::size_t token = 0; token < 2; ++token) {
+        if (!ronin::qwen35::recurrent_layer_step_f32(
+                model, 0, layer_auto_state, sequence_inputs[token],
+                layer_auto_output.data(), false, &error) ||
+            !ronin::qwen35::recurrent_layer_step_f32(
+                model, 0, layer_scalar_state, sequence_inputs[token],
+                layer_scalar_output.data(), true, &error)) {
+            std::cerr << "real Qwen3.5 recurrent layer step failed: " << error << '\n';
+            return 20;
+        }
+        for (std::size_t i = 0; i < ffn_hidden; ++i) {
+            if (!std::isfinite(layer_auto_output[i]) ||
+                !std::isfinite(layer_scalar_output[i])) {
+                std::cerr << "recurrent layer produced non-finite output\n";
+                return 21;
+            }
+            const double tolerance = 8e-3 *
+                std::max(1.0, std::fabs(static_cast<double>(layer_scalar_output[i])));
+            if (std::fabs(static_cast<double>(layer_auto_output[i]) -
+                          layer_scalar_output[i]) > tolerance) {
+                std::cerr << "recurrent layer scalar/automatic parity failed at token "
+                          << token << " row " << i << '\n';
+                return 22;
+            }
+        }
+    }
+
+    constexpr std::size_t layer_repetitions = 3;
+    std::array<double, layer_repetitions> layer_auto_samples{};
+    std::array<double, layer_repetitions> layer_scalar_samples{};
+    auto run_layer_once = [&](bool force_scalar,
+                              ronin::qwen35::Qwen35RecurrentState& recurrent_state,
+                              double& elapsed_ms) {
+        recurrent_state.reset();
+        const auto start = std::chrono::steady_clock::now();
+        const bool ok = ronin::qwen35::recurrent_layer_step_f32(
+            model, 0, recurrent_state, layer_input_0.data(),
+            layer_auto_output.data(), force_scalar, &error);
+        elapsed_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+        return ok;
+    };
+    for (std::size_t rep = 0; rep < layer_repetitions; ++rep) {
+        if (!run_layer_once(false, layer_auto_state, layer_auto_samples[rep]) ||
+            !run_layer_once(true, layer_scalar_state, layer_scalar_samples[rep])) {
+            std::cerr << "Qwen3.5 recurrent layer benchmark failed: " << error << '\n';
+            return 23;
+        }
+    }
+    std::sort(layer_auto_samples.begin(), layer_auto_samples.end());
+    std::sort(layer_scalar_samples.begin(), layer_scalar_samples.end());
+    const double layer_auto_median = layer_auto_samples[layer_repetitions / 2];
+    const double layer_scalar_median = layer_scalar_samples[layer_repetitions / 2];
+    const double layer_speedup = layer_auto_median > 0.0
+        ? layer_scalar_median / layer_auto_median : 0.0;
+    double layer_checksum = 0.0;
+    for (std::size_t i = 0; i < layer_auto_output.size(); ++i)
+        layer_checksum += layer_auto_output[i] * (1.0 + (i % 13) * 0.001);
+
+    std::cout << "real_qwen35_recurrent_layer_checksum=" << layer_checksum << '\n'
+              << std::fixed << std::setprecision(4)
+              << "real_qwen35_recurrent_layer_auto_median_ms=" << layer_auto_median << '\n'
+              << "real_qwen35_recurrent_layer_scalar_median_ms=" << layer_scalar_median << '\n'
+              << "real_qwen35_recurrent_layer_scalar_over_auto_speedup=" << layer_speedup << '\n'
+              << "real_qwen35_recurrent_layer_repetitions=" << layer_repetitions << '\n'
+              << "real_qwen35_recurrent_layer_stateful_parity=PASS\n"
+              << "real_qwen35_recurrent_layer=PASS\n";
+    std::vector<float> layer_input_0(ffn_hidden);
+    std::vector<float> layer_input_1(ffn_hidden);
+    std::vector<float> layer_auto_output(ffn_hidden);
+    std::vector<float> layer_scalar_output(ffn_hidden);
+    for (std::size_t i = 0; i < ffn_hidden; ++i) {
+        layer_input_0[i] = std::sin(static_cast<float>(i) * 0.0017f);
+        layer_input_1[i] = std::cos(static_cast<float>(i) * 0.0023f);
+    }
+
+    ronin::qwen35::Qwen35RecurrentState layer_auto_state;
+    ronin::qwen35::Qwen35RecurrentState layer_scalar_state;
+    const float* sequence_inputs[] = {layer_input_0.data(), layer_input_1.data()};
+    for (std::size_t token = 0; token < 2; ++token) {
+        if (!ronin::qwen35::recurrent_layer_step_f32(
+                model, 0, layer_auto_state, sequence_inputs[token],
+                layer_auto_output.data(), false, &error) ||
+            !ronin::qwen35::recurrent_layer_step_f32(
+                model, 0, layer_scalar_state, sequence_inputs[token],
+                layer_scalar_output.data(), true, &error)) {
+            std::cerr << "real Qwen3.5 recurrent layer step failed: " << error << '\n';
+            return 20;
+        }
+        for (std::size_t i = 0; i < ffn_hidden; ++i) {
+            if (!std::isfinite(layer_auto_output[i]) ||
+                !std::isfinite(layer_scalar_output[i])) {
+                std::cerr << "recurrent layer produced non-finite output\n";
+                return 21;
+            }
+            const double tolerance = 8e-3 *
+                std::max(1.0, std::fabs(static_cast<double>(layer_scalar_output[i])));
+            if (std::fabs(static_cast<double>(layer_auto_output[i]) -
+                          layer_scalar_output[i]) > tolerance) {
+                std::cerr << "recurrent layer scalar/automatic parity failed at token "
+                          << token << " row " << i << '\n';
+                return 22;
+            }
+        }
+    }
+
+    constexpr std::size_t layer_repetitions = 3;
+    std::array<double, layer_repetitions> layer_auto_samples{};
+    std::array<double, layer_repetitions> layer_scalar_samples{};
+    auto run_layer_once = [&](bool force_scalar,
+                              ronin::qwen35::Qwen35RecurrentState& recurrent_state,
+                              double& elapsed_ms) {
+        recurrent_state.reset();
+        const auto start = std::chrono::steady_clock::now();
+        const bool ok = ronin::qwen35::recurrent_layer_step_f32(
+            model, 0, recurrent_state, layer_input_0.data(),
+            layer_auto_output.data(), force_scalar, &error);
+        elapsed_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+        return ok;
+    };
+    for (std::size_t rep = 0; rep < layer_repetitions; ++rep) {
+        if (!run_layer_once(false, layer_auto_state, layer_auto_samples[rep]) ||
+            !run_layer_once(true, layer_scalar_state, layer_scalar_samples[rep])) {
+            std::cerr << "Qwen3.5 recurrent layer benchmark failed: " << error << '\n';
+            return 23;
+        }
+    }
+    std::sort(layer_auto_samples.begin(), layer_auto_samples.end());
+    std::sort(layer_scalar_samples.begin(), layer_scalar_samples.end());
+    const double layer_auto_median = layer_auto_samples[layer_repetitions / 2];
+    const double layer_scalar_median = layer_scalar_samples[layer_repetitions / 2];
+    const double layer_speedup = layer_auto_median > 0.0
+        ? layer_scalar_median / layer_auto_median : 0.0;
+    double layer_checksum = 0.0;
+    for (std::size_t i = 0; i < layer_auto_output.size(); ++i)
+        layer_checksum += layer_auto_output[i] * (1.0 + (i % 13) * 0.001);
+
     std::cout << "tensor_inventory_begin\n";
     for (const auto& descriptor : model.gguf_file().tensors) {
         std::cout << "tensor=" << descriptor.name
