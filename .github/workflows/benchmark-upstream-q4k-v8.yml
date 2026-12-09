@@ -1,0 +1,192 @@
+name: Upstream Q4_K V8 scale-cache — paired full-model A/B
+
+on:
+  workflow_dispatch:
+    inputs:
+      repeats:
+        description: Paired llama-bench repetitions per build
+        required: true
+        default: "5"
+        type: choice
+        options: ["3", "5"]
+      holdout_items:
+        description: Full deterministic holdout prompts (must be 50 for acceptance)
+        required: true
+        default: "50"
+        type: choice
+        options: ["50"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-upstream-q4k-v8-\${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+
+jobs:
+  paired-ab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Download exact Ronin patch and benchmark harness snapshot
+        env:
+          SOURCE_REF: \${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ronin-source"
+          curl --fail --location --retry 4 "https://codeload.github.com/$GITHUB_REPOSITORY/tar.gz/$SOURCE_REF" -o "$RUNNER_TEMP/ronin-source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/ronin-source.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/ronin-source"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git python3
+
+      - name: Record CPU, ISA and toolchain
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/bench
+          lscpu | tee artifacts/lscpu.txt
+          free -h | tee artifacts/memory.txt
+          git --version | tee artifacts/git-version.txt
+          cmake --version | head -n1 | tee artifacts/cmake-version.txt
+          c++ --version | head -n1 | tee artifacts/compiler-version.txt
+          grep -m1 -E '^flags[[:space:]]*:' /proc/cpuinfo | tee artifacts/cpu-flags.txt
+
+      - name: Restore pinned Qwen3.5 model
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/\${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-\${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify pinned Qwen3.5 model
+        run: |
+          set -euo pipefail
+          mkdir -p models
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+              -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+          stat --printf='model_bytes=%s\n' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+
+      - name: Save verified model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/\${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-\${{ env.MODEL_SHA256 }}
+
+      - name: Fetch pinned upstream and create pristine/patched worktrees
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-upstream"
+          git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/llama-upstream" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          git -C "$RUNNER_TEMP/llama-upstream" worktree add --detach "$RUNNER_TEMP/llama-baseline" "$UPSTREAM_COMMIT"
+          git -C "$RUNNER_TEMP/llama-upstream" worktree add --detach "$RUNNER_TEMP/llama-v8" "$UPSTREAM_COMMIT"
+          python3 "$RUNNER_TEMP/ronin-source/scripts/patch_upstream_q4k_v8_scale_cache.py" "$RUNNER_TEMP/llama-v8"
+          git -C "$RUNNER_TEMP/llama-v8" diff --check
+          git -C "$RUNNER_TEMP/llama-v8" diff > artifacts/bench/q4k-v8-scale-cache.patch
+          test -s artifacts/bench/q4k-v8-scale-cache.patch
+          git -C "$RUNNER_TEMP/llama-v8" diff --stat | tee artifacts/bench/q4k-v8-diff-stat.txt
+          printf 'upstream_commit=%s\nmodel_sha256=%s\n' "$UPSTREAM_COMMIT" "$MODEL_SHA256" | tee artifacts/pins.txt
+
+      - name: Build pristine upstream llama-bench and llama-server
+        run: |
+          set -euo pipefail
+          cmake -S "$RUNNER_TEMP/llama-baseline" -B "$RUNNER_TEMP/llama-baseline/build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=ON \
+            -DLLAMA_BUILD_SERVER=ON
+          cmake --build "$RUNNER_TEMP/llama-baseline/build" --config Release \
+            --target llama-bench llama-server -j4
+          test -x "$RUNNER_TEMP/llama-baseline/build/bin/llama-bench"
+          test -x "$RUNNER_TEMP/llama-baseline/build/bin/llama-server"
+
+      - name: Build V8 scale-cache patched llama-bench and llama-server
+        run: |
+          set -euo pipefail
+          cmake -S "$RUNNER_TEMP/llama-v8" -B "$RUNNER_TEMP/llama-v8/build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=ON \
+            -DLLAMA_BUILD_SERVER=ON
+          cmake --build "$RUNNER_TEMP/llama-v8/build" --config Release \
+            --target llama-bench llama-server -j4
+          test -x "$RUNNER_TEMP/llama-v8/build/bin/llama-bench"
+          test -x "$RUNNER_TEMP/llama-v8/build/bin/llama-server"
+
+      - name: Run three paired full-model llama-bench comparisons
+        env:
+          REPEATS: \${{ github.event.inputs.repeats || '5' }}
+        run: |
+          set -euo pipefail
+          baseline="$RUNNER_TEMP/llama-baseline/build/bin/llama-bench"
+          candidate="$RUNNER_TEMP/llama-v8/build/bin/llama-bench"
+          model="models/$MODEL_FILE"
+          for pair in 1 2 3; do
+            if (( pair % 2 == 1 )); then order="baseline v8"; else order="v8 baseline"; fi
+            for variant in $order; do
+              if [[ "$variant" == baseline ]]; then bin="$baseline"; else bin="$candidate"; fi
+              echo "pair=$pair variant=$variant repeats=$REPEATS"
+              "$bin" -m "$model" -p 512 -n 128 -t 4 -r "$REPEATS" -o json \
+                2>&1 | tee "artifacts/bench/pair$pair-$variant.json"
+            done
+          done
+
+      - name: Run complete 50-prompt deterministic holdout on both builds
+        env:
+          HOLDOUT_ITEMS: \${{ github.event.inputs.holdout_items || '50' }}
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/ronin-source/scripts/run_llm_server_benchmark.py" \
+            --model "models/$MODEL_FILE" \
+            --llama-server "$RUNNER_TEMP/llama-baseline/build/bin/llama-server" \
+            --llama-bench "$RUNNER_TEMP/llama-baseline/build/bin/llama-bench" \
+            --holdout "$RUNNER_TEMP/ronin-source/benchmarks/text-holdout-50.jsonl" \
+            --threads 4 --max-items "$HOLDOUT_ITEMS" --max-new-tokens 256 \
+            --context-size 2048 --bench-prompt-tokens 512 \
+            --bench-generation-tokens 128 --bench-repetitions 3 \
+            --output artifacts/holdout-baseline
+          python3 "$RUNNER_TEMP/ronin-source/scripts/run_llm_server_benchmark.py" \
+            --model "models/$MODEL_FILE" \
+            --llama-server "$RUNNER_TEMP/llama-v8/build/bin/llama-server" \
+            --llama-bench "$RUNNER_TEMP/llama-v8/build/bin/llama-bench" \
+            --holdout "$RUNNER_TEMP/ronin-source/benchmarks/text-holdout-50.jsonl" \
+            --threads 4 --max-items "$HOLDOUT_ITEMS" --max-new-tokens 256 \
+            --context-size 2048 --bench-prompt-tokens 512 \
+            --bench-generation-tokens 128 --bench-repetitions 3 \
+            --output artifacts/holdout-v8
+
+      - name: Summarize speed, memory and exact-output gates
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ -f artifacts/bench/pair1-baseline.json && -f artifacts/bench/pair3-v8.json && \
+                -f artifacts/holdout-baseline/responses.jsonl && -f artifacts/holdout-v8/responses.jsonl && \
+                -f artifacts/holdout-baseline/summary.json && -f artifacts/holdout-v8/summary.json ]]; then
+            python3 "$RUNNER_TEMP/ronin-source/scripts/summarize_upstream_q4k_v8.py" artifacts
+            cat artifacts/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "A/B run incomplete; inspect logs and raw artifacts." | tee artifacts/summary.md
+          fi
+
+      - name: Upload complete V8 A/B evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-q4k-v8-full-model-ab-\${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
