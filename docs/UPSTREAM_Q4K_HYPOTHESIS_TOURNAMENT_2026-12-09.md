@@ -44,6 +44,23 @@ The prepared representation increases this test tensor from 9,437,184 to 9,699,3
 
 The VNNI result is particularly important: instruction-set availability does not imply a faster kernel. The current Ronin VNNI implementation is a regression against upstream and must not be dispatched.
 
+
+## Independent repeat: second three-runner tournament
+
+A second completed three-runner run [48412789821](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48412789821) repeated the same synthetic 4096×4096 projection and 31 measured repetitions per variant. V7 again beat the interleaved upstream x86 result on all three runners:
+
+| Runner | Upstream interleaved median | V7 interleaved median | Speedup |
+|---|---:|---:|---:|
+| EPYC 9V74 | 0.3049 ms | 0.2894 ms | 1.054× |
+| EPYC 7763 | 0.6516 ms | 0.6202 ms | 1.051× |
+| EPYC 9V74 | 0.4321 ms | 0.3990 ms | 1.083× |
+
+Median repeat speedup: **1.054×**. All three checksums still match. This second sample is more conservative than the first and supports a repeatable warm-kernel improvement of roughly 5–8%, not a whole-model claim. Preparation in this run was about 3.05–4.92 ms, with the same +262,144-byte prepared representation. The first and second runs therefore agree on direction, but full-model integration still needs a separate measured win.
+
+## Speed-only promotion rule
+
+No candidate is merged into the maintained llama.cpp fork unless paired complete-model inference is faster after charging preparation, cache, memory and cold-start costs. Any candidate that loses, is statistically inconclusive, or causes a material regression in prefill/decode, latency or memory is rejected. Only individually winning candidates may be combined; combinations must pass the full A/B gate again.
+
 ## Interpretation
 
 This is the first three-runner, same-host interleaved win for a Ronin Q4_K kernel directly against the pinned upstream GGML x86 implementation. The result is consistent but modest: approximately 6–10% faster warm projection latency.
