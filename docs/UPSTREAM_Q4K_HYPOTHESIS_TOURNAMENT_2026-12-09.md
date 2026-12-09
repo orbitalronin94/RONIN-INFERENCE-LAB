@@ -78,3 +78,12 @@ The separate VNNI full-model run [48411674000](https://github.com/orbitalronin94
 3. Benchmark real Qwen3.5 Q4_K tensors and charge all preparation cost to the candidate.
 4. Run paired complete-model prefill/decode, TTFT, p50/p95 and peak-RSS tests with the persistent server holdout.
 5. Promote only if full-model performance improves without output/correctness regression. Otherwise retain the kernel as a research result and do not merge it.
+
+
+## Memory interpretation and next integration hypothesis
+
+The `148-byte BlockQ4KPrepared` representation is 2.78% larger than a canonical 144-byte Q4_K block **as a representation**. The benchmark allocates this prepared representation separately from the original GGUF-backed tensor. If both remain resident, the prepared buffer duplicates almost the entire Q4_K payload; the +2.78% comparison is not the total extra RSS.
+
+The next integration experiment therefore stores only the 16 unpacked scale/min bytes per Q4_K block (11.1% of canonical Q4_K payload size) and reads `d`, `dmin` and `qs` directly from the original mmap-backed tensor. This metadata-only sidecar is a new hypothesis and has not been measured. Its integration boundary, lifetime management, risks and acceptance criteria are documented in [the prepared metadata sidecar design](UPSTREAM_Q4K_PREPARED_META_SIDECAR_2026-12-09.md).
+
+The separate VNNI full-model diagnostic [run 48411674000](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48411674000) stopped before A/B because its pristine build requested the missing `llama-cli` target. It produced no model throughput result; the VNNI kernel remains rejected on the direct kernel comparisons above.
