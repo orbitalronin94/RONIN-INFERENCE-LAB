@@ -46,6 +46,20 @@ Rank quality and speed separately. Report prefill/decode tokens/s, TTFT, total l
 3. Run `python scripts/validate_holdouts.py`.
 4. Run the repository validation workflow before changing benchmark/config contracts.
 
+## First executable CPU benchmark
+
+The repository now includes a first **pilot** workflow: [CPU LLM smoke benchmark](.github/workflows/benchmark-llm-smoke.yml). Run it from GitHub Actions → CPU LLM smoke benchmark → Run workflow, selecting 1, 2 or 4 threads.
+
+The pilot pins:
+- Runtime: [llama.cpp commit `ad10e73`](https://github.com/ggml-org/llama.cpp/commit/ad10e73).
+- Model: [Qwen2.5-0.5B-Instruct Q4_K_M](https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF), downloaded at immutable revision `21ef230` and SHA-256 verified before use.
+- Performance: `llama-bench`, 512 prompt tokens, 128 generated tokens, 3 repetitions.
+- Quality smoke: five deterministic prompts sampled across holdout categories; raw outputs and references are stored separately in the artifact, and references are never sent to the model.
+
+Artifacts include runner hardware, engine version, model hash, raw throughput output, structured benchmark JSON, raw prompt responses and a summary. This is a pipeline smoke test, **not** the complete 50-question quality tournament and not a model-quality score. The full tournament requires evaluator calibration and human scoring before rankings are published.
+
+See [CPU smoke protocol](docs/CPU_SMOKE_BENCHMARK.md) for the exact run contract and limitations.
+
 ## Repository status
 
 The repository contains benchmark specifications, candidate matrices and validation scaffolding. These are preparation artifacts, not proof that models have been benchmarked, a web app has been deployed or training has begun. Check workflow runs and linked artifacts for verified progress.
