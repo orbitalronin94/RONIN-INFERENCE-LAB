@@ -33,7 +33,7 @@ def parse_rate(output, label):
             continue
         if label == "eval time" and "prompt eval time" in line:
             continue
-        match = re.search(r"([0-9]+(?:[.][0-9]+)?)\\s*tokens per second", line, re.IGNORECASE)
+        match = re.search(r"([0-9]+(?:[.][0-9]+)?)[ ]*tokens per second", line, re.IGNORECASE)
         if match:
             return float(match.group(1))
     return None
