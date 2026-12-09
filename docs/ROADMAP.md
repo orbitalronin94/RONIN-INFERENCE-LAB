@@ -189,6 +189,7 @@ Registrar commit y estado dirty; CPU/ISA/núcleos/RAM; SO/compilador/flags; ruta
 - La matriz GEMV Q4_K de tres runners (Actions run 48304407580) cubrió working sets de 16 KiB, 256 KiB, 8 MiB, 64 MiB y 512 MiB, con 4/16/64 filas: 45 casos en AMD EPYC 9V45 (L3 32 MiB), AMD EPYC 9V74 (L3 32 MiB) e Intel Xeon 6975P-C (L3 480 MiB). La paridad y los checksums escalar/AVX2/activaciones compartidas coincidieron en todos los casos.
 - En el conjunto de 512 MiB (540–545 MB reales), compartir activaciones fue 1,023–1,215× más rápido en las nueve combinaciones de host/filas (aprox. 2,3–17,7% menos ns/bloque de salida). En 64 MiB el rango fue 0,897–1,117×; los casos L1 pequeños tienen ruido y un caso de 64 filas regresó de forma notable. Depende de CPU, caché y forma: no es una victoria universal.
 - Siguen siendo mediciones de kernel, no velocidad integral de modelos ni comparación contra el kernel optimizado de llama.cpp. Los 512 MiB superan las LLC observadas, incluida la LLC de 480 MiB del Xeon, aunque por poco en ese host.
+- Segunda matriz independiente (run 48304689059): dos AMD EPYC 9V74 y un Intel Xeon 6973P-C; 16/64 filas fueron más rápidas en las 3 réplicas para todos los working sets. Cuatro filas tuvo dos regresiones pequeñas en Intel (8 y 512 MiB). Los casos 16/64 reutilizan el primitivo de 4 filas, no kernels dedicados.
 - Siguientes puertas: sanitizers y casos límite, comparación en el mismo host contra el kernel llama.cpp fijado, e integración GGUF/operadores con paridad de logits.
 
 ### Límites del proyecto
