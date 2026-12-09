@@ -20,6 +20,9 @@
 #include <numeric>
 #include <random>
 #include <vector>
+#if defined(RONIN_X86_TARGETS)
+#include <cpuid.h>
+#endif
 
 namespace {
 constexpr int kRows = 4096;
@@ -64,6 +67,21 @@ bool check_fp16_table() {
         }
     }
     return true;
+}
+
+const char* detect_cpu_vendor() {
+#if defined(RONIN_X86_TARGETS)
+    unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
+    if (__get_cpuid(0, &eax, &ebx, &ecx, &edx)) {
+        char vendor[13]{};
+        std::memcpy(vendor, &ebx, 4);
+        std::memcpy(vendor + 4, &edx, 4);
+        std::memcpy(vendor + 8, &ecx, 4);
+        if (std::strcmp(vendor, "AuthenticAMD") == 0) return "AuthenticAMD";
+        if (std::strcmp(vendor, "GenuineIntel") == 0) return "GenuineIntel";
+    }
+#endif
+    return "unknown";
 }
 
 void fill_projection(Projection& p) {
@@ -289,6 +307,8 @@ int main() {
         return 3;
     }
     const bool has_f16c = __builtin_cpu_supports("f16c");
+    const char* vendor = detect_cpu_vendor();
+    const bool prefer_v5 = has_f16c && std::strcmp(vendor, "AuthenticAMD") == 0;
     const bool has_vnni = __builtin_cpu_supports("avx512f") &&
                           __builtin_cpu_supports("avx512bw") &&
                           __builtin_cpu_supports("avx512vl") &&
@@ -325,10 +345,12 @@ int main() {
     const bool fused_row_v2_ok = same("Ronin AVX2 vectorized-scale full-row vs GGML generic", ggml_generic, ronin_fused_row_v2);
     const bool fused_row_v3_ok = same("Ronin AVX2 FP16-table full-row vs GGML generic", ggml_generic, ronin_fused_row_v3);
     const bool fused_row_v5_ok = !has_f16c || same("Ronin AVX2 F16C+scale-shuffle full-row vs GGML generic", ggml_generic, ronin_fused_row_v5);
+    const auto& ronin_vendor_selected = prefer_v5 ? ronin_fused_row_v5 : ronin_fused_row_v3;
+    const bool vendor_selected_ok = same("Ronin AVX2 vendor-selected full-row vs GGML generic", ggml_generic, ronin_vendor_selected);
     const bool vnni_ok = !has_vnni || same("Ronin AVX-512 VNNI full-row vs GGML generic", ggml_generic, ronin_vnni);
     const bool block_ok = same("Ronin AVX2 block vs GGML generic", ggml_generic, ronin_block);
     const bool shared_ok = same("Ronin AVX2 shared4 vs GGML generic", ggml_generic, ronin_shared);
-    if (!x86_ok || !scalar_ok || !row_ok || !fused_row_ok || !fused_row_v2_ok || !fused_row_v3_ok || !fused_row_v5_ok || !vnni_ok || !block_ok || !shared_ok) {
+    if (!x86_ok || !scalar_ok || !row_ok || !fused_row_ok || !fused_row_v2_ok || !fused_row_v3_ok || !fused_row_v5_ok || !vendor_selected_ok || !vnni_ok || !block_ok || !shared_ok) {
         std::cerr << "upstream GGML / RoninCPU projection parity failed\n";
         return 2;
     }
@@ -346,6 +368,10 @@ int main() {
     measure("ronincpu_avx2_row_major_fused_full_row_v3_fp16_table", 0.0, [&] { return run_ronin_avx2_fused_row_v3_table(p); });
     if (has_f16c)
         measure("ronincpu_avx2_row_major_fused_full_row_v5_f16c_scale_shuffle", 0.0, [&] { return run_ronin_avx2_fused_row_v5_shuffle(p); });
+    measure("ronincpu_avx2_vendor_selected_fused_full_row", 0.0, [&] {
+        return prefer_v5 ? run_ronin_avx2_fused_row_v5_shuffle(p)
+                         : run_ronin_avx2_fused_row_v3_table(p);
+    });
     if (has_vnni)
         measure("ronincpu_avx512_vnni_row_major_fused_full_row", 0.0, [&] { return run_ronin_vnni_fused_row_major(p); });
     measure("ronincpu_avx2_block_major_individual", pack_ms, [&] { return run_ronin_block_major_individual(p); });
