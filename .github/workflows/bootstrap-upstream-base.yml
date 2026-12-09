@@ -14,7 +14,7 @@ env:
 jobs:
   import-upstream-base:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - name: Fetch complete upstream history and pinned source
         shell: bash
@@ -25,8 +25,25 @@ jobs:
           test "$(git -C "$RUNNER_TEMP/llama.cpp" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
           test -f "$RUNNER_TEMP/llama.cpp/LICENSE"
           grep -q "MIT License" "$RUNNER_TEMP/llama.cpp/LICENSE"
-          printf 'upstream=%s\ncommit=%s\n' "$UPSTREAM_REPOSITORY" "$UPSTREAM_COMMIT" | tee "$RUNNER_TEMP/upstream-pin.txt"
-      - name: Create upstream-based branch without touching Ronin main
+          git -C "$RUNNER_TEMP/llama.cpp" update-ref "refs/heads/$TARGET_BRANCH" "$UPSTREAM_COMMIT"
+          printf 'upstream_repository=%s\nupstream_sha1=%s\n' "$UPSTREAM_REPOSITORY" "$UPSTREAM_COMMIT" | tee "$RUNNER_TEMP/upstream-pin.txt"
+
+      - name: Translate upstream SHA-1 history into Ronin SHA-256 object format
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The upstream repository uses SHA-1 object IDs while Ronin's repo
+          # uses SHA-256. A direct git push cannot preserve those object IDs.
+          # fast-export/fast-import rewrites IDs but preserves commit ancestry,
+          # trees, blobs, authorship, timestamps and messages.
+          git init --bare --object-format=sha256 "$RUNNER_TEMP/llama-sha256.git"
+          git -C "$RUNNER_TEMP/llama.cpp" fast-export --show-original-ids "refs/heads/$TARGET_BRANCH" > "$RUNNER_TEMP/upstream-history.fi"
+          git --git-dir="$RUNNER_TEMP/llama-sha256.git" fast-import < "$RUNNER_TEMP/upstream-history.fi"
+          imported_sha="$(git --git-dir="$RUNNER_TEMP/llama-sha256.git" rev-parse "refs/heads/$TARGET_BRANCH")"
+          test "$(git --git-dir="$RUNNER_TEMP/llama-sha256.git" cat-file -t "$imported_sha")" = commit
+          printf 'upstream_sha1=%s\nronin_sha256_head=%s\n' "$UPSTREAM_COMMIT" "$imported_sha" | tee "$RUNNER_TEMP/import-map.txt"
+
+      - name: Publish the translated upstream history without overwriting an existing branch
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
@@ -34,24 +51,15 @@ jobs:
         run: |
           set -euo pipefail
           remote="https://x-access-token:$GH_TOKEN@github.com/$GH_REPOSITORY.git"
+          imported_sha="$(git --git-dir="$RUNNER_TEMP/llama-sha256.git" rev-parse "refs/heads/$TARGET_BRANCH")"
           existing="$(git ls-remote --heads "$remote" "refs/heads/$TARGET_BRANCH" | awk '{print $1}')"
-          if [[ -n "$existing" ]]; then
-            if [[ "$existing" == "$UPSTREAM_COMMIT" ]]; then
-              echo "$TARGET_BRANCH already points to the requested upstream commit."
-              exit 0
-            fi
-            echo "$TARGET_BRANCH already exists at $existing; refusing to overwrite it."
+          if [[ -z "$existing" ]]; then
+            git --git-dir="$RUNNER_TEMP/llama-sha256.git" push "$remote" "refs/heads/$TARGET_BRANCH:refs/heads/$TARGET_BRANCH"
+          elif [[ "$existing" != "$imported_sha" ]]; then
+            echo "$TARGET_BRANCH already exists at $existing, expected $imported_sha; refusing to overwrite."
             exit 2
           fi
-          git -C "$RUNNER_TEMP/llama.cpp" push "$remote" "HEAD:refs/heads/$TARGET_BRANCH"
-      - name: Verify published branch pin
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPOSITORY: ${{ github.repository }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          remote="https://x-access-token:$GH_TOKEN@github.com/$GH_REPOSITORY.git"
           actual="$(git ls-remote --heads "$remote" "refs/heads/$TARGET_BRANCH" | awk '{print $1}')"
-          test "$actual" = "$UPSTREAM_COMMIT"
-          echo "Created $TARGET_BRANCH at $actual"
+          test "$actual" = "$imported_sha"
+          cat "$RUNNER_TEMP/import-map.txt"
+          echo "Published complete translated history at $actual"

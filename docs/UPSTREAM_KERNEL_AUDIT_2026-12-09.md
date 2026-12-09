@@ -26,6 +26,17 @@
 - The more promising candidate is the Ronin prepared-scale full-row path: one real Qwen3.5 Q4_K tensor showed a 1.046–1.138× range versus upstream x86 on earlier three-runner tests, with a retained prepared copy and cold preparation cost. This remains a single-tensor result with synthetic Q8_K activations, not a model throughput win.
 - Its integration problem is now explicit: prepared weights need a lifetime-safe per-tensor cache/sidecar. Do not silently reinterpret canonical GGUF storage or make every Q4_K consumer read a private layout.
 
+## Current minimal candidate — runtime-dispatched VNNI
+
+The new experiment script `scripts/patch_upstream_q4k_vnni.py` adds a function-level AVX-512 VNNI implementation immediately beside the existing x86 Q4_K dot operation. It:
+- keeps the upstream `ggml_vec_dot_q4_K_q8_K` signature and the `nrc=1` contract;
+- does not change `type_traits_cpu.nrows`, the scheduler, row layout or quantization format;
+- caches CPU feature detection rather than checking ISA on every output row;
+- retains the upstream AVX2 implementation and generic fallback as the default on unsupported CPUs;
+- preserves the Q4_K affine minimum correction and per-block scale semantics.
+
+The implementation is a candidate only. It has not yet been compiled or benchmarked against the pinned full-model upstream build. The manual workflow `.github/workflows/benchmark-upstream-q4k-vnni.yml` is the acceptance experiment; no speedup is claimed before its artifacts exist.
+
 ## First safe patch hypothesis
 
 Add an **opt-in prepared-Q4_K CPU path** behind upstream's existing GGML Q4_K dot operation boundary. Keep canonical GGUF bytes and upstream's current AVX2 implementation as the default/fallback. Add a bounded, per-tensor prepared-scale cache only for the target projection set, then measure cache build cost, bytes, cold start and repeated decode use. No global repack by default.
