@@ -379,3 +379,18 @@ Observed:
 - Error is small in early blocks and grows through depth. At token 1, hidden-input MAE is 0 at layer 0, 0.000586 at layer 2, 0.008568 at layer 22, and 0.033778 at layer 31. At token 2, layer 31 MAE is 0.024303.
 
 Interpretation: this proves a functioning full 32-layer token-forward path and top-1 agreement for this two-token probe, **not** numerical equivalence. The layer trace makes the accumulating drift measurable; next work is to add true text-tokenized prompt/greedy-decode tests and then isolate recurrent/attention/quantized-GEMV error by intermediate activation. Do not extrapolate these two tokens to a 50-question quality result or a tokens/s win.
+
+
+## Real text prompt and autoregressive greedy decode
+
+**Actions 48391449189 — PASS**, exact Qwen3.5-4B Q4_K_M and pinned llama.cpp reference, AMD EPYC 9V74, 4 visible vCPU.
+
+The harness now tokenizes the actual text `The capital of France is` with the model's own llama.cpp vocabulary (5 prompt tokens), feeds each token through both complete 32-layer runtimes, then performs four greedy autoregressive steps. Each selected Ronin token is checked against llama.cpp before being fed back into both sessions.
+
+- All 5 prompt-token top-1 predictions matched llama.cpp.
+- All 4 generated greedy token IDs matched in sequence: `11751, 13, 198, 32`.
+- Greedy decode gate: **PASS**, 4/4 generated tokens.
+- Prompt-token logits MAE averaged **0.06073** across the 5 positions (max 0.07271).
+- Generated-step logits MAE averaged **0.06377** across the 4 steps (max 0.09518).
+
+This is the first actual text-prompt + autoregressive-generation agreement, rather than a synthetic token-ID probe. It still demonstrates top-1 agreement only, not logit parity: the MAE remains measurable and the generated text has not yet been assessed for answer quality. The next gates are Spanish/multilingual prompts, a 50-question holdout, generated-text comparison, and end-to-end decode throughput against llama.cpp on the same runner.
