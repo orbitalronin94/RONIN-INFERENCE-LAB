@@ -1,4 +1,5 @@
 name: Qwen3.5-4B two-token parity vs llama.cpp
+# Compare the full Ronin forward path with the pinned upstream CPU reference.
 
 on:
   pull_request:
