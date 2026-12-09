@@ -6,7 +6,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ROOT / "schemas" / "v1"
-names = ["job", "result", "tool-call", "evidence", "training-example"]
+names = [path.name.removesuffix(".schema.json") for path in sorted(SCHEMAS.glob("*.schema.json"))]
 loaded = {}
 for name in names:
     path = SCHEMAS / f"{name}.schema.json"
@@ -49,6 +49,12 @@ valid = {
         "review_status":"candidate"
     }
 }
+valid.update({
+    "web-search": {"kind":"search_request","query":"latest model release","limit":5,"recency_days":30,"domains":["example.org"]},
+    "web-document": {"kind":"open_result","document_id":"doc-001","requested_url":"https://example.org/a","canonical_url":"https://example.org/a","redirect_chain":[],"status_code":200,"content_type":"text/html","fetched_at_utc":"2026-12-09T10:00:00Z","response_bytes":2048,"content_sha256":"c"*64},
+    "web-extract": {"kind":"extract_result","document_id":"doc-001","title":"Example","author":None,"published_at":None,"text":"Evidence text.","headings":["Example"],"links":["https://example.org/a"],"warnings":[],"extraction_version":"static-html-v1"}
+})
+
 for name, instance in valid.items():
     errors = list(loaded[name].iter_errors(instance))
     assert not errors, f"{name} valid fixture failed: {errors[0].message}"
