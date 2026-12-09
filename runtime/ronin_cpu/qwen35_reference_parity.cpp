@@ -53,6 +53,25 @@ void print_metrics(const char* path, std::size_t token_id, const Metrics& m, std
               << " top1_match=" << (m.ronin_top1 == m.reference_top1 ? 1 : 0)
               << '\n';
 }
+
+void print_hidden_metrics(const char* path, std::uint32_t token_id,
+                          const std::vector<float>& ronin,
+                          const float* reference, std::size_t count) {
+    double max_abs = 0.0;
+    double sum_abs = 0.0;
+    double sum_sq = 0.0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const double error = std::fabs(static_cast<double>(ronin[i]) - reference[i]);
+        max_abs = std::max(max_abs, error);
+        sum_abs += error;
+        sum_sq += error * error;
+    }
+    std::cout << "hidden_path=" << path << " token_id=" << token_id
+              << " hidden_max_abs=" << max_abs
+              << " hidden_mae=" << sum_abs / static_cast<double>(count)
+              << " hidden_rmse=" << std::sqrt(sum_sq / static_cast<double>(count))
+              << '\\n';
+}
 }
 
 int main(int argc, char** argv) {
@@ -95,6 +114,7 @@ int main(int argc, char** argv) {
     context_params.n_seq_max = 1;
     context_params.n_threads = 4;
     context_params.n_threads_batch = 4;
+    context_params.embeddings = true;
     llama_context* reference_context = llama_init_from_model(reference_model, context_params);
     if (!reference_context) {
         std::cerr << "llama.cpp context initialization failed\n";
@@ -104,10 +124,11 @@ int main(int argc, char** argv) {
     }
 
     std::vector<float> ronin_logits;
+    std::vector<float> ronin_hidden;
     bool all_top1_match = true;
     for (const std::uint32_t token_id : tokens) {
         if (!ronin_session.forward_token(ronin_model, token_id, ronin_logits,
-                                          16, false, &error)) {
+                                          16, false, &error, &ronin_hidden)) {
             std::cerr << "Ronin token forward failed: " << error << '\n';
             llama_free(reference_context);
             llama_model_free(reference_model);
@@ -125,7 +146,8 @@ int main(int argc, char** argv) {
             return 8;
         }
         const float* reference_logits = llama_get_logits_ith(reference_context, -1);
-        if (!reference_logits) {
+        const float* reference_hidden = llama_get_embeddings_ith(reference_context, -1);
+        if (!reference_logits || !reference_hidden) {
             std::cerr << "llama.cpp returned null logits\n";
             llama_free(reference_context);
             llama_model_free(reference_model);
@@ -134,10 +156,13 @@ int main(int argc, char** argv) {
         }
         const Metrics automatic_metrics = compare_logits(ronin_logits, reference_logits, vocab_size);
         print_metrics("automatic", token_id, automatic_metrics, vocab_size);
+        print_hidden_metrics("automatic", token_id, ronin_hidden,
+                             reference_hidden, 2560);
 
         std::vector<float> scalar_logits;
+        std::vector<float> scalar_hidden;
         if (!ronin_scalar_session.forward_token(ronin_model, token_id, scalar_logits,
-                                                  16, true, &error)) {
+                                                  16, true, &error, &scalar_hidden)) {
             std::cerr << "Ronin scalar token forward failed: " << error << '\n';
             llama_free(reference_context);
             llama_model_free(reference_model);
@@ -146,6 +171,8 @@ int main(int argc, char** argv) {
         }
         const Metrics scalar_metrics = compare_logits(scalar_logits, reference_logits, vocab_size);
         print_metrics("scalar", token_id, scalar_metrics, vocab_size);
+        print_hidden_metrics("scalar", token_id, scalar_hidden,
+                             reference_hidden, 2560);
         all_top1_match = all_top1_match &&
             automatic_metrics.ronin_top1 == automatic_metrics.reference_top1 &&
             scalar_metrics.ronin_top1 == scalar_metrics.reference_top1;
