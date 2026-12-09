@@ -260,7 +260,15 @@ bool benchmark_tensor(const ronin::gguf::TensorView& view,
         return false;
     }
 
-    std::vector<double> upstream_samples, v7_samples;
+    double v8_max_abs = 0.0, v8_max_rel = 0.0, v8_rms_rel = 0.0, v8_p99_abs = 0.0;
+    if (!compare_outputs(generic, candidate_v8, v8_max_abs, v8_max_rel, v8_rms_rel, v8_p99_abs)) {
+        std::cerr << "V8/generic parity failure tensor=" << info.name
+                  << " max_abs=" << v8_max_abs << " max_rel=" << v8_max_rel
+                  << " rms_rel=" << v8_rms_rel << " p99_abs=" << v8_p99_abs << "\\n";
+        return false;
+    }
+
+    std::vector<double> upstream_samples, v7_samples, v8_samples;
     upstream_samples.reserve(kRepetitions);
     v7_samples.reserve(kRepetitions);
     for (int rep = 0; rep < kRepetitions; ++rep) {
