@@ -44,7 +44,7 @@ The Q4_K × Q8_K scalar, AVX2 and VNNI paths now pass an independent arithmetic 
 5. **R4 — Runtime:** CLI/API, scheduler, memory limits and diagnostics.
 6. **R5 — End-to-end:** prefill/decode tokens/s, TTFT, latency and RSS on identical workloads.
 
-See [the bilingual roadmap](docs/ROADMAP.md), [runtime architecture](docs/RONIN_CPU_RUNTIME.md), and [Q4_K benchmark report](docs/RONIN_CPU_Q4K_VNNI.md).
+See [the architecture diagram and implementation boundary](docs/ARCHITECTURE.md), [the bilingual roadmap](docs/ROADMAP.md), [runtime architecture](docs/RONIN_CPU_RUNTIME.md), and [Q4_K benchmark report](docs/RONIN_CPU_Q4K_VNNI.md).
 
 ### Repository map
 
