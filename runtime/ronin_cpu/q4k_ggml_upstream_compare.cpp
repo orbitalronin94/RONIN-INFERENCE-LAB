@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
 #include <numeric>
@@ -39,6 +40,10 @@ struct Projection {
     std::vector<BlockQ4K> row_major;
     std::vector<BlockQ4K> block_major;
     std::array<BlockQ8K, kBlocks> activations{};
+    // Separate real GGML objects avoid strict-aliasing violations when calling
+    // upstream C kernels. The byte layouts are checked above and copied exactly.
+    std::vector<block_q4_K> ggml_row_major;
+    std::array<block_q8_K, kBlocks> ggml_activations{};
 };
 
 void fill_projection(Projection& p) {
@@ -61,6 +66,11 @@ void fill_projection(Projection& p) {
             a.bsums[group] = static_cast<std::int16_t>(sum);
         }
     }
+    p.ggml_row_major.resize(p.row_major.size());
+    std::memcpy(p.ggml_row_major.data(), p.row_major.data(),
+                p.row_major.size() * sizeof(BlockQ4K));
+    std::memcpy(p.ggml_activations.data(), p.activations.data(),
+                p.activations.size() * sizeof(BlockQ8K));
 }
 
 double pack_block_major(Projection& p) {
@@ -75,10 +85,9 @@ double pack_block_major(Projection& p) {
 
 std::vector<float> run_ggml_upstream(const Projection& p) {
     std::vector<float> out(kRows, 0.0f);
-    const auto* activations = reinterpret_cast<const block_q8_K*>(p.activations.data());
+    const auto* activations = p.ggml_activations.data();
     for (int row = 0; row < kRows; ++row) {
-        const auto* weights = reinterpret_cast<const block_q4_K*>(
-            p.row_major.data() + static_cast<std::size_t>(row) * kBlocks);
+        const auto* weights = p.ggml_row_major.data() + static_cast<std::size_t>(row) * kBlocks;
         // Upstream x86 implementation requires nrc == 1 and reduces the complete K row.
         ggml_vec_dot_q4_K_q8_K(
             kK, &out[row], sizeof(float), weights, sizeof(block_q4_K),
