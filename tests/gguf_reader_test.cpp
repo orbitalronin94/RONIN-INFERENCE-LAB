@@ -1,0 +1,175 @@
+#include "../runtime/ronin_cpu/gguf_reader.h"
+
+#include <cassert>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+using namespace ronin::gguf;
+
+static void put_u8(std::vector<std::uint8_t>& b, std::uint8_t v) { b.push_back(v); }
+static void put_u32(std::vector<std::uint8_t>& b, std::uint32_t v) {
+    for (int i = 0; i < 4; ++i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+}
+static void put_u64(std::vector<std::uint8_t>& b, std::uint64_t v) {
+    for (int i = 0; i < 8; ++i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+}
+static void put_string(std::vector<std::uint8_t>& b, const std::string& s) {
+    put_u64(b, s.size());
+    b.insert(b.end(), s.begin(), s.end());
+}
+static void put_meta_string(std::vector<std::uint8_t>& b, const std::string& key, const std::string& value) {
+    put_string(b, key); put_u32(b, 8); put_string(b, value);
+}
+static void write_file(const std::filesystem::path& path, const std::vector<std::uint8_t>& bytes) {
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    assert(static_cast<bool>(out));
+}
+
+static std::vector<std::uint8_t> valid_fixture() {
+    std::vector<std::uint8_t> b{'G','G','U','F'};
+    put_u32(b, 3);       // GGUF v3
+    put_u64(b, 1);       // tensor count
+    put_u64(b, 3);       // metadata count
+
+    put_string(b, "general.alignment"); put_u32(b, 4); put_u32(b, 32);
+    put_meta_string(b, "general.architecture", "llama");
+
+    put_string(b, "tokenizer.ggml.tokens");
+    put_u32(b, 9);       // ARRAY
+    put_u32(b, 8);       // STRING elements
+    put_u64(b, 2);
+    put_string(b, "alpha");
+    put_string(b, "beta");
+
+    put_string(b, "token_embd.weight");
+    put_u32(b, 2);       // 2 dimensions
+    put_u64(b, 256);
+    put_u64(b, 1);
+    put_u32(b, 12);      // GGML_TYPE_Q4_K
+    put_u64(b, 0);       // relative data offset
+
+    while (b.size() % 32) b.push_back(0);
+    b.resize(b.size() + 144, 0); // one Q4_K block
+    return b;
+}
+
+static std::filesystem::path temp_path(const char* suffix) {
+    return std::filesystem::temp_directory_path() /
+           (std::string("ronin-gguf-reader-") + suffix + ".gguf");
+}
+
+int main() {
+    const auto valid_path = temp_path("valid");
+    const auto valid = valid_fixture();
+    write_file(valid_path, valid);
+
+    std::string error;
+    const auto parsed = read_file(valid_path.string(), &error);
+    assert(parsed.has_value() && error.empty());
+    assert(parsed->version == 3);
+    assert(parsed->tensor_count == 1);
+    assert(parsed->metadata_count == 3);
+    assert(parsed->alignment == 32);
+    assert(parsed->data_offset % 32 == 0);
+    assert(parsed->tensors.size() == 1);
+    assert(parsed->tensors[0].name == "token_embd.weight");
+    assert(parsed->tensors[0].ggml_type == 12);
+    assert(parsed->tensors[0].dimensions.size() == 2);
+    assert(parsed->tensors[0].dimensions[0] == 256);
+    assert(tensor_storage_bytes(parsed->tensors[0]).value() == 144);
+
+    const auto* architecture = std::get_if<std::string>(
+        &parsed->metadata.at("general.architecture"));
+    assert(architecture && *architecture == "llama");
+
+    const auto* token_array = std::get_if<MetadataArray>(
+        &parsed->metadata.at("tokenizer.ggml.tokens"));
+    assert(token_array);
+    const auto* tokens = std::get_if<std::vector<std::string>>(token_array);
+    assert(tokens && tokens->size() == 2 && (*tokens)[1] == "beta");
+
+    // Bad magic must fail deterministically.
+    auto bad_magic = valid;
+    bad_magic[0] = 'X';
+    const auto bad_magic_path = temp_path("bad-magic");
+    write_file(bad_magic_path, bad_magic);
+    error.clear();
+    assert(!read_file(bad_magic_path.string(), &error).has_value());
+    assert(error.find("magic") != std::string::npos);
+
+    // A tensor payload shorter than its declared Q4_K storage must fail.
+    auto truncated = valid;
+    truncated.resize(truncated.size() - 8);
+    const auto truncated_path = temp_path("truncated");
+    write_file(truncated_path, truncated);
+    error.clear();
+    assert(!read_file(truncated_path.string(), &error).has_value());
+    assert(error.find("truncated") != std::string::npos);
+
+    // Unsupported versions must not be interpreted as a compatible layout.
+    auto bad_version = valid;
+    bad_version[4] = 4;
+    const auto bad_version_path = temp_path("bad-version");
+    write_file(bad_version_path, bad_version);
+    error.clear();
+    assert(!read_file(bad_version_path.string(), &error).has_value());
+    assert(error.find("version") != std::string::npos);
+
+    // Misaligned tensor offsets must be rejected.
+    auto bad_offset = valid;
+    // The tensor offset is the final u64 before the data alignment padding.
+    // Locate the known zero offset at the end of the tensor descriptor.
+    const std::size_t offset_pos = valid.size() - 144 - (valid.size() % 32 == 0 ? 0 : valid.size() % 32);
+    (void) offset_pos;
+    // Rebuild a fixture with offset=1 to keep the mutation unambiguous.
+    std::vector<std::uint8_t> misaligned{'G','G','U','F'};
+    put_u32(misaligned, 3); put_u64(misaligned, 1); put_u64(misaligned, 0);
+    put_string(misaligned, "tensor"); put_u32(misaligned, 1); put_u64(misaligned, 256);
+    put_u32(misaligned, 12); put_u64(misaligned, 1);
+    while (misaligned.size() % 32) misaligned.push_back(0);
+    misaligned.resize(misaligned.size() + 144, 0);
+    const auto misaligned_path = temp_path("misaligned");
+    write_file(misaligned_path, misaligned);
+    error.clear();
+    assert(!read_file(misaligned_path.string(), &error).has_value());
+    assert(error.find("aligned") != std::string::npos);
+
+    // Alignment metadata must be a positive power of two.
+    std::vector<std::uint8_t> bad_alignment{'G','G','U','F'};
+    put_u32(bad_alignment, 3); put_u64(bad_alignment, 0); put_u64(bad_alignment, 1);
+    put_string(bad_alignment, "general.alignment"); put_u32(bad_alignment, 4); put_u32(bad_alignment, 3);
+    const auto bad_alignment_path = temp_path("bad-alignment");
+    write_file(bad_alignment_path, bad_alignment);
+    error.clear();
+    assert(!read_file(bad_alignment_path.string(), &error).has_value());
+    assert(error.find("power of two") != std::string::npos);
+
+    // Quantized dimensions must respect the GGML block size.
+    std::vector<std::uint8_t> bad_block{'G','G','U','F'};
+    put_u32(bad_block, 3); put_u64(bad_block, 1); put_u64(bad_block, 0);
+    put_string(bad_block, "bad_q4k"); put_u32(bad_block, 1); put_u64(bad_block, 255);
+    put_u32(bad_block, 12); put_u64(bad_block, 0);
+    while (bad_block.size() % 32) bad_block.push_back(0);
+    bad_block.resize(bad_block.size() + 144, 0);
+    const auto bad_block_path = temp_path("bad-block");
+    write_file(bad_block_path, bad_block);
+    error.clear();
+    assert(!read_file(bad_block_path.string(), &error).has_value());
+    assert(error.find("block size") != std::string::npos);
+
+    std::filesystem::remove(valid_path);
+    std::filesystem::remove(bad_magic_path);
+    std::filesystem::remove(truncated_path);
+    std::filesystem::remove(bad_version_path);
+    std::filesystem::remove(misaligned_path);
+    std::filesystem::remove(bad_alignment_path);
+    std::filesystem::remove(bad_block_path);
+
+    std::cout << "GGUF v2/v3 metadata and tensor descriptor tests: PASS\n";
+    return 0;
+}

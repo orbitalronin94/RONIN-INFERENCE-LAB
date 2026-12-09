@@ -46,6 +46,10 @@ jobs:
         run: |
           c++ -O3 -fno-tree-vectorize -std=c++17 runtime/ronin_cpu/q4_k_ggml_reference_test.cpp -o /tmp/ronin-q4k-reference-test
           /tmp/ronin-q4k-reference-test | tee artifacts/ronin-cpu/q4-k-ggml-reference-parity.txt
+      - name: Build and verify RoninCPU GGUF metadata reader
+        run: |
+          c++ -O2 -std=c++17 runtime/ronin_cpu/gguf_reader.cpp tests/gguf_reader_test.cpp -o /tmp/ronin-gguf-reader-test
+          /tmp/ronin-gguf-reader-test
       - name: Validate holdouts
         run: python scripts/validate_holdouts.py
       - name: Validate YAML matrices
