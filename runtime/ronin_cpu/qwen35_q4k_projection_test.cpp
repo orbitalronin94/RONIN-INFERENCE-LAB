@@ -1,0 +1,58 @@
+#include "qwen35_q4k_projection.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <random>
+#include <string>
+#include <vector>
+
+int main() {
+    constexpr std::size_t k = 512;
+    constexpr std::size_t rows = 8;
+    constexpr std::size_t blocks_per_row = k / 256;
+    std::mt19937 rng(0xC0FFEEu);
+    std::uniform_real_distribution<float> input_dist(-1.0f, 1.0f);
+    std::uniform_int_distribution<int> nibble_dist(0, 255);
+    std::uniform_int_distribution<int> scale_dist(0, 63);
+
+    std::vector<std::uint8_t> payload(rows * blocks_per_row * 144);
+    for (std::size_t block = 0; block < rows * blocks_per_row; ++block) {
+        auto* p = payload.data() + block * 144;
+        // Finite positive fp16 d and dmin (0x3c00 == 1.0).
+        p[0] = 0x00; p[1] = 0x3c;
+        p[2] = 0x00; p[3] = 0x3c;
+        for (int i = 0; i < 12; ++i)
+            p[4 + i] = static_cast<std::uint8_t>(scale_dist(rng));
+        for (int i = 0; i < 128; ++i)
+            p[16 + i] = static_cast<std::uint8_t>(nibble_dist(rng));
+    }
+    std::vector<float> input(k), output(rows);
+    for (float& value : input) value = input_dist(rng);
+
+    ronin::gguf::TensorView view;
+    view.data = payload.data();
+    view.bytes = payload.size();
+    view.ggml_type = 12;
+    view.dimensions = {k, rows};
+    std::string error;
+    if (!ronin::qwen35::q4k_gemv_f32(view, input.data(), output.data(), &error)) {
+        std::cerr << "Q4_K GEMV failed: " << error << '\n';
+        return 1;
+    }
+    for (float value : output) {
+        if (!std::isfinite(value)) {
+            std::cerr << "Q4_K GEMV produced non-finite output\n";
+            return 2;
+        }
+    }
+    double checksum = 0.0;
+    for (std::size_t i = 0; i < output.size(); ++i)
+        checksum += output[i] * (1.0 + static_cast<double>(i) * 0.01);
+    std::cout << "q4k_gemv_rows=" << rows << '\n'
+              << "q4k_gemv_k=" << k << '\n'
+              << "q4k_gemv_checksum=" << checksum << '\n'
+              << "q4k_projection_kernel=PASS\n";
+    return 0;
+}
