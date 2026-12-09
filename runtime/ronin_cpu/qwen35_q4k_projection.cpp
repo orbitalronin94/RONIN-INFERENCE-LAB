@@ -421,7 +421,7 @@ bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
          group_index < static_cast<std::int64_t>(row_groups); ++group_index) {
         const std::size_t first_row = static_cast<std::size_t>(group_index) * 4;
 #if defined(RONIN_Q4K_HAS_TARGETS)
-        if (use_avx2 && first_row + 3 < rows) {
+        if (use_avx2 && !use_vnni && first_row + 3 < rows) {
             const BlockQ4K* row_weights_4[] = {
                 row_weights + (first_row + 0) * blocks_per_row,
                 row_weights + (first_row + 1) * blocks_per_row,
@@ -543,7 +543,7 @@ bool q4k_gemv_multi_f32(const gguf::TensorView* const* weights,
          group_index < static_cast<std::int64_t>(row_groups); ++group_index) {
         const std::size_t first_row = static_cast<std::size_t>(group_index) * 4;
 #if defined(RONIN_Q4K_HAS_TARGETS)
-        if (use_avx2 && first_row + 3 < total_rows) {
+        if (use_avx2 && !use_vnni && first_row + 3 < total_rows) {
             const BlockQ4K* row_weights_4[4];
             float* row_outputs_4[4];
             for (std::size_t offset = 0; offset < 4; ++offset) {
