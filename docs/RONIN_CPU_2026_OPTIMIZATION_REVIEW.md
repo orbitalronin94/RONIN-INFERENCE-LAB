@@ -83,11 +83,11 @@ This tests data reuse rather than merely widening SIMD. The subsequent three-rep
 
 1. Integrate the reusable block-major packer into a model-load experiment without modifying the source GGUF; retain original tensor bytes or make the transformed cache disposable and versioned.
 2. Measure full-model pack/load time, peak RSS and steady-state decode on the same pinned Q4_K model and holdout as llama.cpp. Include the pack cost in cold-start and warm-query reports.
-3. Implement and benchmark the corresponding AVX-512 VNNI row-tile kernel; do not assume the AVX2-prepacked layout or 4-row kernel transfers unchanged to VNNI.
-4. Keep prefetch optional and disabled by default until it beats the best no-prefetch kernel on repeated large-working-set measurements across multiple CPU families.
-5. Compare the selected kernel against pinned llama.cpp on the same runner, model, threads and prompts; then add a small-core thread-count sweep.
-6. Expand real GGUF layout fixtures and test malformed dimensions, alignment, overflow and cache invalidation for packed weights.
-7. Integrate the experimental operator into a minimal GGUF execution path and require logits/token parity before any end-to-end claim.
+3. Implement and benchmark a dedicated AVX-512 VNNI four-row kernel; the current evidence compares VNNI per-row against AVX2 shared-four-row, not like-for-like multi-row kernels.
+4. Measure exact-zero Q8_K block frequency in real activations from representative layers; retain exact-only skipping unless a quality-bounded near-zero approximation is explicitly evaluated.
+5. Integrate the reusable block-major packer into a model-load experiment without modifying the source GGUF; retain original tensor bytes or make the transformed cache disposable and versioned.
+6. Measure full-model pack/load time, peak RSS and steady-state decode on the same pinned Q4_K model and holdout as llama.cpp. Include pack cost in cold-start and warm-query reports.
+7. Keep prefetch disabled by default, then compare the selected kernel against pinned llama.cpp on the same runner/model/threads/prompts and add a small-core thread-count sweep.
 
 ## Promotion gates
 
@@ -178,3 +178,21 @@ A repeat on a second three-runner matrix, **48333483862**, passed the same parit
 The repeated matrix therefore covers four distinct CPU SKUs across the two runs (EPYC 7763, EPYC 9V74, Xeon 6975P-C and Xeon 8573C), with the shared layout faster in all six runner executions. Tile 512 was stable across the second matrix; the 8573C tile-1024 p90 was noisy, so no universal tile size is selected. The reusable pack/unpack helper also passed round-trip and invalid-shape tests under the normal validation suite and ASan/UBSan in run **48333454593**.
 
 This is the strongest evidence so far for testing a prepacked block-major layout: it improved the same 4096×4096 shape on four distinct CPU SKUs, unlike the inconsistent small-block prefetch experiment. It remains a single-thread synthetic projection benchmark. The next gates are to include the transformation in a model-load path, measure aggregate model load/RSS, exercise real GGUF tensor layouts and compare end-to-end decode against pinned llama.cpp. Do not silently rewrite the user's GGUF or claim the matrix result is a model speedup.
+
+### Exact-zero Q8_K activation skipping and dispatch comparison (2026-12-09)
+
+The 4096×4096 projection benchmark now tests an exact-zero skip at the K-block loop: if a Q8_K activation block has `d == 0.0f`, the complete Q4_K × Q8_K contribution is mathematically zero and the four-row weight tile can be skipped. No thresholding or approximate pruning is used. Zero blocks are interleaved through the 16 K blocks (25% or 50%) to avoid a trivially contiguous branch pattern.
+
+Run **48334951699** passed scalar parity and completed on two AMD EPYC 7763 replicas and one AMD EPYC 9V74 replica. Across these runs, 25% exact-zero blocks reduced median time by approximately **24.6–26.1%**; 50% exact-zero blocks reduced it by approximately **49.6–50.3%**. The earlier contiguous-pattern experiment (run **48334567448**) independently showed approximately 23.5–25.1% and 43.5–51.4% reductions on EPYC 9V45, EPYC 9V74 and Xeon 6975P-C. With 0% zero blocks, the extra check was near-neutral in most samples, although one replica showed noisy overhead. Checksums matched the scalar reference for every sparsity level.
+
+This is a promising **exact sparse fast path**, not proof that real model activations contain 25–50% zero Q8_K blocks. The next measurement must inspect actual activation distributions from representative model layers. Do not extend the rule to "nearly zero" blocks without an explicit approximation/quality budget.
+
+### Runtime dispatch versus shared activation reuse
+
+The projection benchmark also invokes the selected per-block kernel through the runtime selector and reports the chosen backend. On some hosted runners it selected AVX-512 VNNI; on EPYC 7763 and some EPYC 9V74 instances it selected AVX2. This confirms that the prototype's per-kernel selector follows the features actually exposed by the runner rather than assuming a fixed ISA.
+
+On the VNNI-capable replicas in run **48334863711**, the selected VNNI per-row path was only modestly faster than the AVX2 per-row path (roughly 1–2%), while the AVX2 four-row shared-activation path was about 7–12% faster than selected VNNI per-row execution on the same projection. On the later AVX2-only replicas in run **48334951699**, the selected path fell back to AVX2 and the shared four-row path retained a smaller but positive advantage. The lesson is not "AVX2 beats VNNI"; it is that activation/weight reuse can outweigh a small per-block ISA advantage. A dedicated VNNI four-row kernel remains an open experiment.
+
+### Existing fused Q4_K arithmetic and no-dequantization property
+
+The current Q4_K × Q8_K block dot already avoids a temporary FP32/INT8 weight matrix. It extracts Q4 nibbles from the packed bytes in registers, applies per-group scales during integer accumulation, accumulates the minimum correction separately in an integer accumulator, and applies the global floating-point scales once when producing the final block result. Q8_K activations are consumed directly. This is the kernel-level fused scale/minimum path; a model-layer bias is not part of this block-dot interface and cannot honestly be claimed as fused until an output-projection operator exists.
