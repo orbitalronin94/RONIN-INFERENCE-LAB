@@ -47,7 +47,6 @@ jobs:
         env:
           SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
-          CPU_CACHE_KEY: ${{ steps.toolchain.outputs.cpu_key }}
         run: |
           curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/source.tar.gz"
           tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
@@ -87,6 +86,8 @@ jobs:
           key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}-${{ steps.toolchain.outputs.cpu_key }}
 
       - name: Fetch pinned llama.cpp only on cache miss
+        env:
+          CPU_CACHE_KEY: ${{ steps.toolchain.outputs.cpu_key }}
         run: |
           set -euo pipefail
           if git -C .runtime/llama.cpp rev-parse HEAD >/dev/null 2>&1 && \
