@@ -1,0 +1,16 @@
+#pragma once
+
+#include "gguf_reader.h"
+
+#include <string>
+
+namespace ronin::qwen35 {
+
+// Q4_K GGUF matrix [K, N] times an F32 activation vector [K].
+// The input is quantized to Q8_K once, then each output row is accumulated
+// with the full-row AVX2/FMA kernel when available (scalar fallback otherwise).
+// This is a single projection primitive, not a complete transformer layer.
+bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
+                  float* output, std::string* error = nullptr) noexcept;
+
+} // namespace ronin::qwen35
