@@ -7,11 +7,13 @@ on:
       - "runtime/ronin_cpu/q4_k_projection_bench.cpp"
       - ".github/workflows/benchmark-ronincpu-projection.yml"
       - "runtime/ronin_cpu/q4_k_vnni.cpp"
+      - "runtime/ronin_cpu/q4_k_layout.h"
   pull_request:
     paths:
       - "runtime/ronin_cpu/q4_k_projection_bench.cpp"
       - ".github/workflows/benchmark-ronincpu-projection.yml"
       - "runtime/ronin_cpu/q4_k_vnni.cpp"
+      - "runtime/ronin_cpu/q4_k_layout.h"
   workflow_dispatch:
 
 concurrency:
