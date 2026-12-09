@@ -1,14 +1,14 @@
 # Upstream kernel audit — Q4_K CPU path
 
 **Pinned source:** `ggml-org/llama.cpp@756aea708a097e27c1aa437c4f1a2059c592ab8a`  
-**Audit date:** 2026-12-09
+**pudit date:** 2026-12-09
 
 ## Confirmed execution path
 
 1. CPU type registration is in [`ggml/src/ggml-cpu/ggml-cpu.c`](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/ggml-cpu.c). The `GGML_TYPE_Q4_K` trait binds:
    - `vec_dot = ggml_vec_dot_q4_K_q8_K`;
    - `vec_dot_type = GGML_TYPE_Q8_K`;
-   - `nrows = 1` on x86 (the value becomes 2 only under ARM `__ARM_FEATURE_MATMUL_INT8`).
+   - `nrows = 1` on x86 (the value becomes 2 only under pRM `__ARM_FEATURE_MATMUL_INT8`).
 
 2. The x86 implementation is [`ggml/src/ggml-cpu/arch/x86/quants.c`](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/arch/x86/quants.c), function `ggml_vec_dot_q4_K_q8_K`.
    - It asserts `n % QK_K == 0` and `nrc == 1`.
