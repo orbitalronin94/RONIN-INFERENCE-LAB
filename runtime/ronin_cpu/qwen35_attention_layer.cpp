@@ -52,21 +52,8 @@ float sigmoid(float x) noexcept {
 // Qwen3.5 uses the split-half rotate_half convention. Only the first 64
 // dimensions of each 256-wide head are rotated for text positions.
 void apply_text_rope(float* x, std::size_t width, std::size_t position) noexcept {
-    // Qwen3.5 text MRoPE sections are [11, 11, 10] rotary pairs.
-    // GGML resets the frequency accumulator at each temporal/height/width
-    // section boundary; using one monotonically increasing RoPE index is wrong.
-    constexpr std::size_t sections[] = {11, 11, 10};
     for (std::size_t i = 0; i < kRotaryDim / 2; ++i) {
-        std::size_t local_frequency = i;
-        std::size_t section_start = 0;
-        for (const std::size_t section_width : sections) {
-            if (i < section_start + section_width) {
-                local_frequency = i - section_start;
-                break;
-            }
-            section_start += section_width;
-        }
-        const double exponent = static_cast<double>(2 * local_frequency) /
+        const double exponent = static_cast<double>(2 * i) /
                                 static_cast<double>(kRotaryDim);
         const double angle = static_cast<double>(position) *
                              std::pow(kRopeTheta, -exponent);
