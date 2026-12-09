@@ -1,3 +1,4 @@
+# Dedicated synthetic mmap/load benchmark for the Q4_K packing adapter.
 name: RoninCPU GGUF mmap-to-block-major pack benchmark
 
 on:
