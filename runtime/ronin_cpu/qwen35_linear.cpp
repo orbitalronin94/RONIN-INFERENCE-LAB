@@ -23,6 +23,29 @@ struct BlockQ8_0 {
 };
 static_assert(sizeof(BlockQ8_0) == 34, "GGML Q8_0 block layout mismatch");
 
+#if defined(RONIN_QWEN35_LINEAR_X86)
+__attribute__((target("avx2")))
+std::int32_t dot_q8_0_block_avx2(const BlockQ8_0& a,
+                                const BlockQ8_0& b) noexcept {
+    __m256i accumulator = _mm256_setzero_si256();
+    for (int half = 0; half < 2; ++half) {
+        const __m128i av = _mm_loadu_si128(
+            reinterpret_cast<const __m128i*>(a.qs + half * 16));
+        const __m128i bv = _mm_loadu_si128(
+            reinterpret_cast<const __m128i*>(b.qs + half * 16));
+        const __m256i a16 = _mm256_cvtepi8_epi16(av);
+        const __m256i b16 = _mm256_cvtepi8_epi16(bv);
+        accumulator = _mm256_add_epi32(
+            accumulator, _mm256_madd_epi16(a16, b16));
+    }
+    alignas(32) std::int32_t lanes[8];
+    _mm256_store_si256(reinterpret_cast<__m256i*>(lanes), accumulator);
+    std::int32_t sum = 0;
+    for (const std::int32_t lane : lanes) sum += lane;
+    return sum;
+}
+#endif
+
 std::uint16_t fp32_to_fp16(float value) noexcept {
     std::uint32_t bits = 0;
     std::memcpy(&bits, &value, sizeof(bits));
@@ -135,15 +158,21 @@ bool q8_0_gemv(const gguf::TensorView& weights, const float* input,
             const BlockQ8_0& w = weight_blocks[block];
             const BlockQ8_0& x = quantized_input[block];
             std::int32_t dot = 0;
-            for (std::size_t i = 0; i < 32; ++i)
-                dot += static_cast<std::int32_t>(w.qs[i]) *
-                       static_cast<std::int32_t>(x.qs[i]);
+#if defined(RONIN_QWEN35_LINEAR_X86)
+            if (use_avx2) {
+                dot = dot_q8_0_block_avx2(w, x);
+            } else
+#endif
+            {
+                for (std::size_t i = 0; i < 32; ++i)
+                    dot += static_cast<std::int32_t>(w.qs[i]) *
+                           static_cast<std::int32_t>(x.qs[i]);
+            }
             const float scale = fp16_to_fp32(w.d) * fp16_to_fp32(x.d);
             sum += scale * static_cast<float>(dot);
         }
         output[row] = sum;
     }
-    (void)use_avx2;
     if (error) error->clear();
     return true;
 }
