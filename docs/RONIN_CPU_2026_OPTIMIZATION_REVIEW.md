@@ -153,3 +153,19 @@ Raw per-replica CSVs are attached to Actions run [48331793640](https://github.co
 ### Per-kernel CPU dispatch selector (2026-12-09)
 
 Commit `a01afd0db242b8d2e5c0b41ef125463fb65180d139f768ca32f1be886ffe2d9f` adds a testable selector for the Q4_K × Q8_K block-dot prototype: AVX-512 VNNI when all required features are detected, otherwise AVX2, otherwise scalar. The selector is separate from CPUID detection so fallback ordering can be unit-tested without executing unsupported instructions. This is deliberately **per-kernel dispatch**, not a claim that the not-yet-built full runtime already dispatches every operator. The follow-up validation adds explicit selector tests, deterministic zero/subnormal/max-finite/scale-extreme fixtures, and an ASan/UBSan run. Promotion depends on that workflow passing.
+
+The sanitizer-enabled validation completed successfully in Actions run **48332542218**: the independent 10,000-case oracle, selector-order tests and deterministic FP16/activation edge fixtures passed under both AddressSanitizer and UndefinedBehaviorSanitizer. This validates the current prototype and test coverage; it does not yet test a complete model execution graph.
+
+### Full 4096×4096 projection, prepacked layout and L2 tile experiment (2026-12-09)
+
+The new benchmark `runtime/ronin_cpu/q4_k_projection_bench.cpp` uses a synthetic 4096×4096 Q4_K projection (16 Q4_K blocks per output row; 9,437,184 bytes of weights). It compares GGUF-like row-major storage, block-major storage, and the four-row shared-activation kernel with row tiles of 64/128/256/512/1024/4096. The layout transform is reusable in `runtime/ronin_cpu/q4_k_layout.h`; the benchmark reports its one-time pack cost and temporary peak memory separately. Run **48333167838** passed scalar/AVX2/layout parity on all three runners, with identical output checksums.
+
+| Runner CPU | Row-major AVX2 | Block-major + 4-row, best tile | Median reduction |
+|---|---:|---:|---:|
+| Intel Xeon 6975P-C | 19.096 ns | 16.586 ns (512 rows) | 13.1% |
+| AMD EPYC 7763 | 25.865 ns | 23.050 ns (1024 rows) | 10.9% |
+| AMD EPYC 9V74 | 20.748 ns | 18.175 ns (1024 rows) | 12.4% |
+
+The block-major individual-row path was also faster than row-major by a small amount, while the shared-activation path added another ~9–12% over that layout on these runs. Tile sizes 256–1024 were close; there is no robust universal winner among them yet. The transform took 3.59–4.66 ms and temporarily held both 9 MiB layouts (about 18 MiB peak for this matrix). Based only on the measured per-call savings, the one-time pack cost would amortize after roughly 22–26 repeated GEMV calls for this same matrix versus row-major; this is a derived microbenchmark break-even, not a model-load or token-throughput claim.
+
+This is the strongest evidence so far for testing a prepacked block-major layout: it improved the same 4096×4096 shape on three distinct CPU SKUs, unlike the inconsistent small-block prefetch experiment. It remains a single-thread synthetic projection benchmark. The next gates are to include the transformation in a model-load path, measure aggregate model load/RSS, exercise real GGUF tensor layouts and compare end-to-end decode against pinned llama.cpp. Do not silently rewrite the user's GGUF or claim the matrix result is a model speedup.
