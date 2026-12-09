@@ -92,10 +92,10 @@ static float ggml_vec_dot_q4_K_q8_K_vnni(int n, const void * vx, const void * vy
             _mm512_set1_ps(d), _mm512_cvtepi32_ps(block_dot), scaled_acc);
     }
 
-    alignas(64) float scaled_lanes[16];
-    alignas(16) float min_lanes[4];
-    _mm512_store_ps(scaled_lanes, scaled_acc);
-    _mm_store_ps(min_lanes, min_acc);
+    float scaled_lanes[16];
+    float min_lanes[4];
+    _mm512_storeu_ps(scaled_lanes, scaled_acc);
+    _mm_storeu_ps(min_lanes, min_acc);
     float result = 0.0f;
     for (int i = 0; i < 16; ++i) result += scaled_lanes[i];
     for (int i = 0; i < 4; ++i) result += min_lanes[i];
