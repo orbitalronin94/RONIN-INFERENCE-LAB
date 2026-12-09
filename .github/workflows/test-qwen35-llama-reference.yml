@@ -115,7 +115,7 @@ jobs:
           set -euo pipefail
           cmake --build "$RUNNER_TEMP/ronin-build" --target qwen35-reference-parity -j4
 
-      - name: Compare two autoregressive tokens against llama.cpp
+      - name: Compare text prompt and greedy decode against llama.cpp
         env:
           OMP_NUM_THREADS: 4
           MKL_NUM_THREADS: 4
@@ -124,7 +124,11 @@ jobs:
           lscpu | tee artifacts/runner-cpu.txt
           "$RUNNER_TEMP/ronin-build/qwen35-reference-parity" "models/$MODEL_FILE" \
             | tee artifacts/qwen35-reference-parity.txt
-          grep -q '^qwen35_text_prompt_llama_reference_comparison=COMPLETE
+          grep -q '^qwen35_text_prompt_llama_reference_comparison=COMPLETE$' \
+            artifacts/qwen35-reference-parity.txt
+          grep -q '^qwen35_text_prompt_greedy_decode=PASS$' \
+            artifacts/qwen35-reference-parity.txt
+          grep -q '^generated_token_count=4$' artifacts/qwen35-reference-parity.txt
 
       - uses: actions/upload-artifact@v4
         with:
