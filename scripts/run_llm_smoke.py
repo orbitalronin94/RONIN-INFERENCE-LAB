@@ -100,7 +100,7 @@ def main():
     except json.JSONDecodeError:
         bench_rows = []
     (out / "llama-bench.json").write_text(
-        json.dumps(bench_rows, indent=2) + "\\n", encoding="utf-8"
+        json.dumps(bench_rows, indent=2) + "\n", encoding="utf-8"
     )
     manifest["llama_bench_wall_seconds"] = bench_seconds
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
