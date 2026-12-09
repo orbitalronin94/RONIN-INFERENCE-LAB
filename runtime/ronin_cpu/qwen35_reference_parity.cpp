@@ -100,7 +100,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     constexpr std::size_t vocab_size = 248320;
-    constexpr std::uint32_t tokens[] = {1, 2};
+    const std::string prompt = "The capital of France is";
     std::string error;
 
     ronin::qwen35::Qwen35Model ronin_model;
@@ -127,8 +127,28 @@ int main(int argc, char** argv) {
         llama_backend_free();
         return 5;
     }
+
+    std::vector<llama_token> prompt_tokens(512);
+    int32_t prompt_token_count = llama_tokenize(
+        vocab, prompt.data(), static_cast<int32_t>(prompt.size()),
+        prompt_tokens.data(), static_cast<int32_t>(prompt_tokens.size()), true, false);
+    if (prompt_token_count < 0) {
+        prompt_tokens.resize(static_cast<std::size_t>(-prompt_token_count));
+        prompt_token_count = llama_tokenize(
+            vocab, prompt.data(), static_cast<int32_t>(prompt.size()),
+            prompt_tokens.data(), static_cast<int32_t>(prompt_tokens.size()), true, false);
+    }
+    if (prompt_token_count <= 0) {
+        std::cerr << "llama.cpp prompt tokenization failed\n";
+        llama_model_free(reference_model);
+        llama_backend_free();
+        return 12;
+    }
+    prompt_tokens.resize(static_cast<std::size_t>(prompt_token_count));
+    std::cout << "prompt_text=" << prompt << "\n"
+              << "prompt_token_count=" << prompt_tokens.size() << "\n";
     llama_context_params context_params = llama_context_default_params();
-    context_params.n_ctx = 16;
+    context_params.n_ctx = 64;
     context_params.n_batch = 1;
     context_params.n_ubatch = 1;
     context_params.n_seq_max = 1;
@@ -149,9 +169,9 @@ int main(int argc, char** argv) {
     std::vector<float> ronin_hidden;
     std::vector<float> ronin_layer_inputs;
     bool all_top1_match = true;
-    for (const std::uint32_t token_id : tokens) {
+    for (const llama_token prompt_token : prompt_tokens) {\n        const std::uint32_t token_id = static_cast<std::uint32_t>(prompt_token);
         if (!ronin_session.forward_token(ronin_model, token_id, ronin_logits,
-                                          16, false, &error, &ronin_hidden, &ronin_layer_inputs)) {
+                                          64, false, &error, &ronin_hidden, &ronin_layer_inputs)) {
             std::cerr << "Ronin token forward failed: " << error << '\n';
             llama_free(reference_context);
             llama_model_free(reference_model);
@@ -199,7 +219,7 @@ int main(int argc, char** argv) {
         std::vector<float> scalar_hidden;
         std::vector<float> scalar_layer_inputs;
         if (!ronin_scalar_session.forward_token(ronin_model, token_id, scalar_logits,
-                                                  16, true, &error, &scalar_hidden, &scalar_layer_inputs)) {
+                                                  64, true, &error, &scalar_hidden, &scalar_layer_inputs)) {
             std::cerr << "Ronin scalar token forward failed: " << error << '\n';
             llama_free(reference_context);
             llama_model_free(reference_model);
@@ -221,8 +241,69 @@ int main(int argc, char** argv) {
             scalar_metrics.ronin_top1 == scalar_metrics.reference_top1;
     }
 
-    std::cout << "qwen35_two_token_llama_reference_comparison=COMPLETE\n"
-              << "qwen35_two_token_top1_match=" << (all_top1_match ? "PASS" : "FAIL") << '\n';
+    std::vector<std::uint32_t> generated_tokens;
+    constexpr std::size_t greedy_steps = 4;
+    for (std::size_t step = 0; step < greedy_steps; ++step) {
+        const std::uint32_t ronin_next = static_cast<std::uint32_t>(
+            std::distance(ronin_logits.begin(),
+                         std::max_element(ronin_logits.begin(), ronin_logits.end())));
+        const float* current_reference_logits = llama_get_logits_ith(reference_context, -1);
+        if (!current_reference_logits) {
+            std::cerr << "llama.cpp returned null logits during greedy decode\n";
+            llama_free(reference_context);
+            llama_model_free(reference_model);
+            llama_backend_free();
+            return 13;
+        }
+        const std::uint32_t llama_next = static_cast<std::uint32_t>(
+            std::distance(current_reference_logits,
+                          std::max_element(current_reference_logits,
+                                           current_reference_logits + vocab_size)));
+        std::cout << "greedy_step=" << step
+                  << " ronin_token=" << ronin_next
+                  << " llama_token=" << llama_next
+                  << " match=" << (ronin_next == llama_next ? 1 : 0) << '\n';
+        if (ronin_next != llama_next) {
+            all_top1_match = false;
+            break;
+        }
+        generated_tokens.push_back(ronin_next);
+        if (!ronin_session.forward_token(ronin_model, ronin_next, ronin_logits,
+                                         64, false, &error)) {
+            std::cerr << "Ronin generated-token forward failed: " << error << '\n';
+            llama_free(reference_context);
+            llama_model_free(reference_model);
+            llama_backend_free();
+            return 14;
+        }
+        llama_token next_token = static_cast<llama_token>(ronin_next);
+        llama_batch next_batch = llama_batch_get_one(&next_token, 1);
+        const int next_decode = llama_decode(reference_context, next_batch);
+        if (next_decode != 0) {
+            std::cerr << "llama.cpp generated-token decode failed: " << next_decode << '\n';
+            llama_free(reference_context);
+            llama_model_free(reference_model);
+            llama_backend_free();
+            return 15;
+        }
+        const float* next_reference_logits = llama_get_logits_ith(reference_context, -1);
+        if (!next_reference_logits) {
+            std::cerr << "llama.cpp returned null generated-token logits\n";
+            llama_free(reference_context);
+            llama_model_free(reference_model);
+            llama_backend_free();
+            return 16;
+        }
+        const Metrics generated_metrics = compare_logits(
+            ronin_logits, next_reference_logits, vocab_size);
+        print_metrics("greedy_decode", ronin_next, generated_metrics, vocab_size);
+        all_top1_match = all_top1_match &&
+            generated_metrics.ronin_top1 == generated_metrics.reference_top1;
+    }
+    std::cout << "generated_token_count=" << generated_tokens.size() << '\n'
+              << "qwen35_text_prompt_greedy_decode=" << (all_top1_match ? "PASS" : "DIVERGED") << '\n'
+              << "qwen35_text_prompt_llama_reference_comparison=COMPLETE\n"
+              << "qwen35_text_prompt_top1_match=" << (all_top1_match ? "PASS" : "FAIL") << '\n';
     llama_free(reference_context);
     llama_model_free(reference_model);
     llama_backend_free();
