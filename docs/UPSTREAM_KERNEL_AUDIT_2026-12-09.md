@@ -47,7 +47,7 @@ No runtime patch enters the maintained llama.cpp fork unless paired complete-mod
 Before any candidate integration, require:
 - exact Q4_K/Q8_K block and full-row output checks against upstream generic;
 - ASan/UBSan and non-AVX2 fallback tests;
-- real Qwen3.5 tensors with identical activation bytes and repeated A/B timings;
+- real Qwen3.5 Q4_K weight tensors with identical deterministic synthetic Q8_K activations for upstream and V7, plus repeated A/B timings (workflow: `.github/workflows/benchmark-q4k-real-tensor.yml`);
 - bounded cache lifecycle/release tests, safe model-unload invalidation and explicit memory cap;
 - full-model prefill/decode, TTFT, p50/p95, load/cold-start and peak-RSS comparison.
 
