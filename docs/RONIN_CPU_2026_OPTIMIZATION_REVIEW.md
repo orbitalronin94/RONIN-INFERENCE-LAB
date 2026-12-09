@@ -291,3 +291,107 @@ The tested full-row AVX-512 VNNI candidate was about 2.3–2.4× slower than GGM
 A full-K four-row kernel that attempted to share Q8_K activation loads across four output rows was also tested (Actions **48358918053**). It was 18–33% slower than the best one-row fused path on the three runners, so it has been removed from the candidate code. Sharing activation loads is not sufficient if register pressure and per-row accumulation costs outweigh the saved loads.
 
 These are synthetic projection/kernel measurements, not model-level or tokens/s results. The fused-row work remains an experimental branch/PR, not a production operator. The promotion gate remains: real GGUF layer tensors, output parity, repeatable same-host measurements, and ultimately full-model prefill/decode/TTFT against llama.cpp.
+
+### Full-row kernel tournament: interleaved comparison and dispatch decision (2026-12-09)
+
+GitHub Actions run [48360084796](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48360084796) completed successfully on three independent 4-vCPU runners. It compared the fused full-row AVX2 candidates with the pinned GGML x86 kernel from llama.cpp commit `756aea708a097e27c1aa437c4f1a2059c592ab8a`. Each runner used 31 timed repetitions; the interleaved A/B/C comparison rotated the execution order. Every implementation passed exact output parity against the independent generic GGML oracle (`max_abs=0`, `max_rel=0`) and produced checksum `-7200220.217`.
+
+| Runner | GGML x86 | AVX2 FP16-table v3 | AVX2 F16C/scale-shuffle v5 | Better Ronin candidate |
+|---|---:|---:|---:|---|
+| AMD EPYC 9V74 | 6.3178 ns/block | 7.4871 | **6.9194** | v5 |
+| Intel Xeon 6975P-C | 7.6908 ns/block | **7.5566** | 8.0008 | v3 |
+| Intel Xeon Platinum 8370C | 8.2683 ns/block | **8.4417** | 8.9149 | v3 |
+
+The v5 candidate is about 7.6% faster than v3 on this AMD runner; v3 is about 5.6% faster than v5 on both Intel runners. This supports retaining separate candidates for further testing, but **does not validate a vendor-only dispatch policy**. The separately timed vendor-selected path measured 6.8920, 7.6785 and 8.4003 ns/block respectively: still about 9.1% slower on EPYC, effectively tied on Xeon 6975P-C (within noise), and 1.6% slower on Xeon 8370C. No RoninCPU candidate has demonstrated a repeatable overall win over GGML x86.
+
+The full-K two-row shared-Q8 implementation in the current PR head passed parity, but it was added after this run's tested source revision and therefore has **no performance result yet**. It must be included in a fresh three-runner comparison before any promotion. Keep the existing selector unchanged until that evidence exists.
+
+This remains a synthetic projection microbenchmark (4096 rows × 4096 K, Q4_K × Q8_K), not a full model layer or end-to-end inference measurement. The measured result does not establish tokens/s or TTFT improvement.
+
+
+### Follow-up interleaved tournament including the two-row candidate (2026-12-09)
+
+Run [48361102704](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48361102704) completed successfully on three 4-vCPU AMD runners, with 31 repetitions, three warmup rounds and rotated interleaved order. All candidates, including the full-K two-row shared-Q8 implementation, passed exact parity against the pinned GGML generic oracle and returned the same checksum. The actual runner models from the artifacts were two AMD EPYC 9V74 replicas and one AMD EPYC 9V45 (not Intel):
+
+| Runner | GGML x86 | Ronin v3 FP16 table | Ronin v5 F16C/scale-shuffle | Two-row shared-Q8 |
+|---|---:|---:|---:|---:|
+| AMD EPYC 9V74, replica A | 7.8693 ns/block | 9.4418 (+20.0%) | **8.3775 (+6.5%)** | 10.6405 (+35.2%) |
+| AMD EPYC 9V45 | 4.9640 ns/block | 5.1517 (+3.8%) | **4.9667 (+0.05%)** | 5.2952 (+6.7%) |
+| AMD EPYC 9V74, replica B | 6.3435 ns/block | 7.5420 (+18.9%) | **6.8242 (+7.6%)** | 8.4661 (+33.5%) |
+
+Percentages are Ronin latency relative to GGML x86; positive means slower. This more controlled four-way tournament did **not** reproduce the apparent wins from the earlier three-way/one-warmup run. V5 is the strongest Ronin candidate on these AMD hosts, but it is still slower than GGML on all three. The two-row full-K/shared-Q8 candidate loses on all three runners (about 7–35% slower), so reject it as a performance direction and do not promote it.
+
+The result supports keeping v5 as the leading AMD candidate for further profiling, but not claiming that RoninCPU beats GGML. The CPU-vendor selector still needs a similarly interleaved Intel validation before any vendor-specific dispatch policy can be considered. Next work should profile instruction mix, scale unpack, integer dot accumulation and register pressure on the strongest single-row path.
+
+This remains a synthetic projection microbenchmark (4096 rows × 4096 K, Q4_K × Q8_K), not a full model layer or end-to-end inference measurement. No tokens/s or TTFT improvement is claimed.
+
+
+### F16C conversion vs scale-shuffle ablation (2026-12-09)
+
+Run [48362430068](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48362430068) compiled and passed on three AMD runners (two EPYC 9V45 replicas and one EPYC 7763), using 31 timed repetitions and three warmup rounds with a five-way rotated interleaved comparison. The new v6 candidate isolates hardware F16C conversion while broadcasting each unpacked Q4_K scale, instead of using v5's byte-shuffle scale replication. All five candidates passed exact output parity against the pinned GGML generic oracle and returned checksum `-7200220.217`.
+
+| Runner | GGML x86 | v3 FP16 table | v5 F16C + scale shuffle | v6 F16C + scale broadcast |
+|---|---:|---:|---:|---:|
+| AMD EPYC 9V45 replica A | 4.9857 ns/block | 5.2928 (+6.2%) | **5.0867 (+2.0%)** | 5.3128 (+6.6%) |
+| AMD EPYC 9V45 replica B | 4.5879 ns/block | 5.0457 (+10.0%) | **4.8793 (+6.4%)** | 5.2429 (+14.3%) |
+| AMD EPYC 7763 | 8.5087 ns/block | 9.2621 (+8.9%) | **8.6058 (+1.1%)** | 9.4129 (+10.6%) |
+
+Percentages are Ronin latency relative to GGML x86; positive means slower. v6 is 4.4–9.4% slower than v5 on all three runners. The scale-shuffle path is therefore worth retaining over the simpler broadcast ablation; **reject v6 as a performance candidate**. v5 remains the strongest Ronin candidate in this AMD sample, but it still trails GGML x86 by 1.1–6.4%. This run does not include Intel, so no Intel dispatch conclusion follows from it.
+
+The five-way comparison also repeats the two-row shared-Q8 result as a negative control: it is 10.6–15.8 ns/block here, far behind both GGML and the single-row candidates. Do not select it.
+
+This is still a synthetic Q4_K × Q8_K projection microbenchmark, not a real model layer or end-to-end inference. No tokens/s or TTFT gain is claimed.
+
+
+### Cross-vendor repeat of the F16C scale ablation (2026-12-09)
+
+Run [48362859724](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48362859724) repeated the five-way interleaved benchmark on a mixed CPU sample: AMD EPYC 9V45, Intel Xeon Platinum 8573C and AMD EPYC 9V74. The build, diagnostic disassembly capture, parity check and benchmark all passed on all three runners. Every candidate returned checksum `-7200220.217`.
+
+| Runner | GGML x86 | v3 FP16 table | v5 F16C + shuffle | v6 F16C + broadcast |
+|---|---:|---:|---:|---:|
+| AMD EPYC 9V45 | 5.0031 ns/block | 5.3410 (+6.8%) | **5.1420 (+2.8%)** | 5.4715 (+9.4%) |
+| Intel Xeon Platinum 8573C | 7.5593 ns/block | 8.2675 (+9.4%) | **7.7208 (+2.1%)** | 8.7370 (+15.6%) |
+| AMD EPYC 9V74 | 6.5370 ns/block | 7.5407 (+15.4%) | **6.9802 (+6.8%)** | 7.8214 (+19.6%) |
+
+Percentages are latency relative to GGML x86; positive means slower. This independent sample confirms the v6 broadcast ablation loses to v5 on all three CPUs (about 6.4–13.2% slower), including Intel. Reject v6. The v5 scale-shuffle path is still the best Ronin candidate in this sample, but remains 2.1–6.8% slower than GGML x86. v3 is also behind. The two-row shared-Q8 negative control remains substantially slower (13.1–13.2 ns/block).
+
+This closes the current F16C-vs-shuffle question: retain v5 as an experimental candidate; do not promote v6 or claim a RoninCPU win. The benchmark remains synthetic and does not establish model-level throughput or tokens/s.
+
+
+### Pre-unpacked Q4_K scale metadata: first cross-vendor win over GGML x86 (2026-12-09)
+
+Commit `1becbf6f34358749c926e2d7f83239c22788e7a3fea5922a7ddca417afc36bcd` adds an experimental prepared-block representation. At model/weight preparation time, it expands the packed Q4_K scale/min metadata once per block; the hot row kernel then loads the prepared 16 bytes instead of re-running the packed 6-bit scale/min extraction. The Q4 payload remains unchanged. This adds 4 bytes per 144-byte source block (+2.78% weight storage); for the synthetic 4096×4096 matrix, 9,437,184 bytes becomes 9,699,328 bytes.
+
+Actions run **48363720323** completed on three independent 4-vCPU GitHub runners, using 31 timed repetitions and an interleaved comparison against pinned llama.cpp commit `756aea708a097e27c1aa437c4f1a2059c592ab8a`. All candidates passed exact output parity against the generic GGML oracle and returned checksum `-7200220.217`.
+
+| Runner CPU | GGML x86 median | Ronin v5 | Ronin v7 prepared | v7 latency improvement |
+|---|---:|---:|---:|---:|
+| AMD EPYC 7763 | 0.5319 ms | 0.5577 ms | **0.4729 ms** | **11.1%** |
+| AMD EPYC 9V74 | 0.4124 ms | 0.4525 ms | **0.3838 ms** | **6.9%** |
+| Intel Xeon 6975P-C | 0.4838 ms | 0.5055 ms | **0.4635 ms** | **4.2%** |
+
+The prepared path is the first Ronin full-row candidate in this tournament to beat the pinned GGML x86 projection on all three tested CPU instances. The v5 path remains behind GGML on all three. v6 and the two-row path remain rejected. The result is promising, but it is a three-runner synthetic projection result, not a claim that RoninCPU is faster on all x86 CPUs or that full-model inference has improved.
+
+Preparation took 3.81–4.77 ms per 4096×4096 matrix. Based on the measured per-call savings versus GGML x86, the one-time preparation cost amortizes after approximately **81–188 repeated projections** of that same matrix (host-dependent). This is only a derived microbenchmark break-even: a real runtime must include model-load time, transformed-weight cache hits/misses, aggregate memory overhead and the number of times each matrix is reused. Keep the prepared layout experimental until those costs are measured in the loader and complete model path.
+
+The workflow also emitted a no-inline assembly diagnostic for the preparation and v7 functions. It confirms the prepared kernel loads the expanded scale/min bytes and retains the F16C/scale-shuffle arithmetic; the diagnostic build intentionally disables inlining and is not the assembly used for timed measurements.
+
+**Next gate:** add a real-GGUF layer benchmark that prepares representative Q4_K tensors once, runs repeated decode-like GEMVs, and reports cold pack, warm-cache reuse, peak RSS and exact output parity against pinned GGML. Then integrate only if the end-to-end break-even is positive at realistic token counts. No tokens/s or TTFT claim is made here.
+
+
+### Independent repeat of prepared-scale v7 across six runner executions (2026-12-09)
+
+Run **48364504030** repeated the same 31-repetition, three-warmup, rotated interleaved tournament on three additional runner instances. The assembly diagnostic was also corrected to include the v7 prepared kernel; all three jobs successfully emitted its no-inline assembly index, compiled the timed binary and passed exact parity. The six-run combined sample now covers AMD EPYC 7763 (three instances), AMD EPYC 9V74 (two instances) and Intel Xeon 6975P-C (one instance).
+
+| Runner CPU | GGML x86 median | Ronin v7 prepared | v7 improvement |
+|---|---:|---:|---:|
+| AMD EPYC 9V74, repeat | 0.4371 ms | **0.4076 ms** | **6.8%** |
+| Intel Xeon 6975P-C, repeat | 0.4838 ms | **0.4635 ms** | **4.2%** |
+| AMD EPYC 9V74, second replica | 0.4124 ms | **0.3838 ms** | **6.9%** |
+| AMD EPYC 7763, replica A | 0.5319 ms | **0.4729 ms** | **11.1%** |
+| AMD EPYC 7763, replica B | 0.5385 ms | **0.4741 ms** | **12.0%** |
+| AMD EPYC 7763, replica C | 0.5354 ms | **0.4700 ms** | **12.2%** |
+
+All six v7 runs beat the same-run pinned GGML x86 median; the independent interleaved medians show the same direction. Every implementation retained checksum `-7200220.217` and exact parity against the generic GGML oracle. The measured one-time prepared-scale conversion was 3.81–5.22 ms. Using the per-run GGML-minus-v7 savings, the derived fixture break-even is now approximately **75–188 repeated projections**. This range is sensitive to runner CPU and is not a production cache policy.
+
+This is now repeatable cross-vendor evidence for the prepared metadata representation on the tested CPUs, not a universal x86 guarantee. It still uses synthetic weights and a single 4096×4096 shape. Keep v7 experimental until a real GGUF layer is run with real Q4_K weights, representative Q8_K activations, the same pinned GGML oracle, and full preparation/RSS/reuse accounting.
