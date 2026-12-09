@@ -1,0 +1,243 @@
+name: Qwen3.5-4B — 10-way RoninCPU vs llama.cpp tournament
+on:
+  push:
+    branches: [feat/qwen35-4b-native-execution]
+    paths:
+      - "runtime/ronin_cpu/qwen35_*.cpp"
+      - "runtime/ronin_cpu/qwen35_*.h"
+      - ".github/workflows/qwen35-10way-ronin-vs-llama.yml"
+  pull_request:
+    paths:
+      - "runtime/ronin_cpu/qwen35_*.cpp"
+      - "runtime/ronin_cpu/qwen35_*.h"
+      - ".github/workflows/qwen35-10way-ronin-vs-llama.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  LLAMA_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+concurrency:
+  group: ronin-qwen35-10way-${ github.event.pull_request.head.ref || github.ref_name }
+  cancel-in-progress: false
+jobs:
+  prepare:
+    name: Prepare pinned model and sources
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            models/${ env.MODEL_FILE }
+            llama-source
+            ronin-source
+          key: ronin-qwen35-10way-${ runner.os }-${ github.event.pull_request.head.sha || github.sha }-${ env.MODEL_REVISION }-${ env.LLAMA_COMMIT }
+      - name: Fetch exact Ronin source
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          SOURCE_REPOSITORY: ${ github.event.pull_request.head.repo.full_name || github.repository }
+          SOURCE_REF: ${ github.event.pull_request.head.sha || github.sha }
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" -o "$RUNNER_TEMP/ronin.tar.gz"
+          mkdir -p ronin-source
+          tar -xzf "$RUNNER_TEMP/ronin.tar.gz" --strip-components=1 -C ronin-source
+      - name: Fetch and verify pinned model
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p models
+          curl --fail --location --retry 4 --retry-delay 2 "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" -o "models/$MODEL_FILE"
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+      - name: Fetch pinned llama.cpp
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 "https://codeload.github.com/ggml-org/llama.cpp/tar.gz/$LLAMA_COMMIT" -o "$RUNNER_TEMP/llama.tar.gz"
+          mkdir -p llama-source
+          tar -xzf "$RUNNER_TEMP/llama.tar.gz" --strip-components=1 -C llama-source
+      - name: Verify cache
+        run: |
+          set -euo pipefail
+          test -s "models/$MODEL_FILE"
+          test -s ronin-source/runtime/ronin_cpu/qwen35_reference_parity.cpp
+          test -s llama-source/CMakeLists.txt
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+
+  tournament:
+    name: "${ matrix.label }"
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        include:
+          - { id: auto-4t, label: "01 Auto dispatch / 4 threads", kernel: auto, omp: "4", hypothesis: "Automatic VNNI dispatch is the best default." }
+          - { id: vnni-4t, label: "02 Force VNNI / 4 threads", kernel: vnni, omp: "4", hypothesis: "VNNI wins when forced explicitly." }
+          - { id: avx2-row-4t, label: "03 AVX2 single-row / 4 threads", kernel: avx2, omp: "4", hypothesis: "Single-row AVX2 beats VNNI on short GEMVs." }
+          - { id: avx2-4row-4t, label: "04 AVX2 four-row / 4 threads", kernel: avx2_4row, omp: "4", hypothesis: "Four-row activation reuse beats VNNI." }
+          - { id: scalar-4t, label: "05 Scalar control / 4 threads", kernel: scalar, omp: "4", hypothesis: "Control run quantifies SIMD contribution." }
+          - { id: auto-1t, label: "06 Auto dispatch / 1 thread", kernel: auto, omp: "1", hypothesis: "OpenMP overhead dominates token-wise GEMV." }
+          - { id: auto-2t, label: "07 Auto dispatch / 2 threads", kernel: auto, omp: "2", hypothesis: "Two workers balance parallelism and scheduling." }
+          - { id: vnni-1t, label: "08 Force VNNI / 1 thread", kernel: vnni, omp: "1", hypothesis: "Single-thread VNNI avoids OpenMP contention." }
+          - { id: vnni-2t, label: "09 Force VNNI / 2 threads", kernel: vnni, omp: "2", hypothesis: "Two-way VNNI is the best runner balance." }
+          - { id: avx2-4row-1t, label: "10 AVX2 four-row / 1 thread", kernel: avx2_4row, omp: "1", hypothesis: "Four-row reuse wins without OpenMP overhead." }
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            models/${ env.MODEL_FILE }
+            llama-source
+            ronin-source
+          key: ronin-qwen35-10way-${ runner.os }-${ github.event.pull_request.head.sha || github.sha }-${ env.MODEL_REVISION }-${ env.LLAMA_COMMIT }
+      - name: Verify inputs and record hardware
+        run: |
+          set -euo pipefail
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+          mkdir -p artifacts
+          lscpu | tee artifacts/runner-cpu.txt
+          {
+            echo "experiment_id=${ matrix.id }"
+            echo "hypothesis=${ matrix.hypothesis }"
+            echo "kernel=${ matrix.kernel }"
+            echo "omp_threads=${ matrix.omp }"
+            echo "model_sha256=$MODEL_SHA256"
+            echo "llama_commit=$LLAMA_COMMIT"
+            echo "ronin_commit=${ github.event.pull_request.head.sha || github.sha }"
+          } > artifacts/experiment.txt
+      - name: Require requested CPU instruction set
+        env:
+          KERNEL: ${ matrix.kernel }
+        run: |
+          set -euo pipefail
+          if [[ "$KERNEL" == "vnni" ]] && ! grep -qw avx512_vnni /proc/cpuinfo; then echo "AVX-512 VNNI unavailable"; exit 2; fi
+          if [[ "$KERNEL" == avx2* ]] && ! grep -qw avx2 /proc/cpuinfo; then echo "AVX2 unavailable"; exit 2; fi
+      - name: Configure pinned llama.cpp and Ronin harness
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/CMakeLists.txt" <<'CMAKE'
+          cmake_minimum_required(VERSION 3.14)
+          project(RoninQwenTournament LANGUAGES C CXX)
+          add_subdirectory("${LLAMA_SOURCE}" llama.cpp)
+          add_executable(qwen35-reference-parity
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_reference_parity.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_session.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_model.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_q4k_projection.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_linear.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_ffn.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_recurrent_layer.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_attention_layer.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_ops.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/gguf_reader.cpp")
+          target_include_directories(qwen35-reference-parity PRIVATE "${RONIN_SOURCE}/runtime/ronin_cpu")
+          target_compile_features(qwen35-reference-parity PRIVATE cxx_std_17)
+          find_package(OpenMP REQUIRED)
+          target_compile_options(qwen35-reference-parity PRIVATE -O2 -Wno-deprecated-declarations)
+          target_link_libraries(qwen35-reference-parity PRIVATE llama OpenMP::OpenMP_CXX)
+          CMAKE
+          cmake -S "$RUNNER_TEMP" -B "$RUNNER_TEMP/ronin-build" \
+            -DLLAMA_SOURCE="$GITHUB_WORKSPACE/llama-source" \
+            -DRONIN_SOURCE="$GITHUB_WORKSPACE/ronin-source" \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_NATIVE=ON -DGGML_OPENMP=ON -DGGML_LLAMAFILE=OFF -DGGML_RPC=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_COMMON=OFF -DLLAMA_BUILD_APP=OFF
+      - name: Build both implementations
+        run: cmake --build "$RUNNER_TEMP/ronin-build" --target qwen35-reference-parity -j4
+      - name: Paired end-to-end benchmark
+        env:
+          OMP_NUM_THREADS: ${ matrix.omp }
+          OMP_DYNAMIC: "FALSE"
+          OMP_PROC_BIND: close
+          OMP_PLACES: cores
+          MKL_NUM_THREADS: "4"
+          RONIN_Q4K_KERNEL: ${ matrix.kernel }
+        run: |
+          set -euo pipefail
+          echo "kernel=$RONIN_Q4K_KERNEL OMP_NUM_THREADS=$OMP_NUM_THREADS"
+          "$RUNNER_TEMP/ronin-build/qwen35-reference-parity" "models/$MODEL_FILE" | tee artifacts/throughput.txt
+          grep -q '^qwen35_text_prompt_llama_reference_comparison=COMPLETE$' artifacts/throughput.txt
+          grep -q '^qwen35_text_prompt_greedy_decode=PASS$' artifacts/throughput.txt
+          grep -q '^generated_token_count=4$' artifacts/throughput.txt
+          grep -q '^qwen35_decode_benchmark=PASS$' artifacts/throughput.txt
+          grep -q '^ronin_teacher_forced_tokens_per_second=' artifacts/throughput.txt
+          grep -q '^llama_teacher_forced_tokens_per_second=' artifacts/throughput.txt
+          grep -q '^ronin_over_llama_speedup=' artifacts/throughput.txt
+      - name: Upload experiment result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qwen35-bench-${ matrix.id }
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
+
+  rank:
+    name: Rank the ten experiments
+    needs: tournament
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: qwen35-bench-*
+          path: artifacts
+          merge-multiple: false
+      - name: Rank measured speedups
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import csv, pathlib, re
+          root = pathlib.Path("artifacts")
+          keys = ("ronin_teacher_forced_tokens_per_second", "llama_teacher_forced_tokens_per_second", "ronin_over_llama_speedup", "ronin_median_seconds", "llama_median_seconds")
+          rows = []
+          for result in sorted(root.glob("qwen35-bench-*/throughput.txt")):
+              raw = result.read_text(errors="replace")
+              values = {}
+              for key in keys:
+                  m = re.search(rf"^{key}=([0-9.eE+-]+)$", raw, re.M)
+                  if m: values[key] = float(m.group(1))
+              meta = {}
+              mf = result.parent / "experiment.txt"
+              if mf.exists():
+                  for line in mf.read_text().splitlines():
+                      if "=" in line:
+                          k, v = line.split("=", 1); meta[k] = v
+              if all(k in values for k in keys): rows.append({**meta, **values})
+          rows.sort(key=lambda r: r["ronin_over_llama_speedup"], reverse=True)
+          with open("ranking.md", "w") as f:
+              f.write("# Qwen3.5-4B 10-way tournament\\n\\n")
+              f.write(f"Valid paired results: {len(rows)}/10\\n\\n")
+              f.write("| Rank | Experiment | Kernel | OMP | Ronin tok/s | llama tok/s | Ratio |\\n|---:|---|---|---:|---:|---:|---:|\\n")
+              for i, r in enumerate(rows, 1):
+                  f.write(f"| {i} | {r.get('experiment_id','?')} | {r.get('kernel','?')} | {r.get('omp_threads','?')} | {r['ronin_teacher_forced_tokens_per_second']:.2f} | {r['llama_teacher_forced_tokens_per_second']:.2f} | {r['ronin_over_llama_speedup']:.4f}x |\\n")
+              if rows:
+                  best = rows[0]
+                  f.write(f"\\n## Best candidate: {best.get('experiment_id')}\\n\\nHypothesis: {best.get('hypothesis','n/a')}\\n\\n")
+                  f.write(f"Speedup: {best['ronin_over_llama_speedup']:.4f}x\\n\\n")
+                  f.write("Any result at or above 1.0000x must be reproduced independently before merge.\\n")
+                  f.write("No win yet: keep this configuration as the next-round baseline and add new hypotheses.\\n" if best["ronin_over_llama_speedup"] < 1 else "Ronin matched or exceeded llama.cpp; independent reproduction is still required.\\n")
+              else: f.write("No valid results. Inspect failed experiment artifacts.\\n")
+          with open("ranking.csv", "w", newline="") as f:
+              if rows:
+                  writer = csv.DictWriter(f, fieldnames=sorted({k for r in rows for k in r}))
+                  writer.writeheader(); writer.writerows(rows)
+          print(pathlib.Path("ranking.md").read_text())
+          if not rows: raise SystemExit("No valid paired results to rank.")
+          PY
+          cat ranking.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qwen35-10way-ranking
+          path: |
+            ranking.md
+            ranking.csv
+          retention-days: 30
