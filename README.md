@@ -7,9 +7,9 @@
 
 ## English
 
-RoninCPU is an open-source-by-default engineering project to build a native CPU inference runtime for quantized language models. We start where performance is won or lost: quantized dot products, fused dequantization, GEMV, memory movement and CPU-specific kernel dispatch.
+RoninCPU is a CPU inference project based on the upstream llama.cpp codebase. We inherit its real-model execution stack and maintain a small set of Ronin CPU patches, each required to beat the upstream implementation in complete-model measurements.
 
-This repository is no longer primarily a wrapper comparison or assistant prototype. Its central deliverable is an independently engineered runtime, measured against pinned external baselines.
+The native kernels and Qwen3.5 experiments remain as research assets and correctness oracles. They are integrated into the production path only when they demonstrate a repeatable end-to-end gain.
 
 ### Current evidence — kernel microbenchmarks only
 
@@ -38,12 +38,14 @@ A pinned llama.cpp persistent-server run measured Qwen3.5 4B Q4_K_M on an AMD EP
 
 ### Mission and engineering rules
 
-- Build the kernel, tensor, model-execution and runtime layers ourselves.
-- Keep a scalar reference and independently validate optimized paths against canonical GGML implementations.
+- Use llama.cpp as the production execution base; do not duplicate mature runtime subsystems.
+- Keep Ronin kernels as candidates and integrate only those that beat the actual upstream operation on complete-model workloads.
+- Preserve scalar references and independently validate optimized paths against canonical GGML implementations.
 - Detect CPU features at runtime; retain safe fallbacks.
-- Benchmark on identical hardware, model hashes, prompts, contexts and thread settings.
+- Benchmark on identical hardware, model hashes, prompts, contexts and thread settings, using a pristine upstream control build.
+- Require full-model prefill/decode, TTFT, p50/p95 and peak RSS before accepting a speed claim.
 - Publish raw evidence, failures and limitations. Never turn a microbenchmark ratio into a model-level claim.
-- Keep the CPU core free and open under the MIT License. Commercial services and separately distributed proprietary products may use separate terms; see the licensing policy.
+- Preserve upstream MIT notices in copied files, Ronin notices in original code, and separate third-party/model licenses; see the licensing policy.
 
 ### Roadmap
 
@@ -74,9 +76,9 @@ See LICENSE and docs/COMMERCIAL-LICENSING.md.
 
 ## Castellano
 
-RoninCPU es un proyecto de ingeniería con vocación de código abierto para construir un runtime nativo de inferencia CPU para modelos de lenguaje cuantizados. Empezamos por la capa donde se gana o se pierde rendimiento: productos escalares cuantizados, dequantización fusionada, GEMV, movimiento de memoria y selección de kernels según la CPU.
+RoninCPU es un proyecto de inferencia CPU basado en el código upstream de llama.cpp. Heredamos su stack de ejecución de modelos reales y mantenemos un conjunto pequeño de parches CPU de Ronin; cada uno debe superar a la implementación upstream en mediciones de modelo completo.
 
-Este repositorio deja de ser principalmente una comparativa de wrappers o un prototipo de asistente. Su objetivo central es desarrollar un runtime independiente y medirlo frente a referencias externas fijadas.
+Los kernels nativos y los experimentos Qwen3.5 se conservan como activos de investigación y oráculos de corrección. Solo se integran en producción cuando demuestran una mejora end-to-end repetible.
 
 ### Evidencia actual — solo microbenchmarks de kernels
 
@@ -99,8 +101,9 @@ Una ejecución persistente de llama.cpp midió Qwen3.5 4B Q4_K_M en un runner AM
 
 ### Misión y reglas de ingeniería
 
-- Construir nuestras propias capas de kernel, tensores, ejecución de modelos y runtime.
-- Mantener una referencia escalar y validar las rutas optimizadas de forma independiente contra implementaciones canónicas de GGML.
+- Usar llama.cpp como base de ejecución de producción; no duplicar subsistemas maduros del runtime.
+- Mantener los kernels Ronin como candidatos e integrar solo los que superen a la operación upstream real en cargas de modelo completo.
+- Conservar referencias escalares y validar de forma independiente las rutas optimizadas contra implementaciones canónicas de GGML.
 - Detectar capacidades de CPU en tiempo de ejecución y conservar rutas alternativas seguras.
 - Medir con el mismo hardware, hashes de modelos, prompts, contextos y configuración de hilos.
 - Publicar evidencias originales, fallos y limitaciones. Nunca convertir una relación de microbenchmark en una afirmación sobre modelos completos.
