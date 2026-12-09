@@ -32,7 +32,7 @@ The 64-core label is the host CPU model, **not** the amount of CPU allocated to 
 
 ## Results
 
-<badge color="success">50/50 requests returned user-facing content</badge>
+**Result: 50/50 requests returned user-facing content.**
 
 | Measurement | Result |
 |---|---:|
