@@ -144,9 +144,9 @@ jobs:
             -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=ON \
             -DLLAMA_BUILD_SERVER=OFF
           cmake --build "$RUNNER_TEMP/llama-baseline/build" --config Release \
-            --target llama-bench llama-cli -j4
+            --target llama-bench llama-server -j4
           test -x "$RUNNER_TEMP/llama-baseline/build/bin/llama-bench"
-          test -x "$RUNNER_TEMP/llama-baseline/build/bin/llama-cli"
+          test -x "$RUNNER_TEMP/llama-baseline/build/bin/llama-server"
 
       - name: Build Ronin VNNI-patched llama-bench and llama-cli
         run: |
@@ -156,9 +156,9 @@ jobs:
             -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=ON \
             -DLLAMA_BUILD_SERVER=OFF
           cmake --build "$RUNNER_TEMP/llama-vnni/build" --config Release \
-            --target llama-bench llama-cli -j4
+            --target llama-bench llama-server -j4
           test -x "$RUNNER_TEMP/llama-vnni/build/bin/llama-bench"
-          test -x "$RUNNER_TEMP/llama-vnni/build/bin/llama-cli"
+          test -x "$RUNNER_TEMP/llama-vnni/build/bin/llama-server"
 
       - name: Run three paired full-model llama-bench comparisons
         env:
@@ -183,19 +183,23 @@ jobs:
           HOLDOUT_ITEMS: ${{ github.event.inputs.holdout_items || '10' }}
         run: |
           set -euo pipefail
-          python3 "$RUNNER_TEMP/ronin-source/scripts/run_llm_smoke.py" \
+          python3 "$RUNNER_TEMP/ronin-source/scripts/run_llm_server_benchmark.py" \
             --model "models/$MODEL_FILE" \
-            --llama-cli "$RUNNER_TEMP/llama-baseline/build/bin/llama-cli" \
+            --llama-server "$RUNNER_TEMP/llama-baseline/build/bin/llama-server" \
             --llama-bench "$RUNNER_TEMP/llama-baseline/build/bin/llama-bench" \
-            --holdout "$RUNNER_TEMP/ronin-source/benchmarks/text-holdout-50.jsonl" --threads 4 \
-            --max-items "$HOLDOUT_ITEMS" --max-new-tokens 128 --context-size 2048 \
+            --holdout "$RUNNER_TEMP/ronin-source/benchmarks/text-holdout-50.jsonl" \
+            --threads 4 --max-items "$HOLDOUT_ITEMS" --max-new-tokens 128 \
+            --context-size 2048 --bench-prompt-tokens 512 \
+            --bench-generation-tokens 128 --bench-repetitions 3 \
             --output artifacts/holdout-baseline
-          python3 "$RUNNER_TEMP/ronin-source/scripts/run_llm_smoke.py" \
+          python3 "$RUNNER_TEMP/ronin-source/scripts/run_llm_server_benchmark.py" \
             --model "models/$MODEL_FILE" \
-            --llama-cli "$RUNNER_TEMP/llama-vnni/build/bin/llama-cli" \
+            --llama-server "$RUNNER_TEMP/llama-vnni/build/bin/llama-server" \
             --llama-bench "$RUNNER_TEMP/llama-vnni/build/bin/llama-bench" \
-            --holdout "$RUNNER_TEMP/ronin-source/benchmarks/text-holdout-50.jsonl" --threads 4 \
-            --max-items "$HOLDOUT_ITEMS" --max-new-tokens 128 --context-size 2048 \
+            --holdout "$RUNNER_TEMP/ronin-source/benchmarks/text-holdout-50.jsonl" \
+            --threads 4 --max-items "$HOLDOUT_ITEMS" --max-new-tokens 128 \
+            --context-size 2048 --bench-prompt-tokens 512 \
+            --bench-generation-tokens 128 --bench-repetitions 3 \
             --output artifacts/holdout-vnni
 
       - name: Summarize evidence and acceptance gate
