@@ -239,3 +239,14 @@ A source audit against the Hugging Face Qwen3.5 reference caught two details tha
 - Each key head is repeated into **two consecutive** value heads (`repeat_interleave`), not tiled and not interleaved as adjacent duplicate pairs from the wrong source ordering.
 
 Both are now corrected in `qwen35_recurrent_layer.cpp`. The previous 22.988 ms / 2.5807× number is a pre-correction microbenchmark and is superseded; it must not be used as the current recurrent-block result. The next Actions run revalidates the corrected code. This audit reinforces the distinction between implementation-path parity and numerical parity against the upstream model.
+
+
+### Corrected Gated DeltaNet benchmark
+
+The reference-aligned implementation passed the next real-GGUF smoke run, **Actions 48381528450 — PASS**. On the hosted Intel Xeon 6975P-C (4 vCPU):
+- corrected recurrent block automatic median: **29.4913 ms/token**;
+- scalar median: **47.7338 ms/token**;
+- scalar / automatic: **1.6186×**;
+- three timed repetitions; two-token output and state parity passed.
+
+This replaces the pre-audit timing above. The difference is expected: the query scaling and grouped-head mapping were fixed to match the upstream Transformers recurrence. This remains a one-layer measurement, not full-model decode throughput.
