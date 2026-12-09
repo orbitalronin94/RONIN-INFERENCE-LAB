@@ -13,7 +13,7 @@ Avoid paying the same setup cost on every benchmark iteration while keeping ever
 
 ## Cache invalidation
 
-The build cache key changes when any of these change: runner OS, llama.cpp commit, C++ compiler version, or CMake version. Change the key inputs whenever build flags or required targets change. Do not restore a cache from a different upstream commit. The build is reconfigured and preflighted after every restore.
+The build cache key changes when any of these change: runner OS, llama.cpp commit, C++ compiler version, or CMake version. Change the key inputs whenever build flags or required targets change. Do not restore a cache from a different upstream commit. The build is reconfigured and preflighted after every restore. There is deliberately no cross-ISA restore fallback.
 
 ## Build target profiles
 
