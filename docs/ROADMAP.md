@@ -174,7 +174,7 @@ Track consent coverage, privacy rejection, duplicates, evaluator agreement, prov
 |---|---|---|---|
 | 1 | CP-00 Governance | IN PROGRESS | schemas, PR template, validation CI passing |
 | 2 | CP-01 Benchmarks | IN PROGRESS | actual runner measurements and reproducible evaluator |
-| 3 | CP-02 Web research | SPECIFIED | adapters + web holdout + security tests |
+| 3 | CP-02 Web research | IN PROGRESS | `docs/WEB_RESEARCH_SPEC.md`; adapters + web holdout + security tests pending |
 | 4 | CP-03 Control plane | NOT STARTED | durable queue/state-machine tests |
 | 5 | CP-04 Actions workers | NOT STARTED | end-to-end real runner job |
 | 6 | CP-05 Web app | NOT STARTED | full user journey |
@@ -184,7 +184,7 @@ Track consent coverage, privacy rejection, duplicates, evaluator agreement, prov
 | 10 | CP-09 Student training | NOT STARTED | reproducible before/after improvement |
 | 11 | CP-10 Release hardening | NOT STARTED | release/security acceptance |
 
-**Immediate next work:** finish CP-00 schemas/PR checks; run and validate the benchmark harness on a real runner; implement CP-02 adapters/security tests; specify persistent control-plane deployment; implement CP-06 before collecting any training contributions.
+**Immediate next work:** resolve the hosted-runner queue for the full CP-01 holdout; add blind evaluator and repeatability report; implement CP-02 provider adapters, URL/redirect/DNS protections and web holdout from `docs/WEB_RESEARCH_SPEC.md`; finish CP-00 PR checks; specify persistent control-plane deployment; implement CP-06 before collecting any training contributions.
 
 ## 8. Change control
 
