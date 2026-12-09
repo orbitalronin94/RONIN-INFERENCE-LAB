@@ -65,7 +65,7 @@ jobs:
 
       - name: Restore frozen llama.cpp source and build
         id: llama-build-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .runtime/llama.cpp
           key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
@@ -105,6 +105,13 @@ jobs:
           grep -q -- '--simple-io' artifacts/llm-smoke/llama-cli-help.txt
           grep -q -- '--no-display-prompt' artifacts/llm-smoke/llama-cli-help.txt
           .runtime/llama.cpp/build/bin/llama-bench --help >/dev/null
+
+      - name: Save verified llama.cpp build cache
+        if: steps.llama-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .runtime/llama.cpp
+          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
 
       - name: Run all pinned models serially on the same CPU runner
         env:
