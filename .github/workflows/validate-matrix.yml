@@ -28,6 +28,15 @@ jobs:
           python -m compileall -q scripts research tests
           python -m unittest scripts.test_llm_smoke -v
           python -m unittest discover -s tests -v
+      - name: Build and verify RoninCPU Q4_0 kernel prototype
+        run: |
+          mkdir -p artifacts/ronin-cpu
+          if grep -qw avx2 /proc/cpuinfo; then
+            c++ -O3 -std=c++17 -mavx2 -mfma runtime/ronin_cpu/q4_0_gemv.cpp -o /tmp/ronin-q4-kernel
+          else
+            c++ -O3 -std=c++17 runtime/ronin_cpu/q4_0_gemv.cpp -o /tmp/ronin-q4-kernel
+          fi
+          /tmp/ronin-q4-kernel 500000 | tee artifacts/ronin-cpu/q4-kernel-benchmark.txt
       - name: Validate holdouts
         run: python scripts/validate_holdouts.py
       - name: Validate YAML matrices
