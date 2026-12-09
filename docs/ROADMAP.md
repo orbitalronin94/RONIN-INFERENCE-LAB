@@ -70,8 +70,8 @@ The old Ronin GGUF reader, model registry and Qwen3.5 session remain useful as i
 - No recurring or self-triggering benchmark loops.
 
 **M1 — Establish the upstream control build**
-- Run the manual-only `.github/workflows/bootstrap-upstream-base.yml` to import the complete pinned upstream history into `ronin-upstream-base`. Ronin's repository uses SHA-256 object IDs while upstream uses SHA-1, so the import rewrites Git object IDs with fast-export/fast-import while preserving the complete commit graph, trees and file contents.
-- Record both the original upstream SHA-1 pin `756aea708a097e27c1aa437c4f1a2059c592ab8a` and the translated 64-character Ronin SHA-256 branch head. Do not compare these IDs for equality. The workflow refuses to overwrite a different existing branch.
+- Run the manual-only `.github/workflows/bootstrap-upstream-base.yml` to publish a SHA-256 source snapshot on `ronin-upstream-base`. Ronin's repository uses SHA-256 object IDs while upstream uses SHA-1; a direct history conversion failed on an upstream submodule gitlink, so the snapshot preserves the pinned working-tree contents and flattens pinned submodule contents rather than claiming to preserve upstream history.
+- Record the original upstream SHA-1 pin `756aea708a097e27c1aa437c4f1a2059c592ab8a` in `RONIN_UPSTREAM_PIN.md` and the new SHA-256 snapshot head separately. The workflow refuses to overwrite a branch with a different source pin.
 - Build the normal CPU CLI/server using a fixed Release profile.
 - Record compiler, flags, CPU model, available ISA, logical/physical cores, memory and exact upstream SHA.
 - Confirm that the pinned source supports the target Qwen3.5-4B GGUF and its tokenizer/template path.
@@ -87,10 +87,12 @@ The old Ronin GGUF reader, model registry and Qwen3.5 session remain useful as i
 - **Exit:** three repeatable pristine-upstream runs with raw JSON/CSV artifacts and a stable baseline. Existing llama.cpp baseline results are historical reference, not a substitute for this new matched baseline.
 
 **M3 — Integrate one Ronin delta**
-- First candidate for integration: the opt-in prepared-scale full-row V7 AVX2 path. The three-runner interleaved kernel tournament measured 1.062×–1.102× versus pinned upstream GGML x86 (median 1.078×), with matching checksums. This is still a synthetic projection result, not a model throughput win; preparation cost is about 4.0–5.3 ms and the prepared representation adds 262,144 bytes for the tested tensor. See [the measured tournament report](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md).
-- The current Ronin AVX-512 VNNI implementation is a rejected kernel hypothesis: it measured about 2.5× slower than upstream x86 on both VNNI-capable runners. Do not dispatch it as an optimization.
-- Keep upstream's scheduler ABI, `nrows=1`, `nrc=1`, AVX2 implementation and generic fallback unchanged. Add V7 behind the existing Q4_K operation boundary with a bounded lifetime-safe per-tensor prepared-scale cache; upstream remains the default/fallback.
-- Use `.github/workflows/benchmark-q4k-ggml-upstream.yml` for the manual three-runner kernel tournament and `.github/workflows/benchmark-upstream-q4k-vnni.yml` only as a separate full-model falsification/diagnostic run.
+- The prepared full-row V7 AVX2 kernel is the only promising candidate: two independent three-runner interleaved synthetic tournaments measured 1.062×–1.102× (median 1.078×) and 1.051×–1.083× (median 1.054×), with matching checksums. A real Qwen3.5 Q4_K tensor test measured about 1.046×–1.080× with synthetic Q8_K activations. None of these is a full-model result. See [the measured tournament report](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md).
+- The first V7 prototype uses a full prepared-block copy. Its +2.78% figure compares prepared-block size with canonical Q4_K block size; it does not represent total RSS when the original GGUF tensor and a separate prepared buffer coexist.
+- Next candidate: a metadata-only sidecar containing 16 unpacked scale/min bytes per Q4_K block (11.1% of canonical Q4_K payload size), while reading `d`, `dmin` and `qs` directly from the original mmap-backed tensor. This layout is a new hypothesis and has not been measured. See [the sidecar design and acceptance gate](UPSTREAM_Q4K_PREPARED_META_SIDECAR_2026-12-09.md).
+- The Ronin AVX-512 VNNI row kernel is rejected: it measured about 2.5×–3.3× slower than upstream x86 across three CPU runners. Do not dispatch it as an optimization.
+- Keep upstream's scheduler ABI, `nrows=1`, `nrc=1`, AVX2 implementation and generic fallback unchanged. Attach the metadata sidecar only to eligible CPU-only Q4_K tensors with a model-owned lifetime; upstream remains the default/fallback.
+- Use `.github/workflows/benchmark-upstream-prepared-q4k.yml` for the paired persistent-server full-model A/B. The VNNI workflow remains a negative diagnostic; its previous full-model attempt stopped at a stale `llama-cli` target before A/B and produced no throughput result.
 - Read the exact upstream GGML CPU operation selected for this tensor/shape/ISA before changing anything; do not replace the loader, graph or model layer.
 - Keep upstream's kernel as the control and fallback. Keep scalar/oracle tests for numerical correctness.
 - Charge weight preparation, cache allocation, extra bytes and cold-start overhead to any prepared-weight candidate.
@@ -216,10 +218,12 @@ El lector GGUF, el registro de modelos y la sesión Qwen3.5 nativos siguen siend
 - **Salida:** tres ejecuciones upstream limpias y repetibles con artefactos JSON/CSV en bruto. Los baselines antiguos de llama.cpp son referencia histórica, no sustituyen esta nueva medición pareada.
 
 **M3 — Integrar un único delta Ronin**
-- Primer candidato para integración: ruta AVX2 V7 full-row con escalas preparadas y caché por tensor. El torneo intercalado de tres runners midió 1,062×–1,102× frente a GGML x86 upstream (mediana 1,078×), con checksums coincidentes. Es evidencia de proyección sintética, no de throughput integral. Preparar cuesta 4,0–5,3 ms y añade 262.144 bytes para el tensor probado. Véase [el informe medido](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md).
-- La implementación Ronin AVX-512 VNNI actual queda rechazada como hipótesis de kernel: fue aproximadamente 2,5× más lenta que upstream x86 en los dos runners compatibles. No activarla mediante dispatch.
-- Mantener intactos el ABI del scheduler upstream, `nrows=1`, `nrc=1`, el kernel AVX2 upstream y el fallback genérico. Añadir V7 detrás de la operación Q4_K existente con caché por tensor acotada y de ciclo de vida seguro; upstream sigue siendo el default/fallback.
-- Usar `.github/workflows/benchmark-q4k-ggml-upstream.yml` para el torneo manual de kernels en tres runners y `.github/workflows/benchmark-upstream-q4k-vnni.yml` solo como diagnóstico/falsación a nivel de modelo completo.
+- El kernel AVX2 V7 full-row preparado es el único candidato prometedor: dos torneos sintéticos intercalados e independientes en tres runners midieron 1,062×–1,102× (mediana 1,078×) y 1,051×–1,083× (mediana 1,054×), con checksums coincidentes. Un tensor Q4_K real de Qwen3.5 midió aproximadamente 1,046×–1,080× con activaciones Q8_K sintéticas. Ninguna prueba es de modelo completo. Véase [el informe medido](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md).
+- El primer prototipo V7 usa una copia de bloques preparados. El +2,78% compara el tamaño de un bloque preparado con el bloque Q4_K canónico; no representa el RSS total si conviven el tensor GGUF original y un buffer preparado separado.
+- Siguiente candidato: sidecar solo de metadatos con 16 bytes de escalas/mínimos por bloque Q4_K (11,1% del payload Q4_K canónico), leyendo `d`, `dmin` y `qs` directamente del tensor original mmap. Esta disposición es una hipótesis nueva y aún no está medida. Véase [el diseño del sidecar y su criterio de aceptación](UPSTREAM_Q4K_PREPARED_META_SIDECAR_2026-12-09.md).
+- El kernel Ronin AVX-512 VNNI queda rechazado: midió aproximadamente 2,5×–3,3× más lento que upstream x86 en tres runners. No activarlo mediante dispatch.
+- Mantener intactos el ABI del scheduler upstream, `nrows=1`, `nrc=1`, el kernel AVX2 upstream y el fallback genérico. Adjuntar el sidecar solo a tensores Q4_K elegibles en CPU, con ciclo de vida propiedad del modelo; upstream sigue como default/fallback.
+- Usar `.github/workflows/benchmark-upstream-prepared-q4k.yml` para el A/B pareado con servidor persistente. El workflow VNNI queda como diagnóstico negativo: su intento de modelo completo se detuvo por un objetivo `llama-cli` obsoleto antes del A/B y no produjo throughput.
 - **Salida:** mismo contrato de salida y acuerdo tensor/logits dentro de tolerancia explícita; ninguna instrucción ISA no soportada; ninguna copia extra salvo que esté amortizada y medida.
 
 **M4 — A/B pareado de modelo completo**
