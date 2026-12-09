@@ -9,6 +9,7 @@
 #include <iomanip>
 #include <iostream>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 #include <sys/resource.h>
@@ -79,6 +80,117 @@ double elapsed_ms(std::chrono::steady_clock::time_point start) {
         std::chrono::steady_clock::now() - start).count();
 }
 
+template <typename Samples>
+void report_samples(Samples& samples) {
+    std::sort(samples.begin(), samples.end());
+}
+
+int benchmark_real_model(const std::string& model_path) {
+    std::string error;
+    const auto file = ronin::gguf::read_file(model_path, &error);
+    if (!file) {
+        std::cerr << "real GGUF parse failed: " << error << '\\n';
+        return 20;
+    }
+    ronin::gguf::MappedFile mapping;
+    if (!mapping.open_readonly(model_path, &error)) {
+        std::cerr << "real GGUF mmap failed: " << error << '\\n';
+        return 21;
+    }
+
+    const ronin::gguf::TensorInfo* selected = nullptr;
+    std::uint64_t selected_bytes = 0;
+    for (const auto& tensor : file->tensors) {
+        if (tensor.ggml_type != ronin::gguf::kGgmlTypeQ4K ||
+            tensor.dimensions.size() != 2) continue;
+        const auto bytes = ronin::gguf::tensor_storage_bytes(tensor, &error);
+        if (!bytes) continue;
+        const auto k = tensor.dimensions[0];
+        const auto rows = tensor.dimensions[1];
+        if (k == 0 || rows == 0 || k % 256 != 0 || rows % 4 != 0 ||
+            k / 256 > static_cast<std::uint64_t>(std::numeric_limits<int>::max()) ||
+            rows > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) continue;
+        if (*bytes > selected_bytes) {
+            selected = &tensor;
+            selected_bytes = *bytes;
+        }
+    }
+    if (!selected) {
+        std::cerr << "real GGUF has no packable 2-D Q4_K tensor" << '\\n';
+        return 22;
+    }
+
+    const auto view = ronin::gguf::map_tensor(*file, mapping, *selected, &error);
+    if (!view) {
+        std::cerr << "real GGUF TensorView failed: " << error << '\\n';
+        return 23;
+    }
+    const int k = static_cast<int>(selected->dimensions[0]);
+    const int rows = static_cast<int>(selected->dimensions[1]);
+    const int blocks = k / 256;
+    const std::size_t count = static_cast<std::size_t>(rows) * blocks;
+
+    std::vector<Q4KBlockStorage> warmup;
+    if (!ronin::gguf::pack_q4k_tensor_view_block_major(*view, warmup, &error)) {
+        std::cerr << "real GGUF direct pack failed: " << error << '\\n';
+        return 24;
+    }
+    warmup.clear();
+    warmup.shrink_to_fit();
+
+    std::array<double, kRepetitions> direct_samples{};
+    std::array<double, kRepetitions> materialize_samples{};
+    std::uint64_t direct_hash = 0;
+    std::uint64_t materialized_hash = 0;
+    for (int rep = 0; rep < kRepetitions; ++rep) {
+        std::vector<Q4KBlockStorage> packed;
+        const auto start = std::chrono::steady_clock::now();
+        if (!ronin::gguf::pack_q4k_tensor_view_block_major(*view, packed, &error)) {
+            std::cerr << "timed real GGUF direct pack failed: " << error << '\\n';
+            return 25;
+        }
+        direct_samples[rep] = elapsed_ms(start);
+        direct_hash = checksum(packed);
+    }
+    report_samples(direct_samples);
+    struct rusage direct_usage {};
+    getrusage(RUSAGE_SELF, &direct_usage);
+
+    for (int rep = 0; rep < kRepetitions; ++rep) {
+        const auto start = std::chrono::steady_clock::now();
+        std::vector<Q4KBlockStorage> row_major(count);
+        std::memcpy(row_major.data(), view->data, static_cast<std::size_t>(view->bytes));
+        std::vector<Q4KBlockStorage> packed;
+        if (!pack_q4k_row_major_to_block_major(row_major, rows, blocks, packed)) {
+            std::cerr << "real GGUF materialize + pack failed" << '\\n';
+            return 26;
+        }
+        materialize_samples[rep] = elapsed_ms(start);
+        materialized_hash = checksum(packed);
+    }
+    report_samples(materialize_samples);
+    if (direct_hash != materialized_hash) {
+        std::cerr << "real GGUF direct/materialized checksums differ" << '\\n';
+        return 27;
+    }
+    struct rusage materialized_usage {};
+    getrusage(RUSAGE_SELF, &materialized_usage);
+
+    std::cout << "real_model_tensor,rows,K,source_bytes,direct_pack_median_ms,"
+                 "direct_pack_p90_ms,materialize_plus_pack_median_ms,"
+                 "materialize_plus_pack_p90_ms,extra_source_vector_bytes,"
+                 "direct_peak_rss_kb,materialize_peak_rss_kb,repetitions,checksum"
+              << '\\n';
+    std::cout << '"' << selected->name << '"' << "," << rows << "," << k << ","
+              << view->bytes << "," << std::fixed << std::setprecision(3)
+              << direct_samples[5] << "," << direct_samples[9] << ","
+              << materialize_samples[5] << "," << materialize_samples[9] << ","
+              << view->bytes << "," << direct_usage.ru_maxrss << ","
+              << materialized_usage.ru_maxrss << "," << kRepetitions << ","
+              << direct_hash << '\\n';
+    return 0;
+}
+
 std::string cpu_model_name() {
     std::ifstream cpuinfo("/proc/cpuinfo");
     std::string line;
@@ -94,7 +206,7 @@ std::string cpu_model_name() {
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     const auto path = std::filesystem::temp_directory_path() /
         ("ronincpu-q4k-pack-" + std::to_string(static_cast<long long>(getpid())) + ".gguf");
 
@@ -207,5 +319,6 @@ int main() {
               << final_checksum << "\n";
 
     std::filesystem::remove(path);
+    if (argc > 1) return benchmark_real_model(argv[1]);
     return 0;
 }
