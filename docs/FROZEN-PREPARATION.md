@@ -7,7 +7,7 @@ Avoid paying the same setup cost on every benchmark iteration while keeping ever
 ## Reuse layers
 
 1. **Pinned source and build cache.** The llama.cpp source revision is fixed. GitHub Actions restores `.runtime/llama.cpp` using a key containing runner OS, exact upstream commit, compiler version and CMake version. A cache miss fetches only the pinned commit (shallow fetch), then CMake builds the required binaries. A cache hit still runs CMake configure/build and CLI preflight, so an incomplete or incompatible cache cannot silently pass.
-2. **Per-run frozen model pool.** Each GGUF is downloaded once per workflow run, SHA-256 hashed, and kept in `models/` for later stages. The workflow does not assume multi-GB weights will remain in the GitHub Actions cache.
+2. **Frozen model pool.** Each GGUF is SHA-256 verified and retained in `models/` for the whole run, so later stages do not redownload it. The automatic Qwen3.5 4B single-model run also uses a separate cross-run cache keyed by its pinned model revision; a restored file is accepted only when its adjacent SHA-256 manifest verifies. The full four-model tournament deliberately skips cross-run model caching to avoid pushing the repository's 10 GB Actions cache limit.
 3. **Pinned holdout and configuration.** The holdout and model matrix come from the exact source revision downloaded at the start of the run. Their hashes/revisions are captured in the manifest.
 4. **Immutable run manifest.** `scripts/write_frozen_manifest.py` records source and engine revisions, toolchain, runner, thread count, holdout hash, binary hash, and every downloaded GGUF's size and SHA-256. The manifest is uploaded with the raw benchmark evidence.
 
