@@ -396,6 +396,12 @@ All six v7 runs beat the same-run pinned GGML x86 median; the independent interl
 
 This is repeatable cross-vendor evidence for the prepared metadata representation on the tested CPUs, not a universal x86 guarantee. It still uses synthetic weights and a single 4096×4096 shape.
 
+### Real-GGUF harness layout correction
+
+The first compiled real-weight attempt (Actions **48367857209**) exposed an important harness error, not a confirmed kernel regression: `pack_q4k_tensor_view_block_major` produces `[K-block][output-row]`, but the first version indexed that vector as `[output-row][K-block]` and called the contiguous-row GEMV kernels. All three runners reproduced the mismatch (GGML x86 vs generic max abs < 9e-7; Ronin v5 first output -1.91448 vs -1.35075). No performance numbers were emitted or accepted.
+
+The corrected harness now consumes the actual block-major representation with four-row Q8_K activation-reuse kernels, iterating K blocks and accumulating each block's four outputs. A prepared-scale v7 four-row counterpart consumes the same packed layout. This makes the benchmark test the intended mmap-pack → prepared-weight → block-major GEMV chain rather than accidentally transposing the indexing contract. The corrected revision is under test; parity remains a hard gate.
+
 ### Real GGUF layer gate (2026-12-09; PR #31)
 
 The next experiment now uses the pinned Qwen3.5-4B Q4_K_M artifact (repository revision `8d43d97`, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`) and the real `blk.0.ffn_down.weight` tensor. The GGML reference reads the original row-major tensor directly from a read-only mmap view; the Ronin path directly packs that view into block-major storage and prepares v7 scale/min metadata. This isolates a real-weight layer GEMV without claiming full-model execution.
