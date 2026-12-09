@@ -264,11 +264,10 @@ def patch_model_loader(text):
                 struct q4k_meta_record {
                     ggml_tensor * source;
                     ggml_tensor * metadata;
+                    bool prepared;
                 };
                 std::vector<q4k_meta_record> records;
                 records.reserve(q4k_sources.size());
-                size_t requested_meta_bytes = 0;
-
                 for (ggml_tensor * source : q4k_sources) {
                     const size_t blocks_per_row = (size_t) (source->ne[0] / ggml_blck_size(GGML_TYPE_Q4_K));
                     const size_t total_blocks = blocks_per_row * (size_t) source->ne[1];
@@ -281,8 +280,7 @@ def patch_model_loader(text):
                     }
                     ggml_tensor * metadata = ggml_new_tensor_1d(meta_ctx.get(), GGML_TYPE_I8, (int64_t) meta_bytes);
                     ggml_set_name(metadata, "ronin_q4k_meta");
-                    records.push_back({ source, metadata });
-                    requested_meta_bytes += meta_bytes;
+                    records.push_back({ source, metadata, false });
                 }
 
                 ggml_backend_buffer_ptr meta_buffer {
@@ -292,9 +290,10 @@ def patch_model_loader(text):
                     ggml_backend_buffer_set_usage(meta_buffer.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
                     size_t prepared_count = 0;
                     size_t prepared_bytes = 0;
-                    for (const q4k_meta_record & record : records) {
+                    for (q4k_meta_record & record : records) {
                         const size_t bytes = (size_t) record.metadata->ne[0];
-                        if (ggml_cpu_prepare_q4k_meta(record.source, record.metadata->data, bytes)) {
+                        record.prepared = ggml_cpu_prepare_q4k_meta(record.source, record.metadata->data, bytes);
+                        if (record.prepared) {
                             ++prepared_count;
                             prepared_bytes += bytes;
                         }
@@ -304,7 +303,7 @@ def patch_model_loader(text):
                         meta_buffers.emplace_back(std::move(meta_buffer));
                         pimpl->ctxs_bufs.emplace_back(std::move(meta_ctx), std::move(meta_buffers));
                         for (const q4k_meta_record & record : records) {
-                            if (record.metadata->data != nullptr) {
+                            if (record.prepared) {
                                 record.source->extra = record.metadata;
                             }
                         }
