@@ -115,13 +115,14 @@ int main() {
     }
 
     // K is chosen per tier so the per-bank minimum fits the target footprint.
-    // 256 KiB probes L1/L2; 8 MiB exceeds private L2; 64 MiB fits the
-    // observed 260 MiB LLC; 512 MiB exceeds LLC and forces DRAM traffic.
+    // 32 KiB fits the 48 KiB/core L1d on the measured host; 256 KiB fits L2;
+    // 8/64 MiB exceed private L2 but fit its 260 MiB LLC; 512 MiB exceeds it.
     const WorkingSet working_sets[] = {
-        {"L1_L2", 256ULL * 1024ULL, 4096},
-        {"L2_LLC", 8ULL * 1024ULL * 1024ULL, 65536},
-        {"LLC", 64ULL * 1024ULL * 1024ULL, 262144},
-        {"DRAM", 512ULL * 1024ULL * 1024ULL, 1048576},
+        {"L1_32K", 32ULL * 1024ULL, 512},
+        {"L2_256K", 256ULL * 1024ULL, 4096},
+        {"LLC_8M", 8ULL * 1024ULL * 1024ULL, 65536},
+        {"LLC_64M", 64ULL * 1024ULL * 1024ULL, 262144},
+        {"LARGE_512M", 512ULL * 1024ULL * 1024ULL, 1048576},
     };
     const int row_cases[] = {4, 16, 64};
     std::mt19937 rng(20261209);
