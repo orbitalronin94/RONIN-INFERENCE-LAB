@@ -213,7 +213,7 @@ call_replacement = r"""                    if (use_q4k_scale_cache) {
                             src1_col, (num_rows_per_vec_dot > 1 ? src1_col_stride : 0),
                             num_rows_per_vec_dot);
                     }"""
-if "ggml_vec_dot_q4_K_q8_K_v8_scale_cache_row(" not in source:
+if call_replacement not in source:
     if call not in source:
         raise SystemExit("cannot find inner vec_dot call to replace")
     source = source.replace(call, call_replacement, 1)
