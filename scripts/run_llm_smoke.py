@@ -27,16 +27,37 @@ def run(cmd, timeout):
     return p.returncode, p.stdout, time.perf_counter() - started
 
 def parse_rate(output, label):
-    # Parse one llama.cpp timing line at a time; don't confuse decode with "prompt eval time".
+    """Read llama.cpp diagnostic timings or the compact --simple-io summary."""
+    # --simple-io emits: [ Prompt: 274.9 t/s | Generation: 60.8 t/s ]
+    summary_label = "Prompt" if label == "prompt eval time" else "Generation"
+    summary = re.search(
+        rf"{summary_label}:\\s*([0-9]+(?:[.][0-9]+)?)\\s*t/s",
+        output, re.IGNORECASE,
+    )
+    if summary:
+        return float(summary.group(1))
+    # Fallback for verbose llama.cpp diagnostics.
     for line in output.splitlines():
         if label not in line:
             continue
         if label == "eval time" and "prompt eval time" in line:
             continue
-        match = re.search(r"([0-9]+(?:[.][0-9]+)?)[ ]*tokens per second", line, re.IGNORECASE)
+        match = re.search(
+            r"([0-9]+(?:[.][0-9]+)?)\\s*tokens per second",
+            line, re.IGNORECASE,
+        )
         if match:
             return float(match.group(1))
     return None
+
+
+def extract_response(raw, prompt):
+    """Separate assistant text from the CLI banner, echoed prompt and timing footer."""
+    pos = raw.rfind(prompt)
+    body = raw[pos + len(prompt):] if pos >= 0 else raw
+    body = re.sub(r"\\[\\s*Prompt:.*?Generation:.*?\\]\\s*", "", body, flags=re.DOTALL)
+    body = re.sub(r"\\n?\\s*Exiting\\.\\s*$", "", body)
+    return body.strip()
 
 def main():
     ap = argparse.ArgumentParser()
@@ -127,6 +148,7 @@ def main():
         outputs.append({
             "id": row["id"], "category": row["category"],
             "prompt": row["prompt"], "output": raw[-12000:],
+            "response_text": extract_response(raw, prompt),
             "exit_code": code, "wall_seconds": elapsed,
             "prefill_tokens_per_second": parse_rate(raw, "prompt eval time"),
             "decode_tokens_per_second": parse_rate(raw, "eval time"),
