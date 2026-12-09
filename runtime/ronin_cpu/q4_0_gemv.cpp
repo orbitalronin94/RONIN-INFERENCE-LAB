@@ -1,5 +1,6 @@
 // Experimental Q4_0 fused-dequant dot-product kernel.
 // This is a kernel microbenchmark, not a complete GGUF/Transformer runtime.
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
