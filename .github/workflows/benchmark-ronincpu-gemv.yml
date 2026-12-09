@@ -17,8 +17,8 @@ jobs:
     steps:
       - name: Download exact source revision
         env:
-          SOURCE_REPOSITORY: \${{ github.event.pull_request.head.repo.full_name || github.repository }}
-          SOURCE_REF: \${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/source.tar.gz"
           mkdir -p "$GITHUB_WORKSPACE/source"
