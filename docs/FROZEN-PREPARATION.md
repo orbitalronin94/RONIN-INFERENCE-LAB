@@ -1,0 +1,52 @@
+# Frozen benchmark preparation / Preparación congelada de benchmarks
+
+## Purpose
+
+Avoid paying the same setup cost on every benchmark iteration while keeping every result reproducible. A benchmark run consumes a frozen set of source, toolchain, runtime binary, model files and holdout data. Preparation and measurement are separate phases.
+
+## Reuse layers
+
+1. **Pinned source and build cache.** The llama.cpp source revision is fixed. GitHub Actions restores `.runtime/llama.cpp` using a key containing runner OS, exact upstream commit, compiler version and CMake version. A cache miss fetches only the pinned commit (shallow fetch), then CMake builds the required binaries. A cache hit still runs CMake configure/build and CLI preflight, so an incomplete or incompatible cache cannot silently pass.
+2. **Per-run frozen model pool.** Each GGUF is downloaded once per workflow run, SHA-256 hashed, and kept in `models/` for later stages. The workflow does not assume multi-GB weights will remain in the GitHub Actions cache.
+3. **Pinned holdout and configuration.** The holdout and model matrix come from the exact source revision downloaded at the start of the run. Their hashes/revisions are captured in the manifest.
+4. **Immutable run manifest.** `scripts/write_frozen_manifest.py` records source and engine revisions, toolchain, runner, thread count, holdout hash, binary hash, and every downloaded GGUF's size and SHA-256. The manifest is uploaded with the raw benchmark evidence.
+
+## Cache invalidation
+
+The build cache key changes when any of these change: runner OS, llama.cpp commit, C++ compiler version, or CMake version. Change the key inputs whenever build flags or required targets change. Do not restore a cache from a different upstream commit. The build is reconfigured and preflighted after every restore.
+
+## Large model weights and GitHub limits
+
+Do not put the entire model matrix into `actions/cache` by default. GitHub Actions caches are size-limited, can be evicted, and can be costly to save/restore for multi-GB GGUFs. Model weights are instead frozen once within the run and verified by SHA-256. If cross-run model persistence becomes necessary, use a separately managed content-addressed object store or release asset with explicit retention and checksum verification; a cache hit must never be required for correctness.
+
+## Correctness boundaries
+
+- Never reuse a compiled binary across a changed source revision, compiler, CMake version, or build configuration.
+- Never reuse a model by filename alone; verify its SHA-256 against the frozen manifest.
+- Never rerun expensive correctness checks only because the benchmark repetition count changed. Rerun them when the kernel, fixtures, compiler flags affecting arithmetic, or reference implementation changes.
+- Keep a fast compile/smoke check on every relevant change.
+- Separate setup time from measured kernel/model time. Report both when evaluating workflow efficiency.
+- Preserve failed, partial and OOM runs; the manifest is written with `if: always()` so partial preparation remains diagnosable.
+
+## Pipeline
+
+```text
+PIN SOURCE + TOOLCHAIN
+        |
+RESTORE EXACT BUILD CACHE ---- cache miss ---> SHALLOW FETCH + BUILD
+        |                                      |
+        +---------------- PREFLIGHT <----------+
+                         |
+              FREEZE MODEL FILES
+                 + SHA-256
+                         |
+                WRITE MANIFEST
+                         |
+             PARALLEL / SERIAL TESTS
+                         |
+             RAW RESULTS + MANIFEST
+```
+
+## Current scope
+
+The initial implementation freezes the pinned llama.cpp build across workflow runs and retains all downloaded GGUFs during a single tournament run. It does not claim that model weights persist across separate GitHub Actions runs. The 6-hour runner limit remains a hard ceiling; split long experiments into separate jobs that consume the same frozen manifest/artifacts where practical.

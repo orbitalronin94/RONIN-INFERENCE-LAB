@@ -95,7 +95,7 @@ Son mediciones de microkernels con datos en caché frente a la referencia escala
 5. **R4 — Runtime:** CLI/API, planificador, límites de memoria y diagnóstico.
 6. **R5 — Inferencia integral:** tokens/s de prefill/decode, TTFT, latencia y RSS con cargas idénticas.
 
-Consulta la [hoja de ruta bilingüe](docs/ROADMAP.md), la [arquitectura del runtime](docs/RONIN_CPU_RUNTIME.md) y el [informe Q4_K](docs/RONIN_CPU_Q4K_VNNI.md).
+Consulta la [hoja de ruta bilingüe](docs/ROADMAP.md), la [arquitectura del runtime](docs/RONIN_CPU_RUNTIME.md), el [informe Q4_K](docs/RONIN_CPU_Q4K_VNNI.md) y la [preparación congelada de benchmarks](docs/FROZEN-PREPARATION.md).
 
 ### Estructura del repositorio
 
