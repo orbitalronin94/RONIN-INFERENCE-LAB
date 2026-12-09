@@ -20,14 +20,6 @@ on:
           - granite-4.2-3b-instruct
           - lfm2-2.6b-instruct
           - minicpm5-15b-a2.5b-instruct
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/benchmark-llm-server.yml"
-      - "scripts/run_llm_server_benchmark.py"
-      - "benchmarks/text-holdout-50.jsonl"
-      - "configs/llm-matrix.yaml"
-
 permissions:
   contents: read
 
