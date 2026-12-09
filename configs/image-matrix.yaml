@@ -1,0 +1,86 @@
+schema_version: 1
+hardware_target:
+  runner: ubuntu-latest
+  expected_vcpu: 4
+  expected_ram_gb: 16
+  gpu_required: false
+  memory_admission_ceiling_gb: 14.5
+  note: "CPU-only track; generation may be very slow."
+
+runtimes:
+  - id: diffusers-pytorch-cpu
+    repo: https://github.com/huggingface/diffusers
+    priority: baseline
+    device: cpu
+  - id: openvino-genai
+    repo: https://github.com/openvinotoolkit/openvino.genai
+    priority: conditional
+    device: cpu
+    note: "Only exact checkpoints/exports supported by pinned OpenVINO release."
+  - id: optimum-intel
+    repo: https://github.com/huggingface/optimum-intel
+    priority: exploratory
+    device: cpu
+
+models:
+  - id: sana-0.6b
+    family: Sana
+    source: https://github.com/NVlabs/Sana
+    tier: compact
+    revision: pin-before-run
+    enabled: false
+    note: "256px smoke test before 512px."
+  - id: sana-1.6b
+    family: Sana
+    source: https://github.com/NVlabs/Sana
+    tier: compact-medium
+    revision: pin-before-run
+    enabled: false
+  - id: flux.2-klein-4b
+    family: FLUX.2 Klein
+    source: https://huggingface.co/black-forest-labs
+    tier: medium
+    revision: pin-before-run
+    enabled: false
+    note: "Verify exact variant, license and CPU implementation."
+  - id: z-image-turbo
+    family: Z-Image
+    source: https://huggingface.co/Tongyi-MAI
+    tier: medium
+    revision: pin-before-run
+    enabled: false
+    note: "Verify CPU support and memory."
+  - id: sd3.5-medium-or-turbo
+    family: Stable Diffusion 3.5
+    source: https://huggingface.co/stabilityai
+    tier: medium
+    revision: pin-before-run
+    enabled: false
+    note: "Choose exact checkpoint after license and CPU feasibility review."
+
+generation:
+  smoke: {width: 256, height: 256, steps: 4, max_seconds: 1800}
+  controlled:
+    width: 512
+    height: 512
+    steps: 8
+    seed: 424242
+    guidance: model-compatible
+  capability:
+    resolutions: [[512, 512], [768, 768]]
+    seed: 424242
+    steps: model_recommended
+    guidance: model_recommended
+
+metrics:
+  automated: [clip_score, aesthetic_score, image_reward, image_sha256, generation_seconds, peak_rss_mb]
+  human_dimensions: [prompt_adherence, composition, anatomy_and_geometry, detail_and_materials, style_consistency, artifact_severity]
+  blind_review: true
+  reviewers_minimum: 2
+  preserve_raw_images: true
+
+admission:
+  require_immutable_revision: true
+  require_license_review: true
+  require_cpu_smoke: true
+  no_silent_resolution_or_step_changes: true
