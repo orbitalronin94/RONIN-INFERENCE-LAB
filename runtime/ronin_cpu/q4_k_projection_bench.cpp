@@ -101,7 +101,7 @@ static std::vector<float> run_block_major_individual(const Projection& p) {
 
 static std::vector<float> run_block_major_shared(
     const Projection& p, const std::array<BlockQ8K, kBlocks>& activations,
-    int tile_rows, bool skip_exact_zero_blocks) {
+    int tile_rows, bool skip_exact_zero_blocks, Q4K4RowFn kernel) {
     std::vector<float> out(kRows, 0.0f);
     for (int b = 0; b < kBlocks; ++b) {
         // Exact skip only: Q8_K d==0 makes the complete block contribution zero.
@@ -110,7 +110,7 @@ static std::vector<float> run_block_major_shared(
             const int tile_end = std::min(kRows, tile + tile_rows);
             for (int row = tile; row < tile_end; row += 4) {
                 float partial[4];
-                dot_q4k_q8k_avx2_4row(
+                kernel(
                     p.block_major.data() + static_cast<std::size_t>(b) * kRows + row,
                     activations[b], partial);
                 for (int lane = 0; lane < 4; ++lane) out[row + lane] += partial[lane];
@@ -186,6 +186,9 @@ int main() {
     }
     const auto scalar = run_scalar_row_major(p, p.activations);
     const Q4KDotFn selected_kernel = select_q4k_dot(features);
+    const Q4K4RowFn selected_four_row_kernel = select_q4k_4row(features);
+    std::cout << "four_row_dispatch,selected="
+              << selected_q4k_4row_backend(features) << "\\n";
     const auto row_major_selected = run_row_major_selected(p, selected_kernel);
     const auto block_major_selected = run_block_major_selected(p, selected_kernel);
     const auto row_major = run_row_major_avx2(p);
@@ -196,7 +199,7 @@ int main() {
         return 2;
     }
     for (int tile : {64, 128, 256, 512, 1024, 4096}) {
-        if (!same(scalar, run_block_major_shared(p, p.activations, tile, false))) {
+        if (!same(scalar, run_block_major_shared(p, p.activations, tile, false, selected_four_row_kernel))) {
             std::cerr << "projection shared/tiled parity failure tile_rows=" << tile << "\n";
             return 2;
         }
@@ -222,7 +225,7 @@ int main() {
             [&] { return run_block_major_individual(p); });
     for (int tile : {64, 128, 256, 512, 1024, 4096})
         measure("block_major_shared_avx2_4row", tile, pack_ms,
-                [&] { return run_block_major_shared(p, p.activations, tile, false); });
+                [&] { return run_block_major_shared(p, p.activations, tile, false, selected_four_row_kernel); });
     if (features.avx512_vnni) {
         for (int tile : {64, 128, 256, 512, 1024, 4096})
             measure("block_major_shared_vnni_4row", tile, pack_ms,
@@ -240,8 +243,8 @@ int main() {
             sparse_activations[b].bsums.fill(0);
         }
         const auto sparse_scalar = run_scalar_row_major(p, sparse_activations);
-        const auto no_skip = run_block_major_shared(p, sparse_activations, 512, false);
-        const auto skip = run_block_major_shared(p, sparse_activations, 512, true);
+        const auto no_skip = run_block_major_shared(p, sparse_activations, 512, false, selected_four_row_kernel);
+        const auto skip = run_block_major_shared(p, sparse_activations, 512, true, selected_four_row_kernel);
         if (!same(sparse_scalar, no_skip) || !same(sparse_scalar, skip)) {
             std::cerr << "exact-zero sparse skip parity failure sparsity="
                       << zero_percent << "%\n";
@@ -249,9 +252,9 @@ int main() {
         }
         const std::string suffix = std::to_string(zero_percent) + "pct_zero";
         measure(("sparse_no_skip_" + suffix).c_str(), 512, pack_ms,
-                [&] { return run_block_major_shared(p, sparse_activations, 512, false); });
+                [&] { return run_block_major_shared(p, sparse_activations, 512, false, selected_four_row_kernel); });
         measure(("sparse_exact_skip_" + suffix).c_str(), 512, pack_ms,
-                [&] { return run_block_major_shared(p, sparse_activations, 512, true); });
+                [&] { return run_block_major_shared(p, sparse_activations, 512, true, selected_four_row_kernel); });
     }
     return 0;
 }
