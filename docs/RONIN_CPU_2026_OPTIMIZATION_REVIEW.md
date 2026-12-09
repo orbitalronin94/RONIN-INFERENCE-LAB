@@ -1,0 +1,88 @@
+# RoninCPU — 2026 CPU inference optimization review
+
+**Date:** 2026-12-09  
+**Scope:** CPU-only decode and quantized GEMV; GitHub-hosted x86 runners.  
+**Status:** literature review plus measured kernel experiments; not an end-to-end performance claim.
+
+## Executive decision
+
+Prioritize data reuse, independent accumulators, multi-row GEMV and cache/streaming behavior before adding more ISA-specific arithmetic. A wider vector instruction is not automatically a faster model: decode is frequently limited by weight movement, and the winning kernel depends on the matrix shape, cache residency, row count and thread count.
+
+## Relevant 2026 work
+
+1. **FairyFuse — Multiplication-Free LLM Inference on CPUs via Fused Ternary Kernels** (April 2026).  
+   The paper exploits ternary weights and fuses several sub-GEMVs into AVX-512 masked add/subtract work. It reports 32.4 tok/s on a Xeon 8558P and a 1.24x end-to-end result against llama.cpp Q4_K_M for its specialized model.  
+   Source: https://arxiv.org/abs/2604.20913  
+   **Applicability:** useful direction for a future ternary model/format experiment, not a drop-in optimization for existing Q4_K GGUF weights.
+
+2. **ExaGEMM — Exploration Framework for CPU-Driven ML Inference via Associative In-Register Computing for Low-Bit GEMM** (July 2026).  
+   It explores low-bit kernels around register-resident lookup tables and workload-aware hardware support.  
+   Source: https://arxiv.org/abs/2607.14622  
+   **Applicability:** motivates studying register pressure, data reuse and shape-specific dispatch. The paper's hardware co-design assumptions must not be confused with gains on stock GitHub CPUs.
+
+3. **On-device large language models: a survey of model compression and system optimization** (May 2026).  
+   It organizes optimization around compression, kernel fusion, runtime/compiler work and KV-cache management, with an Accuracy/Latency/Energy/Memory evaluation protocol.  
+   Source: https://doi.org/10.1007/s10462-026-11538-1  
+   **Applicability:** adopt separate accuracy, latency and memory gates; never rank kernels on speed alone.
+
+4. **I/O for LLM inference: a survey of storage and memory bottlenecks** (July 2026).  
+   It separates weight, KV-cache and activation traffic and uses roofline reasoning to identify the active bottleneck.  
+   Source: https://doi.org/10.1007/s10462-026-11651-1  
+   **Applicability:** profile the actual decode path and working set; use cache-resident microbenchmarks only as diagnostic evidence.
+
+5. **Q4_K AVX-512 VNNI GEMV experiment** (public reproducibility report, 2026).  
+   It reports a 1.35–1.47x isolated kernel improvement but no end-to-end gain at its tuned eight-core point (0.951x); it also shows a small-core case where the candidate helped.  
+   Source: https://github.com/0xkaushik-ai/q4k-avx512-vnni  
+   **Applicability:** directly supports our rule to compare kernel and whole-model performance at multiple thread counts.
+
+6. **llama.cpp CPU Q4_K multi-row / expert-dot discussion** (December 2026).  
+   The described approach decodes a quantized block once for multiple output rows and prefetches future weight rows; reported gains are workload-specific and the discussion distinguishes exactness testing from speed.  
+   Source: https://github.com/ggml-org/llama.cpp/discussions/34057  
+   **Applicability:** high-priority candidate for our next GEMV design: amortize scale/min unpack and reuse activation/weight data across rows.
+
+## RoninCPU experiments
+
+### Existing Q4_K baseline
+
+The current prototype is a cache-resident Q4_K × Q8_K block dot product. It has scalar, AVX2 and runtime-dispatched AVX-512 VNNI implementations. It is not yet a full GGUF operator and has not yet been checked against the canonical upstream GGML function over randomized fixtures.
+
+### Dual-accumulator AVX2 experiment
+
+Commit `fdf083e6ca267012fce5732b40fcad07671adefcdb81204e1322fac5dbeb01f1` added a second AVX2 implementation with two independent vector accumulators.
+
+GitHub Actions run 48299004985, hosted x86-64 CPU without AVX-512:
+- Scalar: 206.444 ns/block (4.844 M blocks/s)
+- AVX2 original: 25.4259 ns/block (39.330 M blocks/s)
+- AVX2 dual accumulator: 24.6213 ns/block (40.615 M blocks/s)
+- Identical aggregate checksum; per-case parity passed.
+
+This is approximately 3.3% over the original AVX2 path on this single runner/run. It is a hot-cache kernel result, not a model-level speedup. It requires repeat measurements before promotion.
+
+### Four-accumulator experiment
+
+A four-independent-accumulator candidate is under test. Keep it only if it passes parity and gives a repeatable improvement; register pressure or instruction scheduling may make it slower.
+
+## Next experiments, ordered by expected leverage
+
+1. Complete repeated A/B measurements for 1-, 2- and 4-accumulator Q4_K AVX2 candidates. Capture CPU model, compiler, flags, median/p90 and checksums.
+2. Add a multi-row GEMV benchmark (1, 4 and 8 output rows) so quant scale/min decode and activation reads can be amortized across rows.
+3. Add working-set modes: L1/L2-resident, LLC-resident and streaming beyond LLC. Include randomized traversal to avoid accidentally measuring a tiny hot set.
+4. Add explicit prefetch-distance experiments only after profiling cache misses; retain a no-prefetch baseline.
+5. Compare against the pinned llama.cpp implementation on the same runner, same model, same threads and same prompts.
+6. Verify Q4_K × Q8_K against the canonical GGML reference on deterministic and randomized valid blocks, including extreme scales and quant values.
+7. Integrate the winning operator into a minimal GGUF execution path and require logits/token parity before any end-to-end claim.
+
+## Promotion gates
+
+- Correctness: canonical GGML reference parity and sanitizers.
+- Kernel speed: at least three independent runner executions; report median and p90; candidate must exceed measurement noise (target >= 3% repeatable).
+- Model speed: no promotion without end-to-end prefill/decode, TTFT and peak RSS on identical conditions.
+- Regression: retain scalar fallback and runtime CPU feature dispatch; never execute AVX2/VNNI on unsupported hardware.
+- Quality: no quantization/model-format change without a fixed quality holdout.
+
+## Explicit non-goals
+
+- Do not claim FairyFuse's ternary results transfer to Q4_K.
+- Do not equate VNNI availability with a guaranteed win.
+- Do not publish hot-cache blocks/s as tokens/s.
+- Do not replace canonical upstream kernels until correctness and end-to-end performance gates pass.
