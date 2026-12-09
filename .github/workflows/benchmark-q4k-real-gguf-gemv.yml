@@ -1,0 +1,174 @@
+name: RoninCPU real GGUF Q4_K layer GEMV vs pinned GGML
+
+on:
+  pull_request:
+    paths:
+      - "runtime/ronin_cpu/q4k_real_gguf_gemv_bench.cpp"
+      - "runtime/ronin_cpu/q4_k_vnni.cpp"
+      - "runtime/ronin_cpu/q4_k_gguf_layout.h"
+      - "runtime/ronin_cpu/gguf_reader.cpp"
+      - "runtime/ronin_cpu/gguf_reader.h"
+      - ".github/workflows/benchmark-q4k-real-gguf-gemv.yml"
+  push:
+    branches: [main]
+    paths:
+      - "runtime/ronin_cpu/q4k_real_gguf_gemv_bench.cpp"
+      - "runtime/ronin_cpu/q4_k_vnni.cpp"
+      - "runtime/ronin_cpu/q4_k_gguf_layout.h"
+      - "runtime/ronin_cpu/gguf_reader.cpp"
+      - "runtime/ronin_cpu/gguf_reader.h"
+      - ".github/workflows/benchmark-q4k-real-gguf-gemv.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  LLAMA_CPP_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  TARGET_TENSOR: blk.0.ffn_down.weight
+
+concurrency:
+  group: ronin-q4k-real-gguf-gemv-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2, 3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Download exact RoninCPU source revision
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/ronincpu.tar.gz"
+          mkdir -p "$GITHUB_WORKSPACE/source"
+          tar -xzf "$RUNNER_TEMP/ronincpu.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE/source"
+
+      - name: Fetch pinned llama.cpp GGML source
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git .runtime/llama.cpp
+          git -C .runtime/llama.cpp fetch --depth 1 origin "$LLAMA_CPP_COMMIT"
+          git -C .runtime/llama.cpp checkout --detach FETCH_HEAD
+          test "$(git -C .runtime/llama.cpp rev-parse HEAD)" = "$LLAMA_CPP_COMMIT"
+          git -C .runtime/llama.cpp submodule update --init --depth 1 ggml
+          test -f .runtime/llama.cpp/ggml/CMakeLists.txt
+
+      - name: Capture runner and configure pinned GGML
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts models
+          lscpu | tee artifacts/lscpu.txt
+          free -h | tee artifacts/memory.txt
+          c++ --version | head -n1 | tee artifacts/compiler.txt
+          cmake -S .runtime/llama.cpp -B .runtime/llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=ON \
+            -DGGML_STATIC=ON \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_CPU=ON \
+            -DGGML_CUDA=OFF \
+            -DGGML_OPENMP=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF
+          cmake --build .runtime/llama.cpp/build --target ggml-cpu -j4
+
+      - name: Restore pinned model cache
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: ${{ runner.os }}-ronin-model-${{ env.MODEL_REPO }}-${{ env.MODEL_REVISION }}-${{ env.MODEL_FILE }}
+
+      - name: Download and verify pinned Qwen3.5 GGUF
+        run: |
+          set -euo pipefail
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 4 --retry-delay 2 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+              --output "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+          stat -c 'model_bytes=%s' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+          printf 'model_sha256=%s\nmodel_revision=%s\nllama_cpp_commit=%s\n' \
+            "$MODEL_SHA256" "$MODEL_REVISION" "$LLAMA_CPP_COMMIT" > artifacts/pins.txt
+
+      - name: Save pinned model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: ${{ runner.os }}-ronin-model-${{ env.MODEL_REPO }}-${{ env.MODEL_REVISION }}-${{ env.MODEL_FILE }}
+
+      - name: Compile real GGUF GEMV benchmark
+        run: |
+          set -euo pipefail
+          GGML_CPU_LIB="$(find .runtime/llama.cpp/build -name 'libggml-cpu.a' -print -quit)"
+          GGML_BASE_LIB="$(find .runtime/llama.cpp/build -name 'libggml-base.a' -print -quit)"
+          test -n "$GGML_CPU_LIB"
+          test -n "$GGML_BASE_LIB"
+          c++ -O3 -std=c++17 -fno-tree-vectorize \
+            -I .runtime/llama.cpp/ggml/include \
+            -I .runtime/llama.cpp/ggml/src \
+            -I .runtime/llama.cpp/ggml/src/ggml-cpu \
+            source/runtime/ronin_cpu/q4k_real_gguf_gemv_bench.cpp \
+            source/runtime/ronin_cpu/gguf_reader.cpp \
+            -Wl,--start-group "$GGML_CPU_LIB" "$GGML_BASE_LIB" -Wl,--end-group \
+            -lm -pthread -ldl -o "$RUNNER_TEMP/q4k-real-gguf-gemv"
+
+      - name: Verify real-weight parity and measure repeated GEMV
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/q4k-real-gguf-gemv" "models/$MODEL_FILE" "$TARGET_TENSOR" \
+            | tee artifacts/q4k-real-gguf-gemv.csv
+
+      - name: Validate benchmark CSV and repetition count
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import csv
+          import math
+          from pathlib import Path
+
+          rows = list(csv.reader(Path("artifacts/q4k-real-gguf-gemv.csv").open(newline="")))
+          if len(rows) != 7:
+              raise SystemExit(f"expected 7 CSV rows, got {len(rows)}")
+          metadata_header, metadata = rows[0], rows[1]
+          if len(metadata_header) != len(metadata):
+              raise SystemExit("metadata header/value column count mismatch")
+          meta = dict(zip(metadata_header, metadata))
+          if int(meta["repetitions"]) != 21:
+              raise SystemExit(f"expected 21 timed repetitions, got {meta['repetitions']}")
+          expected = {
+              "ggml_pinned_x86",
+              "ronin_v5_f16c_shuffle",
+              "ronin_v7_prepared_scale_block_major",
+              "ronin_v7_prepared_scale_full_row",
+          }
+          variants = {row[0] for row in rows[3:]}
+          if variants != expected:
+              raise SystemExit(f"unexpected benchmark variants: {variants}")
+          for row in rows[3:]:
+              median, p90, checksum = map(float, row[1:4])
+              if not all(math.isfinite(x) for x in (median, p90, checksum)) or median <= 0 or p90 <= 0:
+                  raise SystemExit(f"invalid measurement row: {row}")
+          print("CSV schema, variants, finite timings and 21 repetitions: OK")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ronincpu-real-gguf-gemv-${{ matrix.replica }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30

@@ -394,4 +394,44 @@ Run **48364504030** repeated the same 31-repetition, three-warmup, rotated inter
 
 All six v7 runs beat the same-run pinned GGML x86 median; the independent interleaved medians show the same direction. Every implementation retained checksum `-7200220.217` and exact parity against the generic GGML oracle. The measured one-time prepared-scale conversion was 3.81–5.22 ms. Using the per-run GGML-minus-v7 savings, the derived fixture break-even is now approximately **75–188 repeated projections**. This range is sensitive to runner CPU and is not a production cache policy.
 
-This is now repeatable cross-vendor evidence for the prepared metadata representation on the tested CPUs, not a universal x86 guarantee. It still uses synthetic weights and a single 4096×4096 shape. Keep v7 experimental until a real GGUF layer is run with real Q4_K weights, representative Q8_K activations, the same pinned GGML oracle, and full preparation/RSS/reuse accounting.
+This is repeatable cross-vendor evidence for the prepared metadata representation on the tested CPUs, not a universal x86 guarantee. It still uses synthetic weights and a single 4096×4096 shape.
+
+### Real-GGUF harness layout correction
+
+The first compiled real-weight attempt (Actions **48367857209**) exposed an important harness error, not a confirmed kernel regression: `pack_q4k_tensor_view_block_major` produces `[K-block][output-row]`, but the first version indexed that vector as `[output-row][K-block]` and called the contiguous-row GEMV kernels. All three runners reproduced the mismatch (GGML x86 vs generic max abs < 9e-7; Ronin v5 first output -1.91448 vs -1.35075). No performance numbers were emitted or accepted.
+
+The corrected harness now consumes the actual block-major representation with four-row Q8_K activation-reuse kernels, iterating K blocks and accumulating each block's four outputs. A prepared-scale v7 four-row counterpart consumes the same packed layout. This makes the benchmark test the intended mmap-pack → prepared-weight → block-major GEMV chain rather than accidentally transposing the indexing contract. The corrected revision is under test; parity remains a hard gate.
+
+### Real GGUF layer gate (2026-12-09; PR #31)
+
+The next experiment now uses the pinned Qwen3.5-4B Q4_K_M artifact (repository revision `8d43d97`, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`) and the real `blk.0.ffn_down.weight` tensor. The GGML reference reads the original row-major tensor directly from a read-only mmap view; the Ronin path directly packs that view into block-major storage and prepares v7 scale/min metadata. This isolates a real-weight layer GEMV without claiming full-model execution.
+
+Important limitation: activations are deterministic synthetic values quantized to Q8_K with the pinned GGML routine, not activations captured from a forward pass. The harness requires output parity against the generic GGML oracle before timing and records direct-pack cost, scale-preparation cost, repeated GEMV latency and peak RSS.
+
+The first three-runner attempt (Actions **48366531684**) downloaded and SHA-256-verified the model on all runners but failed during harness compilation due to a duplicate `count` declaration. It produced no valid timing artifacts. PR #31 fixes the duplicate declaration and corrects cold-cost accounting to use the first pack and first preparation measurements rather than a pack median. **The real-layer performance gate remains pending until that corrected revision completes.**
+
+
+### Real GGUF full-row follow-up (2026-12-09)
+
+The corrected real-weight harness (Actions **48369075040**, EPYC runner replica 3) now passes parity for both the block-major four-row implementation and the prepared-scale implementation: GGML x86 vs generic max abs **8.64e-7**; Ronin v5 and v7 vs generic max abs **6.84e-7**. The one completed runner measured 0.9539 ms for pinned GGML x86, 2.1739 ms for v5 and 1.8735 ms for the block-major prepared v7. This is a single-runner, single-layer result: v7 is still **1.96× slower** than GGML x86. The workflow run was cancelled before replicas 1 and 2 completed, so this is diagnostic only and not a cross-runner conclusion.
+
+The next candidate addresses a layout/algorithm mismatch: the existing synthetic winner `dot_q4k_q8k_avx2_row_v7_prepared` keeps accumulators live across the full K dimension but expects contiguous `[output-row][K-block]` weights. The real GGUF adapter naturally emits `[K-block][output-row]` to share Q8_K activations. The harness now explicitly transposes the prepared weights to row-major, times that reorder separately, and benchmarks the full-row kernel as a fourth variant. This avoids pretending the block-major four-row loop is equivalent to the previously measured full-row kernel. Its parity, timing and extra memory/reorder cost remain pending on three runners.
+
+No speedup claim is made from the one-runner sample. The next acceptance gate is three independent runners, parity, medians/p90, and the full-row reorder cost reported separately. Even a faster layer kernel does not establish end-to-end inference improvement.
+
+
+### Three-runner real GGUF full-row result (2026-12-09)
+
+Actions run [48370970227](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48370970227) completed successfully on three independent 4-vCPU runners using the same pinned Qwen3.5-4B Q4_K_M tensor `blk.0.ffn_down.weight` (2,560 output rows, K=9,216, 36 Q4_K blocks/row), 21 interleaved repetitions and three warmups. The four variants passed the CSV gate and numerical parity against the generic GGML oracle on every runner: GGML x86 max abs 8.64e-7; Ronin v5/v7 block-major 6.84e-7; Ronin v7 full-row 8.34e-7.
+
+| Runner | GGML x86 | Ronin v7 full-row | Speedup |
+|---|---:|---:|---:|
+| Intel Xeon 6975P-C | 0.7474 ms | 0.6567 ms | 1.138× |
+| AMD EPYC 7763 | 0.9162 ms | 0.8481 ms | 1.080× |
+| AMD EPYC 9V74 | 0.6874 ms | 0.5399 ms | 1.273× |
+
+The full-row candidate beat pinned GGML x86 on all three tested hosts; median of the three per-run speedup ratios is **1.138×**. In contrast, the block-major four-row v7 path remained slower than GGML on every runner (1.4352/1.8630/1.4352 ms respectively; see artifacts for exact runner CSVs). The winning algorithm is therefore the prepared full-row kernel, not the four-row block-major reuse kernel.
+
+The row-major prepared-weight reorder cost was 1.2260/2.2445/3.7870 ms, and the extra row-major prepared copy is 13,639,680 bytes (13.64 MB). Direct mmap pack + scale preparation + row-major reorder cold cost was approximately 10.30/15.71/16.11 ms per tested layer. Dividing this one-time cost by the measured per-call savings gives a fixture-specific break-even of roughly **114/231/109 repeated projections**. This is a derived single-layer amortization estimate, not model-load time or whole-model speedup. It assumes the converted representation is retained and reused; cache policy and aggregate memory across all model layers remain open.
+
+This is the first three-runner real-weight layer result where a Ronin path beats pinned GGML x86 consistently. It is not end-to-end inference: activations are deterministic synthetic Q8_K, only one layer is tested, and no token/s result is claimed. Next: preserve the winning full-row prepared layout through a model-weight cache, test additional real layers and shapes, then integrate the same operator into R3's minimal transformer before any R5 full-model claim.
