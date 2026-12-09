@@ -1,4 +1,5 @@
 #include "qwen35_model.h"
+#include "qwen35_ffn.h"
 #include "qwen35_q4k_projection.h"
 
 #include <algorithm>
@@ -116,6 +117,80 @@ int main(int argc, char** argv) {
               << "real_q4k_repetitions=" << repetitions << '\n'
               << "real_q4k_scalar_auto_parity=PASS\n"
               << "real_q4k_projection=PASS\n";
+    const auto* post_attention_norm =
+        model.find_tensor("blk.0.post_attention_norm.weight");
+    const auto* ffn_gate = model.find_tensor("blk.0.ffn_gate.weight");
+    const auto* ffn_up = model.find_tensor("blk.0.ffn_up.weight");
+    if (!post_attention_norm || !ffn_gate || !ffn_up) {
+        std::cerr << "missing layer-0 FFN tensors in model registry\n";
+        return 16;
+    }
+    constexpr std::size_t ffn_hidden = 2560;
+    std::vector<float> ffn_residual(ffn_hidden);
+    std::vector<float> ffn_output(ffn_hidden);
+    std::vector<float> ffn_reference(ffn_hidden);
+    for (std::size_t i = 0; i < ffn_hidden; ++i)
+        ffn_residual[i] = std::sin(static_cast<float>(i) * 0.003f);
+
+    auto run_ffn = [&](bool force_scalar, std::vector<float>& destination,
+                       double& elapsed_ms) {
+        const auto start = std::chrono::steady_clock::now();
+        const bool ok = ronin::qwen35::ffn_block_f32(
+            *post_attention_norm, *ffn_gate, *ffn_up, *first_ffn,
+            ffn_residual.data(), destination.data(), force_scalar, &error);
+        elapsed_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+        return ok;
+    };
+
+    double ffn_warmup_ms = 0.0;
+    if (!run_ffn(false, ffn_output, ffn_warmup_ms) ||
+        !run_ffn(true, ffn_reference, ffn_warmup_ms)) {
+        std::cerr << "real Qwen3.5 FFN subgraph failed: " << error << '\n';
+        return 17;
+    }
+    constexpr std::size_t ffn_repetitions = 5;
+    std::array<double, ffn_repetitions> ffn_auto_samples{};
+    std::array<double, ffn_repetitions> ffn_scalar_samples{};
+    for (std::size_t rep = 0; rep < ffn_repetitions; ++rep) {
+        if (!run_ffn(false, ffn_output, ffn_auto_samples[rep]) ||
+            !run_ffn(true, ffn_reference, ffn_scalar_samples[rep])) {
+            std::cerr << "real Qwen3.5 FFN subgraph failed: " << error << '\n';
+            return 17;
+        }
+        for (std::size_t row = 0; row < ffn_hidden; ++row) {
+            if (!std::isfinite(ffn_output[row]) || !std::isfinite(ffn_reference[row])) {
+                std::cerr << "real Qwen3.5 FFN returned non-finite output\n";
+                return 18;
+            }
+            const double tolerance = 5e-3 *
+                std::max(1.0, std::fabs(static_cast<double>(ffn_reference[row])));
+            if (std::fabs(static_cast<double>(ffn_output[row]) -
+                          ffn_reference[row]) > tolerance) {
+                std::cerr << "real Qwen3.5 FFN scalar/automatic parity failed at row "
+                          << row << '\n';
+                return 19;
+            }
+        }
+    }
+    std::sort(ffn_auto_samples.begin(), ffn_auto_samples.end());
+    std::sort(ffn_scalar_samples.begin(), ffn_scalar_samples.end());
+    const double ffn_auto_median = ffn_auto_samples[ffn_repetitions / 2];
+    const double ffn_scalar_median = ffn_scalar_samples[ffn_repetitions / 2];
+    const double ffn_speedup = ffn_auto_median > 0.0
+        ? ffn_scalar_median / ffn_auto_median : 0.0;
+    double ffn_checksum = 0.0;
+    for (std::size_t i = 0; i < ffn_output.size(); ++i)
+        ffn_checksum += ffn_output[i] * (1.0 + (i % 13) * 0.001);
+
+    std::cout << "real_qwen35_ffn_checksum=" << ffn_checksum << '\n'
+              << std::fixed << std::setprecision(4)
+              << "real_qwen35_ffn_auto_median_ms=" << ffn_auto_median << '\n'
+              << "real_qwen35_ffn_scalar_median_ms=" << ffn_scalar_median << '\n'
+              << "real_qwen35_ffn_scalar_over_auto_speedup=" << ffn_speedup << '\n'
+              << "real_qwen35_ffn_repetitions=" << ffn_repetitions << '\n'
+              << "real_qwen35_ffn_scalar_auto_parity=PASS\n"
+              << "real_qwen35_ffn=PASS\n";
     std::cout << "tensor_inventory_begin\n";
     for (const auto& descriptor : model.gguf_file().tensors) {
         std::cout << "tensor=" << descriptor.name
