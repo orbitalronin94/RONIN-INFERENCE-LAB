@@ -111,16 +111,9 @@ bool gated_delta_net_step_f32(
         float prediction[256] = {};
         float result[256] = {};
 
-        // S <- exp(g) S. The state is row-major [key_dim, value_dim].
-        const std::size_t state_size = key_dim * value_dim;
-#if defined(_OPENMP)
-#pragma omp simd
-#endif
-        for (std::size_t i = 0; i < state_size; ++i)
-            s[i] *= decay;
-
-        // prediction = S^T k. Iterate rows first so the inner value dimension
-        // is contiguous and auto-vectorizable (the former loop was strided).
+        // Compute prediction from the decayed state without writing a
+        // separate decay pass. This removes one complete read+write sweep
+        // over the 128x128 recurrent matrix for every head and token.
         for (std::size_t i = 0; i < key_dim; ++i) {
             const float* row = s + i * value_dim;
             const float key_value = k[i];
@@ -128,7 +121,7 @@ bool gated_delta_net_step_f32(
 #pragma omp simd
 #endif
             for (std::size_t j = 0; j < value_dim; ++j)
-                prediction[j] += row[j] * key_value;
+                prediction[j] += (row[j] * decay) * key_value;
         }
 
         // Reuse prediction as delta after the reduction.
@@ -138,8 +131,8 @@ bool gated_delta_net_step_f32(
         for (std::size_t j = 0; j < value_dim; ++j)
             prediction[j] = beta[head] * (v[j] - prediction[j]);
 
-        // S <- S + k delta^T; output = S^T q. Both passes now stream
-        // contiguous state rows instead of walking columns with a 512B stride.
+        // Fuse state decay and delta update into one streaming pass:
+        // S <- exp(g) S + k delta^T; output = S^T q.
         for (std::size_t i = 0; i < key_dim; ++i) {
             float* row = s + i * value_dim;
             const float key_value = k[i];
@@ -148,7 +141,8 @@ bool gated_delta_net_step_f32(
 #pragma omp simd
 #endif
             for (std::size_t j = 0; j < value_dim; ++j) {
-                row[j] += key_value * prediction[j];
+                const float decayed = row[j] * decay;
+                row[j] = decayed + key_value * prediction[j];
                 result[j] += row[j] * query_value;
             }
         }
