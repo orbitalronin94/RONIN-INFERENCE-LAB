@@ -61,6 +61,27 @@ static float dot_avx2(const BlockQ4_0& b, const float* x) {
 }
 #endif
 
+#if defined(__AVX2__) && (defined(__GNUC__) || defined(__clang__))
+__attribute__((target("avx512f,avx512bw,fma")))
+static float dot_avx512(const BlockQ4_0& b, const float* x) {
+    const __m128i packed = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b.qs.data()));
+    const __m128i mask = _mm_set1_epi8(0x0f);
+    const __m128i low = _mm_and_si128(packed, mask);
+    const __m128i high = _mm_and_si128(_mm_srli_epi16(packed, 4), mask);
+    const __m512i offset = _mm512_set1_epi32(8);
+    const __m512 scale = _mm512_set1_ps(b.scale);
+
+    const __m512i qlo_i32 = _mm512_sub_epi32(_mm512_cvtepu8_epi32(low), offset);
+    const __m512i qhi_i32 = _mm512_sub_epi32(_mm512_cvtepu8_epi32(high), offset);
+    const __m512 qlo = _mm512_mul_ps(_mm512_cvtepi32_ps(qlo_i32), scale);
+    const __m512 qhi = _mm512_mul_ps(_mm512_cvtepi32_ps(qhi_i32), scale);
+
+    const __m512 acc_lo = _mm512_mul_ps(qlo, _mm512_loadu_ps(x));
+    const __m512 acc_hi = _mm512_mul_ps(qhi, _mm512_loadu_ps(x + 16));
+    return _mm512_reduce_add_ps(_mm512_add_ps(acc_lo, acc_hi));
+}
+#endif
+
 int main(int argc, char** argv) {
     const int iterations = argc > 1 ? std::max(1000, std::atoi(argv[1])) : 2000000;
     std::mt19937 rng(424242);
@@ -79,6 +100,18 @@ int main(int argc, char** argv) {
     if (std::fabs(reference - vectorized) > 1e-4f) {
         std::cerr << "AVX2 parity failure: " << reference << " vs " << vectorized << "\n";
         return 2;
+    }
+#endif
+#if defined(__AVX2__) && (defined(__GNUC__) || defined(__clang__))
+    const bool has_avx512 = __builtin_cpu_supports("avx512f") &&
+                            __builtin_cpu_supports("avx512bw") &&
+                            __builtin_cpu_supports("fma");
+    if (has_avx512) {
+        const float vectorized512 = dot_avx512(block, x.data());
+        if (std::fabs(reference - vectorized512) > 1e-4f) {
+            std::cerr << "AVX-512 parity failure: " << reference << " vs " << vectorized512 << "\n";
+            return 3;
+        }
     }
 #endif
 
@@ -109,6 +142,13 @@ int main(int argc, char** argv) {
     bench(dot_avx2, "avx2");
 #else
     std::cout << "avx2,unavailable=1\n";
+#endif
+#if defined(__AVX2__) && (defined(__GNUC__) || defined(__clang__))
+    if (has_avx512) {
+        bench(dot_avx512, "avx512");
+    } else {
+        std::cout << "avx512,unavailable=1\n";
+    }
 #endif
     (void)sink;
     return 0;
