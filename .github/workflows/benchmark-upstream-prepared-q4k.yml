@@ -58,10 +58,12 @@ jobs:
           git --version | tee artifacts/git-version.txt
           cmake --version | head -n1 | tee artifacts/cmake-version.txt
           c++ --version | head -n1 | tee artifacts/compiler-version.txt
-          if ! grep -qw avx512_prepared /proc/cpuinfo; then
-            echo "This runner does not expose AVX-512 prepared metadata; no prepared metadata result can be measured."
-            exit 78
-          fi
+          for feature in avx2 fma f16c; do
+            if ! grep -qw "$feature" /proc/cpuinfo; then
+              echo "This runner does not expose $feature; prepared Q4_K AVX2 path cannot run."
+              exit 78
+            fi
+          done
           grep -m1 -E '^flags[[:space:]]*:' /proc/cpuinfo | tee artifacts/cpu-flags.txt
 
       - name: Restore pinned Qwen3.5 model
