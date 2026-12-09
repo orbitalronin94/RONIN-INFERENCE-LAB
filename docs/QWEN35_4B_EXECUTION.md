@@ -366,3 +366,16 @@ The final-hidden diagnostic completed in **Actions 48387188710 — PASS**:
 The corresponding logit MAEs were 0.0672261 and 0.0584356. Since the hidden-state error is larger than the logit error, the dominant remaining mismatch is upstream of the tied output head.
 
 The next diagnostic enables llama.cpp's per-layer input-embedding capture for all 32 layers and compares those vectors against Ronin's captured layer inputs. This should identify the first layer where the hidden state diverges, rather than guessing which operator is responsible.
+
+
+## Numerical reference trace: first 2 tokens vs llama.cpp
+
+**Actions 48389145360 — PASS**, pinned llama.cpp commit `756aea708a097e27c1aa437c4f1a2059c592ab8a`, exact Qwen3.5-4B Q4_K_M hash, 4-vCPU GitHub runner. The harness now records the hidden-state input to each of the 32 blocks, plus final hidden and logits, for automatic and scalar Ronin paths.
+
+Observed:
+- Both tokens retain the same greedy top-1 as llama.cpp (token IDs 198 and 220).
+- Token 1 logits: MAE 0.06526, RMSE 0.08236, max abs 0.38085; final hidden MAE 0.10151.
+- Token 2 logits: MAE 0.06198, RMSE 0.07966, max abs 0.52776; final hidden MAE 0.08134.
+- Error is small in early blocks and grows through depth. At token 1, hidden-input MAE is 0 at layer 0, 0.000586 at layer 2, 0.008568 at layer 22, and 0.033778 at layer 31. At token 2, layer 31 MAE is 0.024303.
+
+Interpretation: this proves a functioning full 32-layer token-forward path and top-1 agreement for this two-token probe, **not** numerical equivalence. The layer trace makes the accumulating drift measurable; next work is to add true text-tokenized prompt/greedy-decode tests and then isolate recurrent/attention/quantized-GEMV error by intermediate activation. Do not extrapolate these two tokens to a 50-question quality result or a tokens/s win.
