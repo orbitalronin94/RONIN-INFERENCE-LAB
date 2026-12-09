@@ -1,8 +1,6 @@
 name: Upstream Q4_K V8 scale-cache — paired full-model A/B
 
 on:
-  push:
-    branches: [run/upstream-q4k-v8-full-model-once]
   workflow_dispatch:
     inputs:
       repeats:
