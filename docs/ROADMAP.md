@@ -87,10 +87,10 @@ The old Ronin GGUF reader, model registry and Qwen3.5 session remain useful as i
 - **Exit:** three repeatable pristine-upstream runs with raw JSON/CSV artifacts and a stable baseline. Existing llama.cpp baseline results are historical reference, not a substitute for this new matched baseline.
 
 **M3 — Integrate one Ronin delta**
-- First candidate: a minimal AVX-512 VNNI Q4_K × Q8_K helper inside upstream's existing x86 `ggml_vec_dot_q4_K_q8_K` operation.
-- Keep the existing scheduler ABI, `nrows=1`, `nrc=1`, upstream AVX2 implementation and generic fallback unchanged. Cache CPU feature detection outside the per-row hot path.
-- Use `.github/workflows/benchmark-upstream-q4k-vnni.yml` for the manual paired pristine-vs-patched build, Qwen3.5 prefill/decode measurements and deterministic output smoke.
-- Keep the full-row prepared-GEMV/cache candidate as a second hypothesis only after this minimal patch is measured.
+- First candidate for integration: the opt-in prepared-scale full-row V7 AVX2 path. The three-runner interleaved kernel tournament measured 1.062×–1.102× versus pinned upstream GGML x86 (median 1.078×), with matching checksums. This is still a synthetic projection result, not a model throughput win; preparation cost is about 4.0–5.3 ms and the prepared representation adds 262,144 bytes for the tested tensor. See [the measured tournament report](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md).
+- The current Ronin AVX-512 VNNI implementation is a rejected kernel hypothesis: it measured about 2.5× slower than upstream x86 on both VNNI-capable runners. Do not dispatch it as an optimization.
+- Keep upstream's scheduler ABI, `nrows=1`, `nrc=1`, AVX2 implementation and generic fallback unchanged. Add V7 behind the existing Q4_K operation boundary with a bounded lifetime-safe per-tensor prepared-scale cache; upstream remains the default/fallback.
+- Use `.github/workflows/benchmark-q4k-ggml-upstream.yml` for the manual three-runner kernel tournament and `.github/workflows/benchmark-upstream-q4k-vnni.yml` only as a separate full-model falsification/diagnostic run.
 - Read the exact upstream GGML CPU operation selected for this tensor/shape/ISA before changing anything; do not replace the loader, graph or model layer.
 - Keep upstream's kernel as the control and fallback. Keep scalar/oracle tests for numerical correctness.
 - Charge weight preparation, cache allocation, extra bytes and cold-start overhead to any prepared-weight candidate.
