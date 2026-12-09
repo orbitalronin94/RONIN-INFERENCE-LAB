@@ -31,7 +31,7 @@ class TimingParserTests(unittest.TestCase):
 
     def test_standard_reasoning_is_removed(self):
         raw = "visible answer\\n<think>private trace</think> hidden"
-        self.assertEqual(sanitize_model_output(raw), "visible answer\\n")
+        self.assertEqual(sanitize_model_output(raw), "visible answer\\n hidden")
 
     def test_missing_rate_is_null(self):
         self.assertIsNone(parse_rate("no timing metrics emitted", "eval time"))
