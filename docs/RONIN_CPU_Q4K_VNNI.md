@@ -107,3 +107,22 @@ Los casos de 16/64 filas no son kernels dedicados: invocan repetidamente el prim
 2. Comparación en el mismo host contra Q4_K × Q8_K de llama.cpp fijado.
 3. Integración mínima GGUF/operadores y paridad de logits.
 4. Prefill/decode integral, tokens/s, TTFT, latencia total y RSS máximo.
+
+
+### Segunda matriz independiente de working sets (run 48304689059)
+
+La segunda matriz usó tres runners independientes: dos AMD EPYC 9V74 (L3 32 MiB) y un Intel Xeon 6973P-C (L3 480 MiB). Se probaron 4/16/64 filas con conjuntos de 16 KiB, 256 KiB, 8 MiB, 64 MiB y 512 MiB. Cada caso tuvo una pasada de calentamiento y tres repeticiones medidas; los conjuntos pequeños se repitieron hasta cubrir al menos 65.536 bloques de salida. Los 45 casos pasaron paridad escalar/AVX2/compartida con checksums coincidentes.
+
+Speedup = latencia de llamadas individuales / latencia compartida; valores superiores a 1 son mejores:
+
+| Working set | 4 filas | 16 filas | 64 filas |
+|---|---:|---:|---:|
+| 16 KiB | 1,036–1,074× | 1,066–1,087× | 1,049–1,062× |
+| 256 KiB | 1,016–1,065× | 1,024–1,073× | 1,036–1,069× |
+| 8 MiB | 0,976–1,064× | 1,026–1,127× | 1,008–1,128× |
+| 64 MiB | 1,055–1,111× | 1,075–1,142× | 1,040–1,072× |
+| 512 MiB | 0,973–1,055× | 1,067–1,228× | 1,053–1,150× |
+
+En esta muestra, 16 y 64 filas fueron más rápidas en las tres réplicas para todos los working sets. Cuatro filas tuvo dos regresiones pequeñas en Intel (8 MiB y 512 MiB). Los mayores aumentos aparecieron con 16/64 filas a 512 MiB. Los 64 MiB caben en la LLC Intel de 480 MiB, pero exceden la L3 AMD de 32 MiB; 512 MiB excede todas las LLC observadas.
+
+Los casos de 16/64 filas no son kernels dedicados: repiten el primitivo compartido de cuatro filas sobre más filas de salida. Esto apoya evaluar el uso por lotes del primitivo, no una política universal de dispatch. Combinado con la matriz anterior 48304407580 y el resultado aislado del Xeon 8573C, el comportamiento sigue dependiendo de CPU, caché y forma. Son microbenchmarks de kernel, no tokens/s de modelos.
