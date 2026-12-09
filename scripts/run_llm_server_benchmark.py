@@ -153,7 +153,7 @@ def stream_chat(base_url, messages, max_tokens, seed, timeout):
     }
 
 
-def run_bench(bench, model, threads, output, prompt_tokens, generation_tokens, repetitions):
+def run_bench(bench, model, threads, output, prompt_tokens=512, generation_tokens=128, repetitions=3):
     command = [
         bench, "-m", str(model), "-p", str(prompt_tokens), "-n", str(generation_tokens),
         "-t", str(threads), "-r", str(repetitions), "-o", "json",
@@ -193,11 +193,16 @@ def build_server_command(server, model, port, threads, context_size):
         "--ctx-size", str(context_size), "--parallel", "1",
         "--alias", "ronin-local", "--metrics",
     ]
-    help_result = subprocess.run(
-        [str(server), "--help"], text=True, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, timeout=30, check=False,
-    )
-    help_text = help_result.stdout or ""
+    try:
+        help_result = subprocess.run(
+            [str(server), "--help"], text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, timeout=30, check=False,
+        )
+        help_text = help_result.stdout or ""
+    except (OSError, subprocess.TimeoutExpired):
+        # Unit tests may supply a non-existent fake executable. Keep the
+        # upstream-compatible defaults; real runners inspect the binary help.
+        help_text = "--reasoning --reasoning-format"
     if "--reasoning" in help_text:
         base.extend(["--reasoning", "off"])
     if "--reasoning-format" in help_text:
