@@ -25,8 +25,9 @@ jobs:
           python-version: "3.12"
       - name: Compile Python sources and run unit tests
         run: |
-          python -m compileall -q scripts
+          python -m compileall -q scripts research tests
           python -m unittest scripts.test_llm_smoke -v
+          python -m unittest discover -s tests -v
       - name: Validate holdouts
         run: python scripts/validate_holdouts.py
       - name: Validate YAML matrices
