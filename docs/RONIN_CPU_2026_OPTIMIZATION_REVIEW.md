@@ -239,6 +239,15 @@ The 358 MB embedding tensor saved approximately **341 MiB of peak RSS** (direct 
 
 This is now real-model tensor evidence for the loader optimization. It is still **not** a full model-load benchmark, a transformer operator benchmark or a token-generation speedup. The benchmark allocates the destination packed tensor and compares the extra row-major materialization path; automatic load integration, lifetime/cache policy, aggregate model RSS and end-to-end inference remain open.
 
+A follow-up A/B tested a bounded-scratch transpose pack with tile sizes 16, 64 and 256 against the existing direct source-major mmap pack and materialize+pack baseline. Actions run **48342374123** passed on AMD EPYC 9V45, EPYC 7763 and EPYC 9V74 (three 4-vCPU replicas), with 11 samples and matching checksums for every tile.
+
+| Tensor | Direct mmap median | Tile 16 | Tile 64 | Tile 256 | Materialize + pack |
+|---|---:|---:|---:|---:|---:|
+| 358 MB `token_embd.weight` | 124.4–174.8 ms | 160.1–234.0 ms | 156.5–229.9 ms | 153.2–235.4 ms | 259.5–383.1 ms |
+| 13.3 MB `blk.0.ffn_down.weight` | 1.06–1.26 ms | 1.84–2.54 ms | 2.01–2.63 ms | 2.24–3.17 ms | 9.58–13.76 ms |
+
+The scratch-transpose variants were consistently slower than direct source-major packing: about **23–35% slower** on the embedding tensor and roughly **74–195% slower** on the projection tensor. Scratch was bounded (up to 360 KiB for the embedding and 1.27 MiB for the projection), but the extra transpose/copy work did not pay off. **Keep the direct mmap source-major path as default; do not promote the tiled candidate.** The materialize+pack baseline remains much slower.
+
 ### GGUF reader hardening (R2)
 
 The GGUF reader now rejects overlapping tensor payload ranges even when each tensor's range is individually in bounds, and reports unsupported GGML storage types explicitly rather than silently accepting a descriptor whose byte size cannot be validated. Regression fixtures cover overlapping payloads, unsupported types and dimension-to-byte-size overflow. The first overflow fixture exposed a test-order issue (the offset-bounds guard fired before the intended arithmetic guard); the fixture was corrected to keep one block in-bounds. The corrected full validation passed in Actions **48341113342**.
