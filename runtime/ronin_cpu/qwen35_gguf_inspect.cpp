@@ -97,6 +97,39 @@ int main(int argc, char** argv) {
     }
     std::cout << "architecture=" << architecture << '\n';
 
+    // Validate zero-copy views for every tensor, not just the names in the
+    // architecture contract. The mapping remains read-only and no weights
+    // are materialized or dequantized by this inspector.
+    ronin::gguf::MappedFile mapping;
+    if (!mapping.open_readonly(argv[1], &error)) {
+        std::cerr << "GGUF mmap failed: " << error << '\n';
+        return 12;
+    }
+    if (file->tensors.size() != file->tensor_count) {
+        std::cerr << "GGUF tensor descriptor count mismatch\n";
+        return 12;
+    }
+    std::unordered_map<std::uint32_t, std::uint64_t> type_counts;
+    std::uint64_t mapped_payload_bytes = 0;
+    for (const auto& tensor : file->tensors) {
+        const auto view = ronin::gguf::map_tensor(*file, mapping, tensor, &error);
+        if (!view) {
+            std::cerr << "cannot map tensor " << tensor.name << ": " << error << '\n';
+            return 12;
+        }
+        if (view->bytes > UINT64_MAX - mapped_payload_bytes) {
+            std::cerr << "mapped tensor payload byte count overflow\n";
+            return 12;
+        }
+        mapped_payload_bytes += view->bytes;
+        ++type_counts[view->ggml_type];
+    }
+    std::cout << "mmap_tensor_views=" << file->tensors.size() << '\n'
+              << "mapped_payload_bytes=" << mapped_payload_bytes << '\n';
+    for (const auto& entry : type_counts)
+        std::cout << "ggml_type_" << entry.first << "_tensor_count="
+                  << entry.second << '\n';
+
     // Frozen Qwen3.5-4B text-backbone contract. The 3:1 schedule is
     // 24 recurrent Gated-DeltaNet layers plus 8 full-attention layers.
     const struct { const char* key; std::uint64_t value; } required[] = {
