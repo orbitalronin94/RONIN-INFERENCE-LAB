@@ -101,7 +101,7 @@ jobs:
             git -C .runtime/llama.cpp fetch --depth 1 origin "$LLAMA_CPP_COMMIT"
             git -C .runtime/llama.cpp checkout --detach FETCH_HEAD
           fi
-          printf 'llama_build_cache_hit=%s\n' '${{ steps.llama-build-cache.outputs.cache-hit }}' | tee artifacts/full-model/preparation-cache.txt
+          printf 'llama_build_cache_hit=%s\ncpu_cache_key=%s\n' '${{ steps.llama-build-cache.outputs.cache-hit }}' "$CPU_CACHE_KEY" | tee artifacts/full-model/preparation-cache.txt
 
       - name: Build pinned llama-server and llama-bench incrementally
         run: |
