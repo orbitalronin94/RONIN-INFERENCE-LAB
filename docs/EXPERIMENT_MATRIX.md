@@ -7,17 +7,18 @@
 | Engine | Role | Admission |
 |---|---|---|
 | llama.cpp / llama-server | GGUF baseline | Native CPU build, record commit and flags |
+| RoninCPU | Experimental in-house SIMD kernel path | Q4_0 microkernel only; not yet a full runtime; compare only kernel-level until R1/R2 gates pass |
 | ik_llama.cpp | CPU-focused GGUF fork | Same GGUF; record supported quant |
 | mistral.rs | Rust runtime | Verify exact architecture and CPU quant support |
 | llama-rs | Rust GGUF/ONNX runtime | Verify architecture, tokenizer and server parity |
 | Candle | Rust ML framework | Exploratory; equivalent model implementation only |
 | OpenVINO GenAI | Optimized runtime | Exact model/export must be supported on CPU |
 
-Use one dense control model supported by all admitted engines. Keep engine comparisons separate from model comparisons.
+Use one dense control model supported by all admitted engines. Keep engine comparisons separate from model comparisons. The RoninCPU kernel lab is not an admitted end-to-end engine until it can load a model and match reference logits.
 
 ### B. Model tournament
 
-Candidate tiers: small controls (1B–4B), mid-size (7B–15B), large quantized (20B–30B), plus MoE/hybrid architectures only after compatibility verification. For each model record exact repository, immutable revision, file name, SHA-256, license, tokenizer/chat template, architecture, total/active parameters, quantization, file size and support evidence.
+Current compact lane: Qwen3.5 4B, Granite 4.2 3B and LFM2 2.6B, all Q4_K_M. LFM2 is a hybrid convolution/attention architecture and must be reported as a separate subgroup, not treated as an apples-to-apples dense Transformer. Ministral 3 3B is catalogued but disabled pending a pinned GGUF revision and verified file. Next tiers: 7B–15B and 20B–30B quantized models, plus MoE/hybrid architectures only after compatibility verification. For each model record exact repository, immutable revision, file name, SHA-256, license, tokenizer/chat template, architecture, total/active parameters, quantization, file size and support evidence.
 
 ### C. Text holdout
 
