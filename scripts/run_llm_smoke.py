@@ -54,11 +54,10 @@ def parse_rate(output, label):
 def sanitize_model_output(raw):
     """Remove private reasoning traces before any artifact or dataset write."""
     text = raw
-    text = re.sub(r"(?is)\\[Start thinking\\].*?(?:\\[End thinking\\]|$)", "", text)
+    text = re.sub(r"(?is)\\x5bStart thinking\\x5d.*?(?:\\x5bEnd thinking\\x5d|$)", "", text)
     text = re.sub(r"(?is)<think>.*?(?:</think>|$)", "", text)
-    text = re.sub(r"(?is)<\\|thinking\\|>.*?(?:<\\|/thinking\\|>|$)", "", text)
+    text = re.sub(r"(?is)<\\x7cthinking\\x7c>.*?(?:<\\x7c/thinking\\x7c>|$)", "", text)
     return text
-
 
 def extract_response(raw, prompt):
     """Separate assistant text from the CLI banner, echoed prompt and timing footer."""
