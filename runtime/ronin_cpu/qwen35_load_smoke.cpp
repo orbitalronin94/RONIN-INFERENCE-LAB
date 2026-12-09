@@ -231,6 +231,25 @@ int main(int argc, char** argv) {
         }
     }
 
+    for (std::size_t i = 0; i < layer_auto_state.conv_history.size(); ++i) {
+        const double tolerance = 8e-3 *
+            std::max(1.0, std::fabs(static_cast<double>(layer_scalar_state.conv_history[i])));
+        if (std::fabs(static_cast<double>(layer_auto_state.conv_history[i]) -
+                      layer_scalar_state.conv_history[i]) > tolerance) {
+            std::cerr << "recurrent convolution state parity failed at element " << i << '\n';
+            return 25;
+        }
+    }
+    for (std::size_t i = 0; i < layer_auto_state.delta_state.size(); ++i) {
+        const double tolerance = 8e-3 *
+            std::max(1.0, std::fabs(static_cast<double>(layer_scalar_state.delta_state[i])));
+        if (std::fabs(static_cast<double>(layer_auto_state.delta_state[i]) -
+                      layer_scalar_state.delta_state[i]) > tolerance) {
+            std::cerr << "Gated DeltaNet state parity failed at element " << i << '\n';
+            return 26;
+        }
+    }
+
     constexpr std::size_t layer_repetitions = 3;
     std::array<double, layer_repetitions> layer_auto_samples{};
     std::array<double, layer_repetitions> layer_scalar_samples{};
