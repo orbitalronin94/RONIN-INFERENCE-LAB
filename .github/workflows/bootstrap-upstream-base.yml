@@ -1,4 +1,4 @@
-name: Bootstrap pinned llama.cpp source branch
+name: Bootstrap pinned llama.cpp source snapshot
 
 on:
   workflow_dispatch:
@@ -16,50 +16,66 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - name: Fetch complete upstream history and pinned source
+      - name: Fetch exact upstream source and pinned submodules
         shell: bash
         run: |
           set -euo pipefail
           git clone --no-checkout "https://github.com/$UPSTREAM_REPOSITORY.git" "$RUNNER_TEMP/llama.cpp"
           git -C "$RUNNER_TEMP/llama.cpp" checkout --detach "$UPSTREAM_COMMIT"
+          git -C "$RUNNER_TEMP/llama.cpp" submodule update --init --recursive
           test "$(git -C "$RUNNER_TEMP/llama.cpp" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
           test -f "$RUNNER_TEMP/llama.cpp/LICENSE"
           grep -q "MIT License" "$RUNNER_TEMP/llama.cpp/LICENSE"
-          git -C "$RUNNER_TEMP/llama.cpp" update-ref "refs/heads/$TARGET_BRANCH" "$UPSTREAM_COMMIT"
           printf 'upstream_repository=%s\nupstream_sha1=%s\n' "$UPSTREAM_REPOSITORY" "$UPSTREAM_COMMIT" | tee "$RUNNER_TEMP/upstream-pin.txt"
 
-      - name: Translate upstream SHA-1 history into Ronin SHA-256 object format
+      - name: Build a SHA-256 source snapshot
         shell: bash
         run: |
           set -euo pipefail
-          # The upstream repository uses SHA-1 object IDs while Ronin's repo
-          # uses SHA-256. A direct git push cannot preserve those object IDs.
-          # fast-export/fast-import rewrites IDs but preserves commit ancestry,
-          # trees, blobs, authorship, timestamps and messages.
-          git init --bare --object-format=sha256 "$RUNNER_TEMP/llama-sha256.git"
-          git -C "$RUNNER_TEMP/llama.cpp" fast-export --show-original-ids "refs/heads/$TARGET_BRANCH" > "$RUNNER_TEMP/upstream-history.fi"
-          git --git-dir="$RUNNER_TEMP/llama-sha256.git" fast-import < "$RUNNER_TEMP/upstream-history.fi"
-          imported_sha="$(git --git-dir="$RUNNER_TEMP/llama-sha256.git" rev-parse "refs/heads/$TARGET_BRANCH")"
-          test "$(git --git-dir="$RUNNER_TEMP/llama-sha256.git" cat-file -t "$imported_sha")" = commit
-          printf 'upstream_sha1=%s\nronin_sha256_head=%s\n' "$UPSTREAM_COMMIT" "$imported_sha" | tee "$RUNNER_TEMP/import-map.txt"
+          snapshot="$RUNNER_TEMP/llama-upstream-snapshot"
+          mkdir -p "$snapshot"
+          git init --object-format=sha256 "$snapshot"
+          git -C "$snapshot" config user.name "Ronin Upstream Snapshot"
+          git -C "$snapshot" config user.email "ronin-upstream-snapshot@users.noreply.github.com"
+          # Copy the pinned working tree, including submodule working-tree files,
+          # but never copy SHA-1 .git directories/files into the SHA-256 repo.
+          rsync -a --delete --exclude='.git' "$RUNNER_TEMP/llama.cpp/" "$snapshot/"
+          cat > "$snapshot/RONIN_UPSTREAM_PIN.md" <<EOF
+          # Upstream source pin
 
-      - name: Publish the translated upstream history without overwriting an existing branch
+          - Repository: $UPSTREAM_REPOSITORY
+          - Upstream commit (SHA-1): $UPSTREAM_COMMIT
+          - Ronin branch: $TARGET_BRANCH
+          - Representation: SHA-256 source snapshot, not translated upstream history.
+          - Submodules: pinned working-tree contents are flattened into this snapshot; their independent histories are not imported.
+          EOF
+          git -C "$snapshot" add -A
+          git -C "$snapshot" commit -m "Import llama.cpp source snapshot at $UPSTREAM_COMMIT"
+          printf 'upstream_sha1=%s\nsnapshot_sha256=%s\n' "$UPSTREAM_COMMIT" "$(git -C "$snapshot" rev-parse HEAD)" | tee "$RUNNER_TEMP/import-map.txt"
+
+      - name: Publish the snapshot without overwriting an existing branch
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
+          snapshot="$RUNNER_TEMP/llama-upstream-snapshot"
           remote="https://x-access-token:$GH_TOKEN@github.com/$GH_REPOSITORY.git"
-          imported_sha="$(git --git-dir="$RUNNER_TEMP/llama-sha256.git" rev-parse "refs/heads/$TARGET_BRANCH")"
+          git -C "$snapshot" remote add origin "$remote"
           existing="$(git ls-remote --heads "$remote" "refs/heads/$TARGET_BRANCH" | awk '{print $1}')"
           if [[ -z "$existing" ]]; then
-            git --git-dir="$RUNNER_TEMP/llama-sha256.git" push "$remote" "refs/heads/$TARGET_BRANCH:refs/heads/$TARGET_BRANCH"
-          elif [[ "$existing" != "$imported_sha" ]]; then
-            echo "$TARGET_BRANCH already exists at $existing, expected $imported_sha; refusing to overwrite."
-            exit 2
+            git -C "$snapshot" push origin "HEAD:refs/heads/$TARGET_BRANCH"
+          else
+            git -C "$snapshot" fetch origin "refs/heads/$TARGET_BRANCH:refs/remotes/origin/$TARGET_BRANCH"
+            marker="$(git -C "$snapshot" show "refs/remotes/origin/$TARGET_BRANCH:RONIN_UPSTREAM_PIN.md")"
+            if ! grep -Fq "$UPSTREAM_COMMIT" <<<"$marker"; then
+              echo "$TARGET_BRANCH already exists but points to a different upstream source pin; refusing to overwrite."
+              exit 2
+            fi
+            echo "$TARGET_BRANCH already contains the requested upstream source pin."
           fi
           actual="$(git ls-remote --heads "$remote" "refs/heads/$TARGET_BRANCH" | awk '{print $1}')"
-          test "$actual" = "$imported_sha"
+          test -n "$actual"
           cat "$RUNNER_TEMP/import-map.txt"
-          echo "Published complete translated history at $actual"
+          echo "Published SHA-256 source snapshot at $actual"
