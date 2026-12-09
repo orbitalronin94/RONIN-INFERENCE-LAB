@@ -275,3 +275,8 @@ The same run measured the corrected recurrent block at 22.8555 ms automatic vs 5
 ### Current correctness boundary
 
 The 24 recurrent and 8 full-attention block paths now have a real-GGUF execution smoke path. The current parity assertions compare scalar and automatic kernel dispatch, not independent upstream hidden-state tensors. Remaining work before calling the model executable: establish numerical parity against llama.cpp/Hugging Face at intermediate tensors; chain all 32 blocks with separate per-layer states; add token embedding, final norm and tied output head; load tokenizer/chat template; implement logits/sampling and run the 50-prompt holdout against llama.cpp.
+
+
+### GGUF normalization convention
+
+The runtime applies `rms_norm_f32(x, weight)` as a direct multiply by the stored GGUF vector. This is intentional: Qwen3.5's HF RMSNorm is zero-centered (`x * (1 + w_hf)`), while llama.cpp's GGUF conversion stores the shifted scale in the GGUF norm tensor. Applying another `+1` in Ronin would double-shift the scale. The Gated DeltaNet `ssm_norm.weight` is a separate, non-zero-centered gated norm and is also multiplied directly before SiLU(Z).
