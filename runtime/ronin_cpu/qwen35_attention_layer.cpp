@@ -214,7 +214,7 @@ bool full_attention_layer_step_f32(
               << " projections_ms=" << projections_ms
               << " attention_ms=" << attention_ms
               << " output_projection_ms=" << output_projection_ms
-              << " ffn_ms=" << ffn_ms << '\\n';
+              << " ffn_ms=" << ffn_ms << '\n';
     if (error) error->clear();
     return true;
 }
