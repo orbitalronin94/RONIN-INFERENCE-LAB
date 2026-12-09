@@ -15,6 +15,7 @@ on:
       - ".github/workflows/benchmark-llm-smoke.yml"
       - "scripts/run_llm_smoke.py"
       - "benchmarks/text-holdout-50.jsonl"
+      - "configs/llm-matrix.yaml"
 
 permissions:
   contents: read
@@ -76,6 +77,7 @@ jobs:
       - name: Run throughput and holdout smoke
         env:
           RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
+          RONIN_ENGINE_COMMIT: ad10e73
         run: |
           python scripts/run_llm_smoke.py \
             --model models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf \
