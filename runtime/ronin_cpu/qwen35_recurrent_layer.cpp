@@ -167,22 +167,20 @@ bool recurrent_layer_step_f32(const Qwen35Model& model, std::size_t layer_index,
     // Conv channels are laid out as [Q:16x128][K:16x128][V:32x128].
     const std::size_t q_width = kKeyHeads * kKeyDim;
     const std::size_t v_offset = 2 * q_width;
-    for (std::size_t head = 0; head < kKeyHeads; ++head) {
-        const float* q_head = conv_output.data() + head * kKeyDim;
-        const float* k_head = conv_output.data() + q_width + head * kKeyDim;
+    // Qwen3.5 repeats each key head into two consecutive value heads.
+    // This is repeat_interleave semantics: [q0,q0,q1,q1,...], not tiling.
+    for (std::size_t value_head = 0; value_head < kValueHeads; ++value_head) {
+        const std::size_t key_head = value_head / (kValueHeads / kKeyHeads);
+        const float* q_head = conv_output.data() + key_head * kKeyDim;
+        const float* k_head = conv_output.data() + q_width + key_head * kKeyDim;
         float q_normalized[kKeyDim];
         float k_normalized[kKeyDim];
         l2_normalize_head(q_head, q_normalized, kKeyDim, kRmsEpsilon);
         l2_normalize_head(k_head, k_normalized, kKeyDim, kRmsEpsilon);
-
-        // GQA-style interleave repeat: each key head feeds two value heads.
-        for (std::size_t repeat = 0; repeat < 2; ++repeat) {
-            const std::size_t value_head = head * 2 + repeat;
-            std::copy(q_normalized, q_normalized + kKeyDim,
-                      query.data() + value_head * kKeyDim);
-            std::copy(k_normalized, k_normalized + kKeyDim,
-                      key.data() + value_head * kKeyDim);
-        }
+        std::copy(q_normalized, q_normalized + kKeyDim,
+                  query.data() + value_head * kKeyDim);
+        std::copy(k_normalized, k_normalized + kKeyDim,
+                  key.data() + value_head * kKeyDim);
     }
     std::copy(conv_output.begin() + static_cast<std::ptrdiff_t>(v_offset),
               conv_output.end(), value.begin());
@@ -199,7 +197,7 @@ bool recurrent_layer_step_f32(const Qwen35Model& model, std::size_t layer_index,
     if (!gated_delta_net_step_f32(
             query.data(), key.data(), value.data(), gate.data(), beta.data(),
             state.delta_state.data(), delta_output.data(),
-            kValueHeads, kKeyDim, kValueDim, 1.0f))
+            kValueHeads, kKeyDim, kValueDim, 1.0f / std::sqrt(static_cast<float>(kKeyDim))))
         return fail("Gated DeltaNet recurrent state update failed");
 
     const float* ssm_norm_weights = reinterpret_cast<const float*>(ssm_norm->data);
