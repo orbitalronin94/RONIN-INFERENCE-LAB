@@ -1,4 +1,4 @@
-name: RoninCPU Q4_K cache-tier and DRAM GEMV matrix
+name: RoninCPU Q4_K L1/L2/LLC/large GEMV matrix
 
 on:
   pull_request:
@@ -6,6 +6,10 @@ on:
       - "runtime/ronin_cpu/q4_k_multiblock_gemv_bench.cpp"
       - ".github/workflows/benchmark-ronincpu-gemv.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ronin-q4k-gemv-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
