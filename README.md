@@ -65,7 +65,7 @@ Artifacts include runner hardware, engine version, model hash, raw throughput ou
 
 ## RoninCPU experimental runtime
 
-The custom CPU kernel lab implements scalar and AVX2 Q4_0 block dot products, with a runtime-dispatched AVX-512 variant now added for CI measurement. On an AMD EPYC 7763 hosted runner, a controlled three-repeat hot-cache microbenchmark measured 14.19 ns/block scalar and 5.61 ns/block AVX2 (2.53× median kernel speedup, matching checksums). This is **not** an end-to-end inference speedup. See [runtime research and roadmap](docs/RONIN_CPU_RUNTIME.md) and [kernel baseline](docs/RONIN_CPU_KERNEL_BASELINE.md).
+The custom CPU kernel lab implements scalar, AVX2 and runtime-dispatched AVX-512 Q4_0 block dot products. In a controlled three-repeat hot-cache microbenchmark on an Intel Xeon Platinum 8573C hosted runner, AVX-512 measured 4.36 ns/block vs 9.11 ns/block AVX2 and 18.69 ns/block scalar (4.29× vs scalar, 2.09× vs AVX2; matching checksums). An earlier AMD EPYC 7763 run measured AVX2 at 2.53× vs scalar; the two hosts are not directly comparable. This is **not** an end-to-end inference speedup. See [runtime research and roadmap](docs/RONIN_CPU_RUNTIME.md) and [kernel baseline](docs/RONIN_CPU_KERNEL_BASELINE.md).
 
 See [CPU benchmark protocol](docs/CPU_SMOKE_BENCHMARK.md) for the exact run contract and limitations.
 
