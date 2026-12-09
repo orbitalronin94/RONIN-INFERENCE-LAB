@@ -385,7 +385,7 @@ int main(int argc, char** argv) {
                  "upstream_p90_ms,v7_p90_ms,v8_p90_ms,"
                  "v7_max_abs,v7_max_rel,v7_rms_rel,v7_p99_abs,"
                  "v8_max_abs,v8_max_rel,v8_rms_rel,v8_p99_abs,"
-                 "upstream_checksum,v7_checksum,v8_checksum,v7_break_even,v8_break_even,repetitions\\n"
+                 "upstream_checksum,v7_checksum,v8_checksum,v7_break_even,v8_break_even,repetitions\n";
     for (std::size_t i = 0; i < candidates.size(); ++i) {
         const auto view = ronin::gguf::map_tensor(
             *file, mapping, *candidates[i].info, &error);
