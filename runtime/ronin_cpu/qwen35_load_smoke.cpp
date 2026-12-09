@@ -116,5 +116,16 @@ int main(int argc, char** argv) {
               << "real_q4k_repetitions=" << repetitions << '\n'
               << "real_q4k_scalar_auto_parity=PASS\n"
               << "real_q4k_projection=PASS\n";
+    std::cout << "tensor_inventory_begin\n";
+    for (const auto& descriptor : model.gguf_file().tensors) {
+        std::cout << "tensor=" << descriptor.name
+                  << "|type=" << descriptor.ggml_type << "|dims=";
+        for (std::size_t dimension = 0; dimension < descriptor.dimensions.size(); ++dimension) {
+            if (dimension) std::cout << 'x';
+            std::cout << descriptor.dimensions[dimension];
+        }
+        std::cout << '\n';
+    }
+    std::cout << "tensor_inventory_end\n";
     return 0;
 }
