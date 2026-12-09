@@ -1,6 +1,8 @@
 name: Q4_K real-GGUF tensor A/B — V7 vs upstream
 
 on:
+  push:
+    branches: [run/q4k-real-tensor-debug-once]
   workflow_dispatch:
 
 permissions:
@@ -22,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        replica: [1, 2, 3]
+        replica: [1]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
