@@ -62,17 +62,20 @@ jobs:
           lscpu | tee artifacts/lscpu.txt
           free -h | tee artifacts/memory.txt
           c++ --version | head -n1 | tee artifacts/compiler.txt
-          cmake -S .runtime/llama.cpp/ggml -B .runtime/ggml-build \
+          cmake -S .runtime/llama.cpp -B .runtime/llama.cpp/build \
             -DCMAKE_BUILD_TYPE=Release \
             -DGGML_NATIVE=ON \
             -DGGML_STATIC=ON \
             -DBUILD_SHARED_LIBS=OFF \
             -DGGML_CPU=ON \
             -DGGML_CUDA=OFF \
-            -DGGML_OPENMP=OFF
-          cmake --build .runtime/ggml-build --target ggml-cpu -j4
+            -DGGML_OPENMP=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF
+          cmake --build .runtime/llama.cpp/build --target ggml-cpu -j4
           printf 'llama.cpp_commit=%s\n' "$LLAMA_CPP_COMMIT" > artifacts/baseline.txt
-          find .runtime/ggml-build -type f \( -name 'libggml-cpu.a' -o -name 'libggml-base.a' \) -print | sort | tee artifacts/ggml-libraries.txt
+          find .runtime/llama.cpp/build -type f \( -name 'libggml-cpu.a' -o -name 'libggml-base.a' \) -print | sort | tee artifacts/ggml-libraries.txt
 
       - name: Compile exact upstream-vs-RoninCPU projection harness
         run: |
