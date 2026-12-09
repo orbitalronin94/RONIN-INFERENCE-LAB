@@ -9,6 +9,7 @@ on:
         default: "4"
         type: choice
         options: ["1", "2", "4"]
+  pull_request:
   push:
     branches: [main]
     paths:
@@ -62,6 +63,7 @@ jobs:
             -DGGML_NATIVE=ON \
             -DGGML_CUDA=OFF \
             -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_TOOLS=ON
             -DLLAMA_BUILD_EXAMPLES=ON
           cmake --build .runtime/llama.cpp/build --config Release --target llama-cli llama-bench -j 4
           .runtime/llama.cpp/build/bin/llama-cli --version | tee artifacts/llm-smoke/engine-version.txt
