@@ -101,7 +101,7 @@ int main(int argc, char** argv) {
                   << ",repetitions=3,median_ns_per_block=" << samples[1]
                   << ",p90_ns_per_block=" << samples[2]
                   << ",median_blocks_per_second=" << (1e9 / samples[1])
-                  << ",checksum=" << checksum << "\\n";
+                  << ",checksum=" << checksum << "\n";
     };
 
     bench(dot_scalar, "scalar");
