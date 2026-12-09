@@ -54,7 +54,7 @@ A pinned llama.cpp persistent-server run measured Qwen3.5 4B Q4_K_M on an AMD EP
 5. **R4 — Runtime:** CLI/API, scheduler, memory limits and diagnostics.
 6. **R5 — End-to-end:** prefill/decode tokens/s, TTFT, latency and RSS on identical workloads.
 
-See [the architecture diagram and implementation boundary](docs/ARCHITECTURE.md), [the bilingual roadmap](docs/ROADMAP.md), [runtime architecture](docs/RONIN_CPU_RUNTIME.md), and [Q4_K benchmark report](docs/RONIN_CPU_Q4K_VNNI.md).
+See [the architecture diagram and implementation boundary](docs/ARCHITECTURE.md), [the bilingual roadmap](docs/ROADMAP.md), the [direct Qwen3.5-4B execution specification](docs/QWEN35_4B_EXECUTION.md), [runtime architecture](docs/RONIN_CPU_RUNTIME.md), and [Q4_K benchmark report](docs/RONIN_CPU_Q4K_VNNI.md).
 
 ### Repository map
 
