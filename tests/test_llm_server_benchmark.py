@@ -3,7 +3,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from scripts.run_llm_server_benchmark import rate_from_timings, sanitize, stream_chat
+from scripts.run_llm_server_benchmark import build_server_command, rate_from_timings, sanitize, stream_chat
 
 
 class _SSEHandler(BaseHTTPRequestHandler):
@@ -60,6 +60,11 @@ class ServerBenchmarkTests(unittest.TestCase):
         self.assertEqual(result["timings"]["prompt_n"], 12)
         self.assertEqual(result["finish_reason"], "stop")
 
+    def test_server_command_disables_thinking_and_separates_reasoning(self):
+        command = build_server_command("server", "model.gguf", 8080, 4, 2048)
+        self.assertIn("--reasoning", command)
+        self.assertEqual(command[command.index("--reasoning") + 1], "off")
+        self.assertEqual(command[command.index("--reasoning-format") + 1], "deepseek")
     def test_rate_uses_server_timings(self):
         self.assertEqual(
             rate_from_timings(
