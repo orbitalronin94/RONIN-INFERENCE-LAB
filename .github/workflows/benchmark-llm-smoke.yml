@@ -1,4 +1,4 @@
-name: CPU compact-model tournament
+name: CPU model tournament (2.6B–15B)
 
 on:
   workflow_dispatch:
@@ -117,6 +117,7 @@ jobs:
               --threads "$RONIN_THREADS" \
               --max-items 0 \
               --max-new-tokens 256 \
+              --context-size 2048 \
               --output "$out"; then
               echo "$model_id: completed" | tee -a "$status_file"
             else
@@ -128,6 +129,7 @@ jobs:
           qwen3.5-4b-instruct|ggml-org/Qwen3.5-4B-GGUF|8d43d97|Qwen3.5-4B-Q4_K_M.gguf|apache-2.0
           granite-4.2-3b-instruct|ibm-granite/granite-4.2-3b-GGUF|c40945d|granite-4.2-3b-Q4_K_M.gguf|apache-2.0
           lfm2-2.6b-instruct|LiquidAI/LFM2-2.6B-GGUF|a759abd|LFM2-2.6B-Q4_K_M.gguf|lfm-open-license-v1.0
+          minicpm5-15b-a2.5b-instruct|openbmb/MiniCPM5-15B-A2.5B-GGUF|9f0e57b2c67d789c4d746ea10090653fa37886c9|MiniCPM5-15B-A2.5B-Q4_K_M.gguf|apache-2.0
           MODELS
 
           cat "$status_file"
