@@ -59,8 +59,8 @@ Build a native, quantization-aware CPU inference runtime for modern language mod
 - Exit: numerical parity and a documented cache/streaming profile with no unqualified cross-CPU speedup claim; then same-host llama.cpp kernel comparison.
 
 **R2 — GGUF reader and tensor layer**
-- Defensive metadata/tensor parsing; validate offsets, shapes, alignment, types and bounds.
-- Reject unsupported tensor types explicitly.
+- Defensive metadata/tensor parsing; validate offsets, shapes, alignment, types and bounds, including checked dimension/byte arithmetic.
+- Reject unsupported tensor types explicitly and reject overlapping in-bounds tensor payload ranges. Regression fixtures for unsupported types, overflowing dimensions and overlapping payloads have been added; CI validation is running (Actions 48340948494).
 - Avoid full weight dequantization when fused execution is possible.
 - Exit: malformed-file tests and exact tensor extraction on fixtures.
 
@@ -146,7 +146,7 @@ Construir un runtime nativo de inferencia CPU, consciente de la cuantización, p
 | Detección CPU | Detección ISA y dispatch seguro | Prototipo |
 | Kernels cuantizados | Q4_0, Q4_K × Q8_K y futuros formatos | Prototipo |
 | Operadores tensoriales | GEMV/GEMM, norm, RoPE, atención, MLP | No implementado |
-| Lector GGUF | Metadatos, tensores, mmap, validación | No implementado |
+| Lector GGUF | Metadatos, tensores, mmap, validación | Prototipo |
 | Grafo de ejecución | Construcción y planificación | No implementado |
 | KV cache | Reserva, layout, cuantización, reutilización | No implementado |
 | API runtime | Cargar, tokenizar, prefill, decode, cancelar | No implementado |
@@ -177,8 +177,8 @@ Construir un runtime nativo de inferencia CPU, consciente de la cuantización, p
 - Salida: paridad numérica y perfil documentado de caché/streaming, sin afirmar una mejora universal entre CPUs; después, comparación del kernel con llama.cpp en el mismo host.
 
 **R2 — Lector GGUF y capa tensorial**
-- Analizar metadatos/tensores defensivamente; validar offsets, formas, alineación, tipos y límites.
-- Rechazar explícitamente tipos no soportados.
+- Analizar metadatos/tensores defensivamente; validar offsets, formas, alineación, tipos y límites, incluyendo aritmética comprobada de dimensiones y bytes.
+- Rechazar explícitamente tipos no soportados y rangos de payload solapados aunque cada tensor esté dentro de los límites. Se añadieron fixtures de regresión para tipos desconocidos, dimensiones con overflow y payloads solapados; CI está validando (Actions 48340948494).
 - Evitar dequantizar todos los pesos cuando sea posible fusionar operaciones.
 - Salida: pruebas de archivos malformados y extracción exacta de tensores.
 
