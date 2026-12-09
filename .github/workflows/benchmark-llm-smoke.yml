@@ -75,6 +75,8 @@ jobs:
           .runtime/llama.cpp/build/bin/llama-cli --version 2>&1 | tee artifacts/llm-smoke/engine-version.txt
           .runtime/llama.cpp/build/bin/llama-cli --help 2>&1 | tee artifacts/llm-smoke/llama-cli-help.txt
           grep -q -- '-st' artifacts/llm-smoke/llama-cli-help.txt
+          grep -q -- '--simple-io' artifacts/llm-smoke/llama-cli-help.txt
+          grep -q -- '--no-display-prompt' artifacts/llm-smoke/llama-cli-help.txt
           .runtime/llama.cpp/build/bin/llama-bench --help >/dev/null
 
       - name: Run all pinned models serially on the same CPU runner
