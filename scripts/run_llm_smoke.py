@@ -27,13 +27,13 @@ def run(cmd, timeout):
     return p.returncode, p.stdout, time.perf_counter() - started
 
 def parse_rate(output, label):
-    # llama.cpp prints one timing line per phase; DOTALL handles wrapped diagnostics.
-    patterns = [
-        re.escape(label) + r".*?([0-9]+(?:[.][0-9]+)?) tokens per second",
-        re.escape(label) + r".*?([0-9]+(?:[.][0-9]+)?) t/s",
-    ]
-    for pattern in patterns:
-        match = re.search(pattern, output, re.IGNORECASE | re.DOTALL)
+    # Parse one llama.cpp timing line at a time; don't confuse decode with "prompt eval time".
+    for line in output.splitlines():
+        if label not in line:
+            continue
+        if label == "eval time" and "prompt eval time" in line:
+            continue
+        match = re.search(r"([0-9]+(?:[.][0-9]+)?)\\s*tokens per second", line, re.IGNORECASE)
         if match:
             return float(match.group(1))
     return None
