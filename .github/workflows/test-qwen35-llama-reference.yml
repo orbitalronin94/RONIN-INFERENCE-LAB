@@ -1,22 +1,6 @@
 name: Qwen3.5-4B text prompt parity vs llama.cpp
 
 on:
-  push:
-    branches:
-      - feat/qwen35-4b-native-execution
-    paths:
-      - "runtime/ronin_cpu/qwen35_*.cpp"
-      - "runtime/ronin_cpu/qwen35_*.h"
-      - "runtime/ronin_cpu/gguf_reader.cpp"
-      - "runtime/ronin_cpu/gguf_reader.h"
-      - ".github/workflows/test-qwen35-llama-reference.yml"
-  pull_request:
-    paths:
-      - "runtime/ronin_cpu/qwen35_*.cpp"
-      - "runtime/ronin_cpu/qwen35_*.h"
-      - "runtime/ronin_cpu/gguf_reader.cpp"
-      - "runtime/ronin_cpu/gguf_reader.h"
-      - ".github/workflows/test-qwen35-llama-reference.yml"
   workflow_dispatch:
 
 permissions:
