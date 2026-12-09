@@ -3,6 +3,7 @@
 #include "q4_k_layout.h"
 
 #include <iomanip>
+#include <string>
 #include <vector>
 
 namespace {
@@ -136,7 +137,7 @@ int main() {
     fill_projection(p);
     const double pack_ms = pack_block_major(p);
     if (pack_ms < 0.0) {
-        std::cerr << "invalid Q4_K layout conversion dimensions\\n";
+        std::cerr << "invalid Q4_K layout conversion dimensions\n";
         return 4;
     }
     const auto scalar = run_scalar_row_major(p);
