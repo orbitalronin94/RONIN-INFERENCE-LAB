@@ -75,7 +75,17 @@ Build a native, quantization-aware CPU inference runtime for modern language mod
 - At least three measured repetitions after warmup.
 - Exit: reproducible improvement on a defined workload with acceptable output parity and stability. Publish wins and losses.
 
-**R6 — Advanced CPU research**
+**R6 — CPU-native retrieval and end-to-end RAG**
+- Add a small, pinned multilingual embedding encoder and measure single-query embedding latency separately from batched throughput, including tokenization.
+- Build a deterministic exact vector-search baseline (FP32 first, then SIMD-friendly INT8; explore lower-bit formats only with measured recall impact) with scalar-oracle parity and top-k selection included in timing.
+- Add a pinned ANN baseline such as HNSW; report index-build/load time, resident memory, query p50/p95 and Recall@k/nDCG@10.
+- Scale synthetic systems tests across 10k, 100k and 1M vectors, then validate semantic retrieval on a versioned Spanish/multilingual corpus with relevance judgements.
+- Integrate retrieval, document packing, LLM prefill and decode into one CPU-only request path. Compare identical query embeddings, retrieved document IDs, prompts, model hashes and output budgets.
+- Report stage timings (embedding, retrieval, optional reranking, prompt assembly, prefill/TTFT, decode), end-to-end p50/p95, peak RSS and retrieval quality. Keep cold-start/index-load separate from warm-query latency.
+- Do not assume Q4_K × Q8_K accelerates vector search: vector similarity and embedding inference need their own kernels, quantization schemes and correctness/quality validation.
+- Exit: reproducible end-to-end CPU RAG benchmark with pinned data/models, at least three runs, retrieval-quality metrics and a fair configured CPU baseline. Publish wins and losses; do not multiply isolated speedups into speculative RAG gains.
+
+**R7 — Advanced CPU research**
 - NUMA/affinity, prefetch, cache blocking and tensor layouts.
 - KV-cache quantization with measured quality/memory trade-offs.
 - Ternary kernels only for compatible ternary weights.
@@ -175,7 +185,17 @@ Construir un runtime nativo de inferencia CPU, consciente de la cuantización, p
 - Al menos tres repeticiones medidas tras el calentamiento.
 - Salida: mejora reproducible en una carga definida con paridad y estabilidad aceptables. Publicar victorias y derrotas.
 
-**R6 — Investigación avanzada CPU**
+**R6 — Recuperación nativa CPU y RAG integral**
+- Añadir un encoder multilingüe pequeño y fijado; medir por separado la latencia de embedding de una consulta y el throughput por lotes, incluyendo tokenización.
+- Construir una referencia determinista de búsqueda vectorial exacta (primero FP32 y después INT8 adaptado a SIMD; explorar menos bits solo midiendo el impacto en recall), con paridad frente a un oráculo escalar e incluyendo top-k en el tiempo.
+- Añadir una referencia ANN fijada, por ejemplo HNSW; informar tiempo de construcción/carga del índice, memoria residente, latencia p50/p95 y Recall@k/nDCG@10.
+- Escalar pruebas sintéticas de sistemas a 10k, 100k y 1M vectores; después validar recuperación semántica con un corpus español/multilingüe versionado y juicios de relevancia.
+- Integrar recuperación, empaquetado de documentos, prefill y decode del LLM en una única ruta de petición CPU.
+- Informar tiempos por etapa (embedding, recuperación, reranking opcional, preparación del prompt, prefill/TTFT y decode), p50/p95 end-to-end, RSS máximo y calidad de recuperación. Separar arranque/carga del índice de las consultas en caliente.
+- No asumir que Q4_K × Q8_K acelera la búsqueda vectorial: la similitud vectorial y la inferencia de embeddings necesitan sus propios kernels, cuantizaciones y validaciones de corrección/calidad.
+- Salida: benchmark RAG CPU integral reproducible, con datos/modelos fijados, al menos tres ejecuciones, métricas de calidad de recuperación y una referencia CPU configurada justamente. Publicar victorias y derrotas; no multiplicar mejoras aisladas para inventar ganancias RAG.
+
+**R7 — Investigación avanzada CPU**
 - NUMA/afinidad, prefetch, cache blocking y layouts tensoriales.
 - Cuantización KV con compromisos medidos de calidad/memoria.
 - Kernels ternarios solo para pesos ternarios compatibles.
