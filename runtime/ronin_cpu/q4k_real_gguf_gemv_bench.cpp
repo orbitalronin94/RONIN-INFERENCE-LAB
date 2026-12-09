@@ -81,25 +81,93 @@ std::vector<float> run_ggml(const block_q4_K* weights,
     return output;
 }
 
+// Block-major [K-block][output-row] GEMV. The packer deliberately emits
+// this layout so four output rows consume each Q8_K activation block once.
 std::vector<float> run_ronin_v5(const std::vector<BlockQ4K>& weights,
                                 const std::vector<BlockQ8K>& activations,
                                 int rows, int blocks) {
     std::vector<float> output(rows, 0.0f);
-    for (int row = 0; row < rows; ++row)
-        output[row] = dot_q4k_q8k_avx2_row_v5_shuffle(
-            weights.data() + static_cast<std::size_t>(row) * blocks,
-            activations.data(), blocks);
+    for (int block = 0; block < blocks; ++block) {
+        const auto* block_rows = weights.data() + static_cast<std::size_t>(block) * rows;
+        for (int row = 0; row < rows; row += 4) {
+            float partial[4]{};
+            dot_q4k_q8k_avx2_4row(block_rows + row, activations[block], partial);
+            for (int lane = 0; lane < 4; ++lane) output[row + lane] += partial[lane];
+        }
+    }
     return output;
+}
+
+__attribute__((target("avx2")))
+static void dot_q4k_q8k_avx2_4row_prepared(
+    const BlockQ4KPrepared* weights, const BlockQ8K& activations,
+    float* outputs) {
+    const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
+    __m256i accum[4] = {
+        _mm256_setzero_si256(), _mm256_setzero_si256(),
+        _mm256_setzero_si256(), _mm256_setzero_si256()
+    };
+    std::int64_t sum_min[4] = {0, 0, 0, 0};
+    for (int pair = 0; pair < 4; ++pair) {
+        const std::int8_t* q8 = activations.qs.data() + pair * 64;
+        const __m256i q8_low = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(q8));
+        const __m256i q8_high = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(q8 + 32));
+        const int group0 = pair * 2;
+        const int group1 = group0 + 1;
+        const int q8_sum0 = static_cast<int>(activations.bsums[group0 * 2]) +
+                            static_cast<int>(activations.bsums[group0 * 2 + 1]);
+        const int q8_sum1 = static_cast<int>(activations.bsums[group1 * 2]) +
+                            static_cast<int>(activations.bsums[group1 * 2 + 1]);
+        for (int row = 0; row < 4; ++row) {
+            const auto& w = weights[row];
+            const std::uint8_t scale0 = w.scale_min[group0];
+            const std::uint8_t min0 = w.scale_min[group0 + 8];
+            const std::uint8_t scale1 = w.scale_min[group1];
+            const std::uint8_t min1 = w.scale_min[group1 + 8];
+            const __m256i packed = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(w.qs.data() + pair * 32));
+            const __m256i q4_low = _mm256_and_si256(packed, nibble_mask);
+            const __m256i q4_high = _mm256_and_si256(
+                _mm256_srli_epi16(packed, 4), nibble_mask);
+            __m256i dot_low = _mm256_maddubs_epi16(q4_low, q8_low);
+            __m256i dot_high = _mm256_maddubs_epi16(q4_high, q8_high);
+            dot_low = _mm256_madd_epi16(
+                _mm256_set1_epi16(static_cast<std::int16_t>(scale0)), dot_low);
+            dot_high = _mm256_madd_epi16(
+                _mm256_set1_epi16(static_cast<std::int16_t>(scale1)), dot_high);
+            accum[row] = _mm256_add_epi32(
+                accum[row], _mm256_add_epi32(dot_low, dot_high));
+            sum_min[row] += static_cast<std::int64_t>(min0) * q8_sum0 +
+                            static_cast<std::int64_t>(min1) * q8_sum1;
+        }
+    }
+    for (int row = 0; row < 4; ++row) {
+        alignas(32) std::int32_t lanes[8];
+        _mm256_store_si256(reinterpret_cast<__m256i*>(lanes), accum[row]);
+        std::int64_t sum_scaled = 0;
+        for (int lane = 0; lane < 8; ++lane) sum_scaled += lanes[lane];
+        const float d = activations.d * fp16_to_fp32(weights[row].d);
+        const float dmin = -activations.d * fp16_to_fp32(weights[row].dmin);
+        outputs[row] = d * static_cast<float>(sum_scaled) +
+                       dmin * static_cast<float>(sum_min[row]);
+    }
 }
 
 std::vector<float> run_ronin_v7(const std::vector<BlockQ4KPrepared>& weights,
                                 const std::vector<BlockQ8K>& activations,
                                 int rows, int blocks) {
     std::vector<float> output(rows, 0.0f);
-    for (int row = 0; row < rows; ++row)
-        output[row] = dot_q4k_q8k_avx2_row_v7_prepared(
-            weights.data() + static_cast<std::size_t>(row) * blocks,
-            activations.data(), blocks);
+    for (int block = 0; block < blocks; ++block) {
+        const auto* block_rows = weights.data() + static_cast<std::size_t>(block) * rows;
+        for (int row = 0; row < rows; row += 4) {
+            float partial[4]{};
+            dot_q4k_q8k_avx2_4row_prepared(
+                block_rows + row, activations[block], partial);
+            for (int lane = 0; lane < 4; ++lane) output[row + lane] += partial[lane];
+        }
+    }
     return output;
 }
 
