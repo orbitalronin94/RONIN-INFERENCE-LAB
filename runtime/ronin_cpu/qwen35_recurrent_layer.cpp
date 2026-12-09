@@ -27,6 +27,15 @@ const gguf::TensorView* find(const Qwen35Model& model, const std::string& name) 
     return model.find_tensor(name);
 }
 
+bool is_linear_matrix(const gguf::TensorView* tensor,
+                       std::size_t input_width, std::size_t output_width) {
+    return tensor && tensor->data && tensor->dimensions.size() == 2 &&
+           tensor->dimensions[0] == input_width &&
+           tensor->dimensions[1] == output_width &&
+           (tensor->ggml_type == 0 || tensor->ggml_type == 8 ||
+            tensor->ggml_type == 12);
+}
+
 bool is_f32_vector(const gguf::TensorView* tensor, std::size_t length) {
     return tensor && tensor->data && tensor->ggml_type == 0 &&
            tensor->dimensions.size() == 1 && tensor->dimensions[0] == length;
@@ -105,7 +114,15 @@ bool recurrent_layer_step_f32(const Qwen35Model& model, std::size_t layer_index,
     const auto* ffn_up = find(model, prefix + "ffn_up.weight");
     const auto* ffn_down = find(model, prefix + "ffn_down.weight");
 
+    if (!is_linear_matrix(qkv_weights, kHidden, kQkvWidth) ||
+        !is_linear_matrix(z_weights, kHidden, kGateWidth) ||
+        !is_linear_matrix(alpha_weights, kHidden, kGateRank) ||
+        !is_linear_matrix(beta_weights, kHidden, kGateRank) ||
+        !is_linear_matrix(ssm_out, kGateWidth, kHidden) ||
+        !post_norm || !ffn_gate || !ffn_up || !ffn_down)
+        return fail("missing or malformed recurrent/FFN projection tensor");
     if (!is_f32_vector(attn_norm, kHidden) ||
+        !is_f32_vector(post_norm, kHidden) ||
         !is_f32_vector(dt_bias, kGateRank) ||
         !is_f32_vector(a_values, kGateRank) ||
         !is_f32_vector(ssm_norm, kValueDim))
