@@ -169,7 +169,7 @@ int main() {
             [&] { return run_block_major_individual(p); });
     for (int tile : {64, 128, 256, 512, 1024, 4096})
         measure("block_major_shared_4row", tile, pack_ms,
-                [&] { return run_block_major_shared(p, tile); });
+                [&] { return run_block_major_shared(p, p.activations, tile, false); });
     // Sparse path is exact-only: d==0 is a mathematically zero Q8_K block.
     for (int zero_percent : {0, 25, 50}) {
         auto sparse_activations = p.activations;
@@ -184,7 +184,7 @@ int main() {
         const auto skip = run_block_major_shared(p, sparse_activations, 512, true);
         if (!same(sparse_scalar, no_skip) || !same(sparse_scalar, skip)) {
             std::cerr << "exact-zero sparse skip parity failure sparsity="
-                      << zero_percent << "%\\n";
+                      << zero_percent << "%\n";
             return 5;
         }
         const std::string suffix = std::to_string(zero_percent) + "pct_zero";
