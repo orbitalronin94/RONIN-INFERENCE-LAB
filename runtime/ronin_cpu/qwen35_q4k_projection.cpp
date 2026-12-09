@@ -170,13 +170,14 @@ __attribute__((target("avx512f,avx512bw,avx512vnni")))
 float dot_q4k_q8k_vnni_row(const BlockQ4K* weights,
                            const BlockQ8K* activations,
                            int block_count) noexcept {
-    std::int64_t sum_scaled = 0;
-    std::int64_t sum_min = 0;
+    float result = 0.0f;
     const __m512i zero = _mm512_setzero_si512();
     const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
     for (int block = 0; block < block_count; ++block) {
         const BlockQ4K& x = weights[block];
         const BlockQ8K& y = activations[block];
+        std::int64_t sum_scaled = 0;
+        std::int64_t sum_min = 0;
         for (int pair = 0; pair < 4; ++pair) {
             std::uint8_t scale0 = 0, min0 = 0, scale1 = 0, min1 = 0;
             get_scale_min_k4(pair * 2, x.scales.data(), &scale0, &min0);
@@ -221,21 +222,13 @@ float dot_q4k_q8k_vnni_row(const BlockQ4K* weights,
             sum_min += static_cast<std::int64_t>(min0) * q8_sum0;
             sum_min += static_cast<std::int64_t>(min1) * q8_sum1;
         }
-        // Keep the block scales in FP32, matching the GGML Q4_K/Q8_K formula.
         const float d = y.d * fp16_to_fp32(x.d);
         const float dmin = -y.d * fp16_to_fp32(x.dmin);
-        // Accumulation is completed in integer space across all blocks below.
-        (void)d;
-        (void)dmin;
+        result += d * static_cast<float>(sum_scaled) +
+                  dmin * static_cast<float>(sum_min);
     }
-    // Per-block Q4_K scales vary, so the integer accumulators above are only
-    // valid if d/dmin are constant. They are not: accumulate each block's
-    // scaled contribution separately in the loop in the corrected version.
-    (void)sum_scaled;
-    (void)sum_min;
-    return 0.0f;
+    return result;
 }
-
 #endif
 
 } // namespace
