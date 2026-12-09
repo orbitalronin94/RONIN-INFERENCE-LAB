@@ -31,7 +31,7 @@ def parse_rate(output, label):
     # --simple-io emits: [ Prompt: 274.9 t/s | Generation: 60.8 t/s ]
     summary_label = "Prompt" if label == "prompt eval time" else "Generation"
     summary = re.search(
-        rf"{summary_label}:\\s*([0-9]+(?:[.][0-9]+)?)\\s*t/s",
+        rf"{summary_label}:\s*([0-9]+(?:[.][0-9]+)?)\s*t/s",
         output, re.IGNORECASE,
     )
     if summary:
@@ -43,7 +43,7 @@ def parse_rate(output, label):
         if label == "eval time" and "prompt eval time" in line:
             continue
         match = re.search(
-            r"([0-9]+(?:[.][0-9]+)?)\\s*tokens per second",
+            r"([0-9]+(?:[.][0-9]+)?)\s*tokens per second",
             line, re.IGNORECASE,
         )
         if match:
@@ -55,8 +55,8 @@ def extract_response(raw, prompt):
     """Separate assistant text from the CLI banner, echoed prompt and timing footer."""
     pos = raw.rfind(prompt)
     body = raw[pos + len(prompt):] if pos >= 0 else raw
-    body = re.sub(r"\\[\\s*Prompt:.*?Generation:.*?\\]\\s*", "", body, flags=re.DOTALL)
-    body = re.sub(r"\\n?\\s*Exiting\\.\\s*$", "", body)
+    body = re.sub(r"\[\s*Prompt:.*?Generation:.*?\]\s*", "", body, flags=re.DOTALL)
+    body = re.sub(r"\n?\s*Exiting\.\s*$", "", body)
     return body.strip()
 
 def main():
