@@ -372,6 +372,48 @@ static float dot_q4k_q8k_vnni(const BlockQ4K& x, const BlockQ8K& y) {
 }
 #endif
 
+// Per-kernel runtime dispatch. The selector is deliberately independent of
+// CPUID so its fallback ordering can be unit-tested without executing SIMD.
+struct CpuFeatures {
+    bool avx2 = false;
+    bool avx512_vnni = false;
+};
+
+using Q4KDotFn = float (*)(const BlockQ4K&, const BlockQ8K&);
+
+static CpuFeatures detect_cpu_features() {
+    CpuFeatures features{};
+#if defined(RONIN_X86_TARGETS)
+    __builtin_cpu_init();
+    features.avx2 = __builtin_cpu_supports("avx2");
+    features.avx512_vnni = __builtin_cpu_supports("avx512f") &&
+                           __builtin_cpu_supports("avx512bw") &&
+                           __builtin_cpu_supports("avx512dq") &&
+                           __builtin_cpu_supports("avx512vnni");
+#endif
+    return features;
+}
+
+static Q4KDotFn select_q4k_dot(CpuFeatures features) {
+#if defined(RONIN_X86_TARGETS)
+    if (features.avx512_vnni) return dot_q4k_q8k_vnni;
+    if (features.avx2) return dot_q4k_q8k_avx2;
+#else
+    (void) features;
+#endif
+    return dot_q4k_q8k_scalar;
+}
+
+static const char* selected_q4k_backend(CpuFeatures features) {
+#if defined(RONIN_X86_TARGETS)
+    if (features.avx512_vnni) return "avx512_vnni";
+    if (features.avx2) return "avx2";
+#else
+    (void) features;
+#endif
+    return "scalar";
+}
+
 #ifndef RONIN_Q4K_NO_MAIN
 int main(int argc, char** argv) {
     const int iterations = argc > 1 ? std::max(1000, std::atoi(argv[1])) : 200000;
@@ -398,15 +440,12 @@ int main(int argc, char** argv) {
         }
     }
 
-    bool has_avx2 = false;
-    bool has_vnni = false;
+    const CpuFeatures cpu_features = detect_cpu_features();
+    const bool has_avx2 = cpu_features.avx2;
+    const bool has_vnni = cpu_features.avx512_vnni;
+    const Q4KDotFn dispatched_kernel = select_q4k_dot(cpu_features);
+    std::cout << "cpu_dispatch,selected=" << selected_q4k_backend(cpu_features) << "\\n";
 #if defined(RONIN_X86_TARGETS)
-    __builtin_cpu_init();
-    has_avx2 = __builtin_cpu_supports("avx2");
-    has_vnni = __builtin_cpu_supports("avx512f") &&
-               __builtin_cpu_supports("avx512bw") &&
-               __builtin_cpu_supports("avx512dq") &&
-               __builtin_cpu_supports("avx512vnni");
     if (has_avx2) {
         for (int c = 0; c < kCases; ++c) {
             const float ref = dot_q4k_q8k_scalar(q4[c], q8[c]);
@@ -525,6 +564,7 @@ int main(int argc, char** argv) {
                   << ",checksum=" << checksum << "\\n";
     };
     bench(dot_q4k_q8k_scalar, "q4k_q8k_scalar");
+    bench(dispatched_kernel, "q4k_q8k_runtime_dispatch");
 #if defined(RONIN_X86_TARGETS)
     if (has_avx2) {
         bench_four_rows(false);
