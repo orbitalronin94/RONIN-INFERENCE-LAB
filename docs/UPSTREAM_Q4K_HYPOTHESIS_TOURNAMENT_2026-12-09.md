@@ -81,7 +81,7 @@ The independent Q4_K reference test also exercises V7 on 10,000 random blocks an
 
 The corrected harness [run 48420237579](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48420237579) calls `ggml_cpu_init()` before invoking upstream kernels. On an Intel Xeon Platinum 8573C, it passed parity against both upstream x86 and upstream generic on three real Qwen3.5 Q4_K tensors. The prior apparent failure was caused by the uninitialized upstream FP16 tables, not by V7.
 
-| Real tensor | Rows × K | Upstream median | V7 median | Speedup | Prep | Extra bytes | Break-even |
+| Real tensor | Rows × K | Upstream median | V7 median | Speedup | Prep | Full sidecar bytes | Break-even |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `blk.20.ffn_down.weight` | 2560 × 9216 | 0.8551 ms | 0.7995 ms | **1.069×** | 3.18 ms | 13,639,680 | 57 calls |
 | `blk.23.ffn_up.weight` | 9216 × 2560 | 0.9892 ms | 0.8875 ms | **1.115×** | 2.65 ms | 13,639,680 | 26 calls |
