@@ -359,7 +359,7 @@ int main(int argc, char** argv) {
     }
     ronin::qwen35::Qwen35Session bench_session;
     std::vector<float> bench_logits;
-    constexpr std::size_t benchmark_repeats_per_trial = 4;
+    constexpr std::size_t benchmark_repeats_per_trial = 8;
     constexpr std::size_t benchmark_trials = 8;
     const std::size_t benchmark_tokens =
         replay_tokens.size() * benchmark_repeats_per_trial;
