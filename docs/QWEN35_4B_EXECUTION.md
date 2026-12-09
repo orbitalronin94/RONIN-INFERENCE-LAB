@@ -160,3 +160,18 @@ Runner: **AMD EPYC 9V74 80-Core Processor**, 4 visible CPUs (2 cores / 4 threads
 Full FFN timing uses five repetitions. Projection timing uses seven. Deterministic synthetic activations feed the real weights. FFN checksum: `275.9607`.
 
 This is a complete FFN subgraph, not a complete transformer block: attention/DeltaNet, their residual path, hybrid cache/state, full graph scheduling, tokenizer and generation are still missing. The next step is to implement the Q8_0 and F32 linear paths that the tensor inventory shows are used by attention and recurrent projections, then connect a complete Gated-DeltaNet block.
+
+
+## Milestone: all three matrix storage formats dispatched
+
+Added `qwen35_linear.{h,cpp}`, a single `linear_f32` dispatcher for the three matrix formats found in the pinned Qwen3.5-4B GGUF:
+
+| GGML type | Tensor count | Runtime path |
+|---|---:|---|
+| F32 (0) | 177 | AVX2/FMA dot with scalar fallback |
+| Q8_0 (8) | 152 | direct block dequantized dot with AVX2/FMA and scalar fallback |
+| Q4_K (12) | 97 | Q8_K activation quantization + full-row AVX2/FMA and scalar fallback |
+
+Actions **48379400035 — PASS** compiled the new dispatcher and verified Q8_0 and F32 automatic-vs-scalar parity on deterministic matrices. The real layer-0 FFN now routes through the generic dispatcher rather than calling the Q4_K kernel directly. The pinned real model still passes the complete FFN smoke and scalar/automatic parity checks.
+
+This closes the matrix-format gap for the current model's inventory. Next: use the Q8_0/F32 paths to build the complete Gated DeltaNet recurrent block, including the 8,192-channel causal convolution, per-head alpha/beta gates, repeated and L2-normalized Q/K, recurrent state update, gated RMSNorm and output projection.
