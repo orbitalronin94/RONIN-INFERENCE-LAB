@@ -1,0 +1,57 @@
+name: Bootstrap pinned llama.cpp source branch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM_REPOSITORY: ggml-org/llama.cpp
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  TARGET_BRANCH: ronin-upstream-base
+
+jobs:
+  import-upstream-base:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Fetch complete upstream history and pinned source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --no-checkout "https://github.com/$UPSTREAM_REPOSITORY.git" "$RUNNER_TEMP/llama.cpp"
+          git -C "$RUNNER_TEMP/llama.cpp" checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/llama.cpp" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          test -f "$RUNNER_TEMP/llama.cpp/LICENSE"
+          grep -q "MIT License" "$RUNNER_TEMP/llama.cpp/LICENSE"
+          printf 'upstream=%s\ncommit=%s\n' "$UPSTREAM_REPOSITORY" "$UPSTREAM_COMMIT" | tee "$RUNNER_TEMP/upstream-pin.txt"
+      - name: Create upstream-based branch without touching Ronin main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote="https://x-access-token:$GH_TOKEN@github.com/$GH_REPOSITORY.git"
+          existing="$(git ls-remote --heads "$remote" "refs/heads/$TARGET_BRANCH" | awk '{print $1}')"
+          if [[ -n "$existing" ]]; then
+            if [[ "$existing" == "$UPSTREAM_COMMIT" ]]; then
+              echo "$TARGET_BRANCH already points to the requested upstream commit."
+              exit 0
+            fi
+            echo "$TARGET_BRANCH already exists at $existing; refusing to overwrite it."
+            exit 2
+          fi
+          git -C "$RUNNER_TEMP/llama.cpp" push "$remote" "HEAD:refs/heads/$TARGET_BRANCH"
+      - name: Verify published branch pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote="https://x-access-token:$GH_TOKEN@github.com/$GH_REPOSITORY.git"
+          actual="$(git ls-remote --heads "$remote" "refs/heads/$TARGET_BRANCH" | awk '{print $1}')"
+          test "$actual" = "$UPSTREAM_COMMIT"
+          echo "Created $TARGET_BRANCH at $actual"

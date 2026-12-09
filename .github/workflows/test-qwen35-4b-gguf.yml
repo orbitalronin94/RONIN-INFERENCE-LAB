@@ -1,0 +1,145 @@
+name: RoninCPU Qwen3.5-4B GGUF architecture contract
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  OMP_NUM_THREADS: 4
+  MKL_NUM_THREADS: 4
+
+concurrency:
+  group: ronin-qwen35-4b-gguf-contract-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Download exact source revision
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/ronin.tar.gz"
+          mkdir -p "$GITHUB_WORKSPACE/source"
+          tar -xzf "$RUNNER_TEMP/ronin.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE/source"
+
+      - name: Restore pinned Qwen3.5-4B GGUF cache
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: ${{ runner.os }}-ronin-model-${{ env.MODEL_REPO }}-${{ env.MODEL_REVISION }}-${{ env.MODEL_FILE }}
+
+      - name: Download and verify pinned Qwen3.5-4B
+        run: |
+          set -euo pipefail
+          mkdir -p models artifacts
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 4 --retry-delay 2 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+              --output "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+          stat -c 'model_bytes=%s' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+          printf 'model_repo=%s\nmodel_revision=%s\nmodel_file=%s\nmodel_sha256=%s\n' \
+            "$MODEL_REPO" "$MODEL_REVISION" "$MODEL_FILE" "$MODEL_SHA256" > artifacts/model-pins.txt
+
+      - name: Save pinned model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: ${{ runner.os }}-ronin-model-${{ env.MODEL_REPO }}-${{ env.MODEL_REVISION }}-${{ env.MODEL_FILE }}
+
+      - name: Compile Qwen3.5 GGUF inspector
+        run: |
+          set -euo pipefail
+          c++ -O2 -fopenmp -std=c++17 -Wall -Wextra -Werror \
+            -Isource/runtime/ronin_cpu \
+            source/runtime/ronin_cpu/qwen35_gguf_inspect.cpp \
+            source/runtime/ronin_cpu/gguf_reader.cpp \
+            -o "$RUNNER_TEMP/qwen35-gguf-inspect"
+
+      - name: Compile zero-copy loader, linear kernels and FFN subgraph
+        run: |
+          set -euo pipefail
+          c++ -O2 -fopenmp -std=c++17 -Wall -Wextra -Werror \
+            -Isource/runtime/ronin_cpu \
+            source/runtime/ronin_cpu/qwen35_load_smoke.cpp \
+            source/runtime/ronin_cpu/qwen35_model.cpp \
+            source/runtime/ronin_cpu/qwen35_q4k_projection.cpp \
+            source/runtime/ronin_cpu/qwen35_linear.cpp \
+            source/runtime/ronin_cpu/qwen35_ffn.cpp \
+            source/runtime/ronin_cpu/qwen35_recurrent_layer.cpp \
+            source/runtime/ronin_cpu/qwen35_attention_layer.cpp \
+            source/runtime/ronin_cpu/qwen35_session.cpp \
+            source/runtime/ronin_cpu/qwen35_ops.cpp \
+            source/runtime/ronin_cpu/gguf_reader.cpp \
+            -o "$RUNNER_TEMP/qwen35-load-smoke"
+
+      - name: Compile and test Q4_K projection scalar/SIMD parity
+        run: |
+          set -euo pipefail
+          c++ -O2 -fopenmp -std=c++17 -Wall -Wextra -Werror \
+            -Isource/runtime/ronin_cpu \
+            source/runtime/ronin_cpu/qwen35_q4k_projection_test.cpp \
+            source/runtime/ronin_cpu/qwen35_q4k_projection.cpp \
+            -o "$RUNNER_TEMP/qwen35-q4k-projection-test"
+          "$RUNNER_TEMP/qwen35-q4k-projection-test" | tee artifacts/qwen35-q4k-projection-test.txt
+          grep -q '^q4k_scalar_avx2_parity=PASS$' artifacts/qwen35-q4k-projection-test.txt
+
+      - name: Compile and test Q8_0 and F32 linear paths
+        run: |
+          set -euo pipefail
+          c++ -O2 -fopenmp -std=c++17 -Wall -Wextra -Werror \
+            -Isource/runtime/ronin_cpu \
+            source/runtime/ronin_cpu/qwen35_linear_test.cpp \
+            source/runtime/ronin_cpu/qwen35_linear.cpp \
+            source/runtime/ronin_cpu/qwen35_q4k_projection.cpp \
+            -o "$RUNNER_TEMP/qwen35-linear-test"
+          "$RUNNER_TEMP/qwen35-linear-test" | tee artifacts/qwen35-linear-test.txt
+          grep -q '^q8_0_linear_scalar_simd_parity=PASS$' artifacts/qwen35-linear-test.txt
+          grep -q '^f32_linear_scalar_simd_parity=PASS$' artifacts/qwen35-linear-test.txt
+
+      - name: Validate real Qwen3.5-4B architecture, loader, projection and FFN
+        run: |
+          set -euo pipefail
+          lscpu | tee artifacts/runner-cpu.txt
+          "$RUNNER_TEMP/qwen35-gguf-inspect" "models/$MODEL_FILE" \
+            | tee artifacts/qwen35-4b-architecture.txt
+          grep -q '^layer_schedule=24:gated-delta-net,8:full-attention$' artifacts/qwen35-4b-architecture.txt
+          grep -q '^gated_deltanet_qkv_layers=24$' artifacts/qwen35-4b-architecture.txt
+          grep -q '^full_attention_q_layers=8$' artifacts/qwen35-4b-architecture.txt
+          grep -q '^mmap_tensor_views=426$' artifacts/qwen35-4b-architecture.txt
+          grep -q '^qwen35_4b_gguf_contract=PASS$' artifacts/qwen35-4b-architecture.txt
+          "$RUNNER_TEMP/qwen35-load-smoke" "models/$MODEL_FILE" \
+            | tee artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^model_tensor_registry=426$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^qwen35_zero_copy_model_load=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^real_q4k_scalar_auto_parity=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^real_q4k_projection=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^real_qwen35_ffn_scalar_auto_parity=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^real_qwen35_ffn=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^real_qwen35_recurrent_layer_stateful_parity=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^real_qwen35_recurrent_layer=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^real_qwen35_full_attention_kv_cache=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^real_qwen35_full_attention=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^qwen35_full_32_layer_stateful_two_token_execution=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^qwen35_openmp_max_threads=4$' artifacts/qwen35-4b-load-smoke.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ronincpu-qwen35-4b-architecture-contract
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30

@@ -21,29 +21,6 @@ on:
         default: "4"
         type: choice
         options: ["1", "2", "4"]
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/benchmark-two-engines-one-model.yml"
-      - "scripts/run_llm_server_benchmark.py"
-      - "benchmarks/text-holdout-50.jsonl"
-
-permissions:
-  contents: read
-
-env:
-  LLAMA_CPP_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
-  IK_LLAMA_CPP_COMMIT: 6b7f59784e9c434fe80d82c50116e4a3ab9b76e3
-  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
-  MODEL_REVISION: 8d43d97
-  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
-  LLAMA_BUILD_PROFILE: native-server-bench-v1
-
-concurrency:
-  group: ronin-two-engine-one-model-${{ github.ref }}
-  cancel-in-progress: true
-
-jobs:
   compare:
     runs-on: ubuntu-latest
     timeout-minutes: 360

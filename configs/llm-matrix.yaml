@@ -70,7 +70,7 @@ models:
   - id: qwen3.5-4b-instruct
     parameters: 4.0B
     q4_file_size_gb: 3.03
-    architecture: dense-transformer
+    architecture: hybrid-gated-deltanet-gated-attention
     repo: ggml-org/Qwen3.5-4B-GGUF
     file: Qwen3.5-4B-Q4_K_M.gguf
     tier: compact-main
@@ -80,7 +80,7 @@ models:
     quantization: Q4_K_M
     license: apache-2.0
     enabled: true
-    notes: "Official ggml-org conversion; 4B, approx 3.03 GB weights. Verify CPU compatibility and record file SHA-256 in every run."
+    notes: "Official ggml-org conversion; Qwen3.5 hybrid text backbone (24 Gated DeltaNet + 8 full-attention layers), 4B, approx 3.03 GB weights. Initial native target is text-only; vision and MTP excluded. Pin and verify SHA-256 in every run."
   - id: qwen2.5-0.5b-instruct-legacy-control
     repo: bartowski/Qwen2.5-0.5B-Instruct-GGUF
     file: Qwen2.5-0.5B-Instruct-Q4_K_M.gguf

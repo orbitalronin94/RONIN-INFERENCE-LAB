@@ -9,27 +9,6 @@ on:
         default: "4"
         type: choice
         options: ["1", "2", "4"]
-  pull_request:
-    paths:
-      - "scripts/run_llm_smoke.py"
-      - "benchmarks/text-holdout-50.jsonl"
-      - "configs/llm-matrix.yaml"
-      - "docs/CPU_SMOKE_BENCHMARK.md"
-      - "docs/FROZEN-PREPARATION.md"
-      - "scripts/write_frozen_manifest.py"
-      - ".github/workflows/benchmark-llm-smoke.yml"
-permissions:
-  contents: read
-
-env:
-  LLAMA_CPP_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
-  LLAMA_BUILD_PROFILE: full-tools-v1
-
-concurrency:
-  group: ronin-llm-smoke-${{ github.ref }}
-  cancel-in-progress: true
-
-jobs:
   cpu-tournament:
     if: github.event_name != 'pull_request'
     # All candidates run serially on this one runner so CPU model, RAM,

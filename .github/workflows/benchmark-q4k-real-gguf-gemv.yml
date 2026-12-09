@@ -1,23 +1,6 @@
 name: RoninCPU real GGUF Q4_K layer GEMV vs pinned GGML
 
 on:
-  pull_request:
-    paths:
-      - "runtime/ronin_cpu/q4k_real_gguf_gemv_bench.cpp"
-      - "runtime/ronin_cpu/q4_k_vnni.cpp"
-      - "runtime/ronin_cpu/q4_k_gguf_layout.h"
-      - "runtime/ronin_cpu/gguf_reader.cpp"
-      - "runtime/ronin_cpu/gguf_reader.h"
-      - ".github/workflows/benchmark-q4k-real-gguf-gemv.yml"
-  push:
-    branches: [main]
-    paths:
-      - "runtime/ronin_cpu/q4k_real_gguf_gemv_bench.cpp"
-      - "runtime/ronin_cpu/q4_k_vnni.cpp"
-      - "runtime/ronin_cpu/q4_k_gguf_layout.h"
-      - "runtime/ronin_cpu/gguf_reader.cpp"
-      - "runtime/ronin_cpu/gguf_reader.h"
-      - ".github/workflows/benchmark-q4k-real-gguf-gemv.yml"
   workflow_dispatch:
 
 permissions:
