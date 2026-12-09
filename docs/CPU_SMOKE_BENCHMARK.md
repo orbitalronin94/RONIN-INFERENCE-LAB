@@ -9,17 +9,17 @@ Prove the end-to-end path on a real GitHub-hosted CPU runner before expanding th
 | Input | Value |
 |---|---|
 | Runner | `ubuntu-latest`; actual image/CPU/RAM captured per run |
-| Runtime | `ggml-org/llama.cpp`, commit `ad10e73` |
+| Runtime | `ggml-org/llama.cpp`, commit `756aea708a097e27c1aa437c4f1a2059c592ab8a` |
 | Build | Release, `GGML_NATIVE=ON`, `GGML_CUDA=OFF`, tools/examples enabled |
-| Model | `bartowski/Qwen2.5-0.5B-Instruct-GGUF` |
-| Model revision | `21ef230` |
-| File | `Qwen2.5-0.5B-Instruct-Q4_K_M.gguf` |
-| Model SHA-256 | `6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653` |
+| Model | `ggml-org/Qwen3.5-4B-GGUF` |
+| Model revision | `8d43d97` |
+| File | `Qwen3.5-4B-Q4_K_M.gguf` |
+| Model SHA-256 | Calculated from downloaded immutable file and stored as `model.sha256` per run |
 | Threads | 1, 2 or 4; default 4 |
 | Throughput test | 512 prompt tokens, 128 generated tokens, 3 repetitions |
 | Quality smoke | 5 prompts, one per available category where possible, max 96 output tokens, temperature 0, seed 424242 |
 
-The model download is rejected unless the file SHA-256 matches. The runtime and model revisions are recorded in the workflow and must not be changed without a spec update.
+The model and runtime revisions are immutable. The workflow calculates and stores the downloaded model SHA-256 for each run. A trusted pre-published digest must be added before treating this as an independent checksum-verification gate.
 
 ## Run
 
@@ -41,7 +41,7 @@ The official `llama-bench` tool separates prompt-processing (pp) and text-genera
 
 ## Quality policy
 
-The five-prompt pilot stores model responses alongside evaluator references/rubrics for later review. The references are **not** included in model prompts. No automatic correctness score is claimed in this smoke test. Do not rank or promote a model from these five samples.
+The five-prompt pilot stores Qwen3.5-4B model responses alongside evaluator references/rubrics for later review. The references are **not** included in model prompts. No automatic correctness score is claimed in this smoke test. Do not rank or promote a model from these five samples.
 
 Next CP-01 increments:
 1. Confirm this workflow completes on the hosted runner and retain its artifact.
