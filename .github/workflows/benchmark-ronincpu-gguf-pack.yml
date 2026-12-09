@@ -1,0 +1,71 @@
+name: RoninCPU GGUF mmap-to-block-major pack benchmark
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "runtime/ronin_cpu/q4_k_gguf_layout.h"
+      - "runtime/ronin_cpu/q4_k_layout.h"
+      - "runtime/ronin_cpu/gguf_reader.cpp"
+      - "runtime/ronin_cpu/gguf_reader.h"
+      - "runtime/ronin_cpu/q4_k_gguf_pack_bench.cpp"
+      - ".github/workflows/benchmark-ronincpu-gguf-pack.yml"
+  pull_request:
+    paths:
+      - "runtime/ronin_cpu/q4_k_gguf_layout.h"
+      - "runtime/ronin_cpu/q4_k_layout.h"
+      - "runtime/ronin_cpu/gguf_reader.cpp"
+      - "runtime/ronin_cpu/gguf_reader.h"
+      - "runtime/ronin_cpu/q4_k_gguf_pack_bench.cpp"
+      - ".github/workflows/benchmark-ronincpu-gguf-pack.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ronin-gguf-pack-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2, 3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download exact source revision
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/source.tar.gz"
+          mkdir -p "$GITHUB_WORKSPACE/source"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE/source"
+
+      - name: Capture runner identity
+        run: |
+          mkdir -p artifacts
+          lscpu | tee artifacts/lscpu.txt
+          free -h | tee artifacts/memory.txt
+
+      - name: Compile mmap pack benchmark
+        working-directory: source
+        run: |
+          c++ -O3 -std=c++17 runtime/ronin_cpu/q4_k_gguf_pack_bench.cpp runtime/ronin_cpu/gguf_reader.cpp -o "$RUNNER_TEMP/ronincpu-gguf-pack"
+
+      - name: Measure GGUF parse, mmap and direct pack
+        working-directory: source
+        run: |
+          mkdir -p artifacts
+          "$RUNNER_TEMP/ronincpu-gguf-pack" | tee artifacts/q4k-gguf-pack.csv
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ronincpu-gguf-pack-${{ matrix.replica }}
+          path: |
+            artifacts/
+          if-no-files-found: error
+          retention-days: 30
