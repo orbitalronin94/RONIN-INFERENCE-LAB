@@ -370,6 +370,65 @@ static float dot_q4k_q8k_vnni(const BlockQ4K& x, const BlockQ8K& y) {
     return d * static_cast<float>(sum_scaled) +
            dmin * static_cast<float>(sum_min);
 }
+__attribute__((target("avx512f,avx512bw,avx512dq,avx512vnni")))
+static void dot_q4k_q8k_vnni_4row(const BlockQ4K* weights,
+                                  const BlockQ8K& activations,
+                                  float* outputs) {
+    const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
+    __m512i accum[4] = {
+        _mm512_setzero_si512(), _mm512_setzero_si512(),
+        _mm512_setzero_si512(), _mm512_setzero_si512()
+    };
+    std::int64_t sum_min[4] = {0, 0, 0, 0};
+
+    // Reuse each Q8_K activation slice across four output rows.
+    for (int pair = 0; pair < 4; ++pair) {
+        const std::int8_t* q8 = activations.qs.data() + pair * 64;
+        const __m256i q8_low = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(q8));
+        const __m256i q8_high = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(q8 + 32));
+        __m512i q8_s8 = _mm512_castsi256_si512(q8_low);
+        q8_s8 = _mm512_inserti64x4(q8_s8, q8_high, 1);
+
+        const int group0 = pair * 2;
+        const int group1 = group0 + 1;
+        const int q8_sum0 = static_cast<int>(activations.bsums[group0 * 2]) +
+                            static_cast<int>(activations.bsums[group0 * 2 + 1]);
+        const int q8_sum1 = static_cast<int>(activations.bsums[group1 * 2]) +
+                            static_cast<int>(activations.bsums[group1 * 2 + 1]);
+
+        for (int row = 0; row < 4; ++row) {
+            std::uint8_t scale0, min0, scale1, min1;
+            get_scale_min_k4(group0, weights[row].scales.data(), &scale0, &min0);
+            get_scale_min_k4(group1, weights[row].scales.data(), &scale1, &min1);
+            const __m256i packed = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(weights[row].qs.data() + pair * 32));
+            const __m256i low = _mm256_and_si256(packed, nibble_mask);
+            const __m256i high = _mm256_and_si256(
+                _mm256_srli_epi16(packed, 4), nibble_mask);
+            __m512i q4_u8 = _mm512_castsi256_si512(low);
+            q4_u8 = _mm512_inserti64x4(q4_u8, high, 1);
+            const __m512i dot = _mm512_dpbusd_epi32(
+                _mm512_setzero_si512(), q4_u8, q8_s8);
+            const __m512i scales = _mm512_setr_epi32(
+                scale0, scale0, scale0, scale0, scale0, scale0, scale0, scale0,
+                scale1, scale1, scale1, scale1, scale1, scale1, scale1, scale1);
+            accum[row] = _mm512_add_epi32(
+                accum[row], _mm512_mullo_epi32(dot, scales));
+            sum_min[row] += static_cast<std::int64_t>(min0) * q8_sum0 +
+                            static_cast<std::int64_t>(min1) * q8_sum1;
+        }
+    }
+
+    for (int row = 0; row < 4; ++row) {
+        const std::int32_t sum_scaled = _mm512_reduce_add_epi32(accum[row]);
+        const float d = activations.d * fp16_to_fp32(weights[row].d);
+        const float dmin = -activations.d * fp16_to_fp32(weights[row].dmin);
+        outputs[row] = d * static_cast<float>(sum_scaled) +
+                       dmin * static_cast<float>(sum_min[row]);
+    }
+}
 #endif
 
 // Per-kernel runtime dispatch. The selector is deliberately independent of
