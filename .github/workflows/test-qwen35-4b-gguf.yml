@@ -12,6 +12,9 @@ on:
       - "runtime/ronin_cpu/qwen35_q4k_projection_test.cpp"
       - "runtime/ronin_cpu/qwen35_ffn.cpp"
       - "runtime/ronin_cpu/qwen35_ffn.h"
+      - "runtime/ronin_cpu/qwen35_linear.cpp"
+      - "runtime/ronin_cpu/qwen35_linear.h"
+      - "runtime/ronin_cpu/qwen35_linear_test.cpp"
       - "runtime/ronin_cpu/qwen35_ops.cpp"
       - "runtime/ronin_cpu/qwen35_ops.h"
       - "runtime/ronin_cpu/gguf_reader.cpp"
@@ -29,6 +32,9 @@ on:
       - "runtime/ronin_cpu/qwen35_q4k_projection_test.cpp"
       - "runtime/ronin_cpu/qwen35_ffn.cpp"
       - "runtime/ronin_cpu/qwen35_ffn.h"
+      - "runtime/ronin_cpu/qwen35_linear.cpp"
+      - "runtime/ronin_cpu/qwen35_linear.h"
+      - "runtime/ronin_cpu/qwen35_linear_test.cpp"
       - "runtime/ronin_cpu/qwen35_ops.cpp"
       - "runtime/ronin_cpu/qwen35_ops.h"
       - "runtime/ronin_cpu/gguf_reader.cpp"
@@ -101,7 +107,7 @@ jobs:
             source/runtime/ronin_cpu/gguf_reader.cpp \
             -o "$RUNNER_TEMP/qwen35-gguf-inspect"
 
-      - name: Compile zero-copy loader, Q4_K projection and FFN subgraph
+      - name: Compile zero-copy loader, linear kernels and FFN subgraph
         run: |
           set -euo pipefail
           c++ -O2 -std=c++17 -Wall -Wextra -Werror \
@@ -109,6 +115,7 @@ jobs:
             source/runtime/ronin_cpu/qwen35_load_smoke.cpp \
             source/runtime/ronin_cpu/qwen35_model.cpp \
             source/runtime/ronin_cpu/qwen35_q4k_projection.cpp \
+            source/runtime/ronin_cpu/qwen35_linear.cpp \
             source/runtime/ronin_cpu/qwen35_ffn.cpp \
             source/runtime/ronin_cpu/qwen35_ops.cpp \
             source/runtime/ronin_cpu/gguf_reader.cpp \
@@ -124,6 +131,19 @@ jobs:
             -o "$RUNNER_TEMP/qwen35-q4k-projection-test"
           "$RUNNER_TEMP/qwen35-q4k-projection-test" | tee artifacts/qwen35-q4k-projection-test.txt
           grep -q '^q4k_scalar_avx2_parity=PASS$' artifacts/qwen35-q4k-projection-test.txt
+
+      - name: Compile and test Q8_0 and F32 linear paths
+        run: |
+          set -euo pipefail
+          c++ -O2 -std=c++17 -Wall -Wextra -Werror \
+            -Isource/runtime/ronin_cpu \
+            source/runtime/ronin_cpu/qwen35_linear_test.cpp \
+            source/runtime/ronin_cpu/qwen35_linear.cpp \
+            source/runtime/ronin_cpu/qwen35_q4k_projection.cpp \
+            -o "$RUNNER_TEMP/qwen35-linear-test"
+          "$RUNNER_TEMP/qwen35-linear-test" | tee artifacts/qwen35-linear-test.txt
+          grep -q '^q8_0_linear_scalar_simd_parity=PASS$' artifacts/qwen35-linear-test.txt
+          grep -q '^f32_linear_scalar_simd_parity=PASS$' artifacts/qwen35-linear-test.txt
 
       - name: Validate real Qwen3.5-4B architecture, loader, projection and FFN
         run: |
