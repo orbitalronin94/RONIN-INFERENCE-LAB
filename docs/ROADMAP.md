@@ -245,10 +245,11 @@ Solo se permite modificar el runtime mantenido de llama.cpp cuando el cambio aum
 **M2 — Fijar baseline de modelo completo**
 - Modelo: `ggml-org/Qwen3.5-4B-GGUF`, revisión `8d43d97`, archivo `Qwen3.5-4B-Q4_K_M.gguf`.
 - SHA-256: `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
-- Empezar con 4 hilos CPU; mismo host, flags, contexto, orden de prompts, límite de salida, parámetros de sampling y bytes del modelo para ambas variantes.
-- Ejecutar el holdout persistente de 50 prompts, no solo `llama-bench`.
-- Registrar carga, prefill tok/s, decode tok/s, TTFT, latencia por prompt, p50/p95, RSS máximo, IDs generados y fallos.
-- **Salida:** tres ejecuciones upstream limpias y repetibles con artefactos JSON/CSV en bruto. Los baselines antiguos de llama.cpp son referencia histórica, no sustituyen esta nueva medición pareada.
+- Primera baseline limpia completada: [run 48414330093](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48414330093), [informe](../benchmarks/results/2026-12-09-qwen35-4b-cpu-baseline-v2.md).
+- Runner AMD EPYC 9V45, 4 hilos. `llama-bench`: prefill **56,039 tok/s**, decode **11,881 tok/s**. Holdout 50/50 completado, cero fallos; 8 llegaron al límite de 256 tokens. TTFT mediana 1,043 s, p90 1,253 s, RSS máximo 11,46 GiB.
+- Mantener idénticos flags de compilación, contexto, orden de prompts, límite de salida, parámetros de sampling y bytes del modelo para ambas variantes. Ejecutar el holdout persistente de 50 prompts, no solo `llama-bench`.
+- Registrar carga, prefill tok/s, decode tok/s, TTFT, latencia por prompt, p50/p95, RSS máximo, IDs generados y fallos. La calidad sigue sin puntuar hasta revisión ciega/humana.
+- **Salida:** tres ejecuciones independientes upstream limpias con artefactos en bruto y baseline estable. El run 48414330093 es la repetición 1; faltan otras dos.
 
 **M3 — Promocionar solo un delta Ronin que gane velocidad**
 - Único candidato en investigación: V7 AVX2 full-row con escalas preparadas. Todavía no ha superado la puerta de corrección con GGUF real. Dos torneos intercalados independientes en tres runners ganaron a GGML x86 upstream en las seis ejecuciones. Primer torneo: 1,062×–1,078× (mediana 1,074×); repetición: 1,051×–1,083× (mediana 1,054×). Checksums coincidentes. Son resultados de proyección sintética en caliente, no victorias de modelo completo. Preparar cuesta aproximadamente 3,1–5,4 ms y añade 262.144 bytes para el tensor probado. Véase [el informe medido](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md).
