@@ -87,3 +87,12 @@ G5 reproducibility: pin model and engine revisions.
 
 ## Holdout privacy
 This repository is public. The current text prompts, references and rubrics are therefore visible; the set is reproducible but not a sealed blind test. For strict blind evaluation, store prompts and answer keys in a private repository or supply them from private Actions secrets. Never pass references/rubrics to the candidate model.
+
+
+## Web research tournament
+
+Use `benchmarks/web-research-holdout-30.jsonl` and `configs/web-research.yaml`. This is a separate capability lane: candidates must autonomously select tools, search with freshness constraints, open pages, extract evidence, cross-check claims and produce claim-level citations. A model that answers from parametric memory without using web tools does not pass.
+
+Score each task on correctness (30%), source quality (20%), citation precision (20%), freshness (10%), coverage/conflict handling (10%) and tool use/recovery (10%). Report the dimensions separately as well as the weighted total. Record provider, query count, opened-page count, extraction failures, source dates, citations, end-to-end latency and model tokens/s. Keep a fixed-query retrieval baseline to distinguish search-provider quality from the model's tool-selection/reasoning ability.
+
+See `docs/WEB_RESEARCH_ARCHITECTURE.md` for tool contracts, provider fallbacks, research loop, citation provenance, SSRF/prompt-injection defenses and acceptance criteria.
