@@ -2,22 +2,7 @@ name: CPU model tournament (2.6B–15B)
 
 on:
   workflow_dispatch:
-    inputs:
-      threads:
-        description: CPU threads for the inference tournament
-        required: true
-        default: "4"
-        type: choice
-        options: ["1", "2", "4"]
-  pull_request:
-    paths:
-      - "scripts/run_llm_smoke.py"
-      - "benchmarks/text-holdout-50.jsonl"
-      - "configs/llm-matrix.yaml"
-      - "docs/CPU_SMOKE_BENCHMARK.md"
-      - "docs/FROZEN-PREPARATION.md"
-      - "scripts/write_frozen_manifest.py"
-      - ".github/workflows/benchmark-llm-smoke.yml"
+
 permissions:
   contents: read
 
