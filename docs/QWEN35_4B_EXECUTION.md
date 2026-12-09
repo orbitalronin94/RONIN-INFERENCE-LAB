@@ -123,3 +123,16 @@ Validation in Actions **48377287887 — PASS**:
 - Test artifact: `ronincpu-qwen35-4b-architecture-contract`, run 48377287887.
 
 This is the first actual model-weight matrix operation in RoninCPU. It is still one projection, not a complete FFN, attention/DeltaNet block, token prefill, or text generation. Next: benchmark this projection on the runner, add the other matrix storage formats present in the file (Q8_0 and F32), then assemble a complete FFN subgraph and compare layer outputs against a pinned reference.
+
+
+### First projection timing
+
+Actions **48377725323 — PASS** measured the real `blk.0.ffn_down.weight` projection on the hosted CPU runner with seven repetitions, deterministic synthetic F32 activations, and scalar-vs-automatic parity:
+
+| Path | Median |
+|---|---:|
+| Runtime-dispatched path (AVX2/FMA where supported) | 2.2725 ms |
+| Scalar reference | 3.3894 ms |
+| Scalar / automatic | **1.4915×** |
+
+This is a same-runner kernel comparison, not a llama.cpp comparison and not model tokens/s. It excludes tokenizer, attention/DeltaNet, residual graph, prefill/decode scheduling and end-to-end generation. It confirms the runtime path executes the real Q4_K matrix faster than its own scalar fallback.
