@@ -126,9 +126,11 @@ int main() {
         std::cerr << "AVX2 dispatch selection failed\n";
         return 5;
     }
-    if (select_q4k_dot(CpuFeatures{true, true}) != dot_q4k_q8k_vnni ||
-        std::strcmp(selected_q4k_backend(CpuFeatures{true, true}), "avx512_vnni") != 0) {
-        std::cerr << "VNNI dispatch selection failed\n";
+    // VNNI is a measured regression against upstream x86; keep AVX2 selected
+    // even on VNNI-capable CPUs. The VNNI kernel remains correctness-tested below.
+    if (select_q4k_dot(CpuFeatures{true, true}) != dot_q4k_q8k_avx2 ||
+        std::strcmp(selected_q4k_backend(CpuFeatures{true, true}), "avx2") != 0) {
+        std::cerr << "speed-only AVX2 dispatch selection failed\\n";
         return 6;
     }
 #endif
