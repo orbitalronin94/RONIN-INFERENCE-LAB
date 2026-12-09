@@ -90,8 +90,9 @@ jobs:
           target_include_directories(qwen35-reference-parity PRIVATE
             "${RONIN_SOURCE}/runtime/ronin_cpu")
           target_compile_features(qwen35-reference-parity PRIVATE cxx_std_17)
+          find_package(OpenMP REQUIRED)
           target_compile_options(qwen35-reference-parity PRIVATE -O2 -Wno-deprecated-declarations)
-          target_link_libraries(qwen35-reference-parity PRIVATE llama)
+          target_link_libraries(qwen35-reference-parity PRIVATE llama OpenMP::OpenMP_CXX)
           CMAKE
           cmake -S "$RUNNER_TEMP" -B "$RUNNER_TEMP/ronin-build" \
             -DLLAMA_SOURCE="$RUNNER_TEMP/llama-source" \
