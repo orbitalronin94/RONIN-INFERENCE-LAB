@@ -1,6 +1,8 @@
 name: Upstream Q4_K VNNI — paired full-model A/B
 
 on:
+  push:
+    branches: [tournament/upstream-q4k-vnni-once]
   workflow_dispatch:
     inputs:
       repeats:
