@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace ronin::gguf;
@@ -92,6 +93,18 @@ int main() {
     assert(token_array);
     const auto* tokens = std::get_if<std::vector<std::string>>(token_array);
     assert(tokens && tokens->size() == 2 && (*tokens)[1] == "beta");
+
+    MappedFile mapping;
+    error.clear();
+    assert(mapping.open_readonly(valid_path.string(), &error));
+    const auto tensor_view = map_tensor(*parsed, mapping, parsed->tensors[0], &error);
+    assert(tensor_view.has_value() && error.empty());
+    assert(tensor_view->bytes == 144);
+    assert(tensor_view->ggml_type == 12);
+    assert(tensor_view->data == mapping.data() + parsed->data_offset);
+    assert(tensor_view->dimensions && tensor_view->dimensions->at(0) == 256);
+    MappedFile moved_mapping = std::move(mapping);
+    assert(mapping.data() == nullptr && moved_mapping.data() != nullptr);
 
     // Bad magic must fail deterministically.
     auto bad_magic = valid;
