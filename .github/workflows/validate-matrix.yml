@@ -46,6 +46,10 @@ jobs:
         run: |
           c++ -O3 -fno-tree-vectorize -std=c++17 runtime/ronin_cpu/q4_k_ggml_reference_test.cpp -o /tmp/ronin-q4k-reference-test
           /tmp/ronin-q4k-reference-test | tee artifacts/ronin-cpu/q4-k-ggml-reference-parity.txt
+      - name: Run Q4_K reference and dispatch tests under ASan and UBSan
+        run: |
+          c++ -O1 -g -fno-tree-vectorize -std=c++17 -fsanitize=address,undefined -fno-omit-frame-pointer runtime/ronin_cpu/q4_k_ggml_reference_test.cpp -o /tmp/ronin-q4k-reference-sanitized
+          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 /tmp/ronin-q4k-reference-sanitized | tee artifacts/ronin-cpu/q4-k-sanitizer-parity.txt
       - name: Build and verify RoninCPU GGUF metadata reader
         run: |
           c++ -O2 -std=c++17 runtime/ronin_cpu/gguf_reader.cpp tests/gguf_reader_test.cpp -o /tmp/ronin-gguf-reader-test
