@@ -155,6 +155,7 @@ int main() {
 #if defined(RONIN_X86_TARGETS)
     __builtin_cpu_init();
     avx2 = __builtin_cpu_supports("avx2");
+    const bool f16c = __builtin_cpu_supports("f16c");
     vnni = __builtin_cpu_supports("avx512f") &&
            __builtin_cpu_supports("avx512bw") &&
            __builtin_cpu_supports("avx512dq") &&
@@ -209,6 +210,18 @@ int main() {
             if (std::fabs(ref - got) > tolerance) {
                 std::cerr << "GGML reference/AVX2 mismatch case=" << c << "\n";
                 return 2;
+            }
+        }
+        if (avx2 && f16c) {
+            BlockQ4KPrepared prepared{};
+            prepare_q4k_block(q4, prepared);
+            const float got = dot_q4k_q8k_avx2_row_v7_prepared(&prepared, &q8, 1);
+            if (std::fabs(ref - got) > tolerance) {
+                std::cerr << "GGML reference/V7-prepared mismatch case=" << c
+                          << " ref=" << ref << " got=" << got
+                          << " d=0x" << std::hex << q4.d
+                          << " dmin=0x" << q4.dmin << std::dec << "\\n";
+                return 16;
             }
         }
         if (vnni) {
