@@ -111,13 +111,18 @@ def stream_chat(base_url, messages, max_tokens, seed, timeout):
     timings = None
     usage = None
     finish_reason = None
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    try:
+        response_context = urllib.request.urlopen(request, timeout=timeout)
+    except urllib.error.HTTPError as error:
+        body = error.read(4000).decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {error.code} from chat endpoint: {body}") from error
+    with response_context as response:
         while True:
             line = response.readline()
             if not line:
                 break
             line = line.decode("utf-8", errors="replace").strip()
-            if not line.startswith("data:"):
+            if not line or line.startswith(":") or not line.startswith("data:"):
                 continue
             data = line[5:].strip()
             if data == "[DONE]":
@@ -135,8 +140,15 @@ def stream_chat(base_url, messages, max_tokens, seed, timeout):
                 if choice.get("finish_reason"):
                     finish_reason = choice["finish_reason"]
                 delta = choice.get("delta") or {}
-                # Deliberately ignore reasoning_content and all non-content fields.
+                # Accept OpenAI-compatible delta and non-stream message shapes.
                 piece = delta.get("content")
+                if piece is None:
+                    piece = (choice.get("message") or {}).get("content")
+                if isinstance(piece, list):
+                    piece = "".join(
+                        item.get("text", "") for item in piece
+                        if isinstance(item, dict) and item.get("type") == "text"
+                    )
                 if isinstance(piece, str) and piece:
                     if first_content is None:
                         first_content = time.perf_counter() - started
@@ -351,9 +363,25 @@ def main():
                     "reasoning_trace_stored": False,
                 }
                 try:
-                    generated = stream_chat(
-                        base_url, messages, args.max_new_tokens, 424242, args.request_timeout
-                    )
+                    last_error = None
+                    generated = None
+                    # Retry transient per-request failures without restarting or reloading
+                    # the resident model. Record attempts so retries remain visible.
+                    for attempt in range(1, 4):
+                        try:
+                            generated = stream_chat(
+                                base_url, messages, args.max_new_tokens, 424242, args.request_timeout
+                            )
+                            if generated["text"]:
+                                break
+                            raise RuntimeError("empty user-facing content in streamed response")
+                        except Exception as error:
+                            last_error = error
+                            if attempt < 3:
+                                time.sleep(attempt * 1.5)
+                    if generated is None or not generated["text"]:
+                        raise RuntimeError(f"request failed after 3 attempts: {type(last_error).__name__}: {last_error}")
+                    result["request_attempts"] = attempt
                     timings = generated["timings"]
                     answer = generated["text"]
                     result.update({
