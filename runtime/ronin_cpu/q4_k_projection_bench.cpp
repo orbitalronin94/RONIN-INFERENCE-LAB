@@ -59,6 +59,26 @@ static std::vector<float> run_scalar_row_major(
     return out;
 }
 
+static std::vector<float> run_row_major_selected(
+    const Projection& p, Q4KDotFn kernel) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int row = 0; row < kRows; ++row)
+        for (int block = 0; block < kBlocks; ++block)
+            out[row] += kernel(p.row_major[static_cast<std::size_t>(row) * kBlocks + block],
+                               p.activations[block]);
+    return out;
+}
+
+static std::vector<float> run_block_major_selected(
+    const Projection& p, Q4KDotFn kernel) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int block = 0; block < kBlocks; ++block)
+        for (int row = 0; row < kRows; ++row)
+            out[row] += kernel(p.block_major[static_cast<std::size_t>(block) * kRows + row],
+                               p.activations[block]);
+    return out;
+}
+
 static std::vector<float> run_row_major_avx2(const Projection& p) {
     std::vector<float> out(kRows, 0.0f);
     for (int row = 0; row < kRows; ++row)
@@ -146,9 +166,13 @@ int main() {
         return 4;
     }
     const auto scalar = run_scalar_row_major(p, p.activations);
+    const Q4KDotFn selected_kernel = select_q4k_dot(features);
+    const auto row_major_selected = run_row_major_selected(p, selected_kernel);
+    const auto block_major_selected = run_block_major_selected(p, selected_kernel);
     const auto row_major = run_row_major_avx2(p);
     const auto block_individual = run_block_major_individual(p);
-    if (!same(scalar, row_major) || !same(scalar, block_individual)) {
+    if (!same(scalar, row_major_selected) || !same(scalar, block_major_selected) ||
+        !same(scalar, row_major) || !same(scalar, block_individual)) {
         std::cerr << "projection scalar/AVX2 layout parity failure\n";
         return 2;
     }
@@ -164,6 +188,10 @@ int main() {
     std::cout << "Q4K_projection," << kRows << "," << kK << "," << kBlocks << ","
               << matrix_bytes << "," << matrix_bytes * 2 << "," << kMeasuredReps << "\n";
     std::cout << "variant,tile_rows,pack_ms,median_ns_per_output_block,p90_ns_per_output_block,checksum\n";
+    measure("row_major_selected_dispatch", kRows, 0.0,
+            [&] { return run_row_major_selected(p, selected_kernel); });
+    measure("block_major_individual_selected_dispatch", kRows, pack_ms,
+            [&] { return run_block_major_selected(p, selected_kernel); });
     measure("row_major_avx2", kRows, 0.0, [&] { return run_row_major_avx2(p); });
     measure("block_major_individual_avx2", kRows, pack_ms,
             [&] { return run_block_major_individual(p); });
