@@ -1,0 +1,60 @@
+# Upstream Q4_K hypothesis tournament — 2026-12-09
+
+**Run:** [GitHub Actions 48412012881](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48412012881)  
+**Status:** 3/3 runner jobs completed successfully; all tested variants produced matching checksums.  
+**Upstream:** `ggml-org/llama.cpp@756aea708a097e27c1aa437c4f1a2059c592ab8a`  
+**Workload:** synthetic Q4_K × Q8_K projection, 4096 rows × K=4096, 16 Q4_K blocks per row, 31 measured repetitions.  
+**Comparison:** interleaved candidate-vs-upstream timings on the same runner, with rotated order. This is kernel evidence, not full-model throughput.
+
+## Primary result: prepared full-row V7
+
+The V7 prepared-scale AVX2 kernel beat the pinned upstream x86 Q4_K × Q8_K kernel on all three runners in the interleaved comparison.
+
+| Runner CPU | Upstream median | Ronin V7 median | Speedup |
+|---|---:|---:|---:|
+| AMD EPYC 9V74 | 0.4230 ms | 0.3837 ms | 1.102× |
+| AMD EPYC 7763 | 0.6108 ms | 0.5666 ms | 1.078× |
+| AMD EPYC 9V74 | 0.4221 ms | 0.3974 ms | 1.062× |
+
+- Median speedup across the three runner measurements: **1.078×**.
+- Range: **1.062×–1.102×**.
+- All three variants returned the same aggregate checksum: `-7200220.217`.
+- All three workflow jobs completed successfully, including parity and timing.
+
+## Preparation cost and memory
+
+| Runner | Scale preparation | Warm-call saving | Approx. break-even calls |
+|---|---:|---:|---:|
+| EPYC 9V74 | 4.07 ms | 0.0393 ms | 104 |
+| EPYC 7763 | 5.26 ms | 0.0442 ms | 119 |
+| EPYC 9V74 | 3.98 ms | 0.0247 ms | 161 |
+
+The prepared representation increases this test tensor from 9,437,184 to 9,699,328 bytes: **+262,144 bytes (+2.78%)**. Preparation is not free. The V7 candidate must account for model-load/cold-start cost, memory overhead and actual reuse frequency. The rough break-even estimate is about 104–161 invocations of this same projection, median about 119.
+
+## Other hypotheses
+
+| Variant | Observation | Decision |
+|---|---|---|
+| V7 pre-unpacked scales | 1.062×–1.102× in interleaved A/B | **Keep for full-model validation** |
+| V5 F16C scale shuffle | 1.078× on EPYC 7763, but 0.927×–0.936× on the two EPYC 9V74 runs | CPU-specific only; do not make default |
+| AVX-512 VNNI row kernel | About 2.5× slower than upstream x86 on both VNNI-capable runners | Reject this implementation |
+| 2-row shared-Q8 path | Materially slower than upstream on all three | Reject as current replacement |
+| V3 FP16 table | Slower than upstream in all three interleaved comparisons | Reject as current replacement |
+| V6 F16C broadcast | Slower than upstream in all three interleaved comparisons | Reject as current replacement |
+
+The VNNI result is particularly important: instruction-set availability does not imply a faster kernel. The current Ronin VNNI implementation is a regression against upstream and must not be dispatched.
+
+## Interpretation
+
+This is the first three-runner, same-host interleaved win for a Ronin Q4_K kernel directly against the pinned upstream GGML x86 implementation. The result is consistent but modest: approximately 6–10% faster warm projection latency.
+
+It is **not** evidence of a 6–10% whole-model speedup. The benchmark uses a synthetic projection and does not include GGUF loading, model graph scheduling, cache lifecycle, prefill/decode mix or end-to-end request latency. The V7 prepared representation also needs a lifetime-safe per-tensor cache/sidecar before integration.
+
+## Next gates
+
+1. Run the separate pristine-vs-VNNI full-model experiment to confirm that the current VNNI patch is a regression or reject it at build/correctness time.
+2. Integrate V7 behind the existing GGML Q4_K operation boundary as an opt-in experimental path, retaining upstream as default and fallback.
+3. Add cache lifecycle, bounded-memory, cold-start and non-AVX2 fallback tests.
+4. Benchmark real Qwen3.5 Q4_K tensors and charge preparation cost to the candidate.
+5. Run paired complete-model prefill/decode, TTFT, p50/p95 and peak-RSS tests on the same holdout.
+6. Promote only if full-model performance improves without output/correctness regression. Otherwise retain the kernel as a research result and do not merge it.
