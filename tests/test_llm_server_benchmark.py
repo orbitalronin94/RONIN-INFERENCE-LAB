@@ -3,7 +3,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from scripts.run_llm_server_benchmark import rate_from_timings, sanitize, stream_chat
+from scripts.run_llm_server_benchmark import build_server_command, rate_from_timings, sanitize, stream_chat
 
 
 class _SSEHandler(BaseHTTPRequestHandler):
@@ -59,6 +59,12 @@ class ServerBenchmarkTests(unittest.TestCase):
         self.assertGreaterEqual(result["wall_seconds"], result["ttft_seconds"])
         self.assertEqual(result["timings"]["prompt_n"], 12)
         self.assertEqual(result["finish_reason"], "stop")
+
+    def test_server_command_disables_reasoning_for_user_facing_holdout(self):
+        command = build_server_command("llama-server", "model.gguf", 4, 2048, 1234)
+        self.assertIn("--reasoning", command)
+        self.assertEqual(command[command.index("--reasoning") + 1], "off")
+        self.assertIn("--metrics", command)
 
     def test_rate_uses_server_timings(self):
         self.assertEqual(
