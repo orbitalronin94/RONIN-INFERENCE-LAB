@@ -113,6 +113,17 @@ void run_v7(const BlockQ4KPrepared* weights, const BlockQ8K* activations,
     }
 }
 
+void run_v8(const BlockQ4K* weights, const BlockQ4KScaleCache* scale_cache,
+            const BlockQ8K* activations, int rows, int blocks,
+            std::vector<float>& output) {
+    for (int row = 0; row < rows; ++row) {
+        output[row] = dot_q4k_q8k_avx2_row_v8_scalesidecar(
+            weights + static_cast<std::size_t>(row) * blocks,
+            scale_cache + static_cast<std::size_t>(row) * blocks,
+            activations, blocks);
+    }
+}
+
 bool compare_outputs(const std::vector<float>& upstream,
                      const std::vector<float>& candidate,
                      double& max_abs, double& max_rel,
@@ -167,17 +178,25 @@ bool benchmark_tensor(const ronin::gguf::TensorView& view,
         prepare_q4k_block(original[i], prepared[i]);
     const double prepare_ms = elapsed_ms(prep_start);
 
+    std::vector<BlockQ4KScaleCache> scale_cache(count);
+    const auto scale_prep_start = std::chrono::steady_clock::now();
+    for (std::size_t i = 0; i < count; ++i)
+        prepare_q4k_scale_cache(original[i], scale_cache[i]);
+    const double scale_prepare_ms = elapsed_ms(scale_prep_start);
+
     std::vector<BlockQ8K> activations(static_cast<std::size_t>(blocks));
     fill_activations(activations, 20261209ULL + tensor_index);
     std::vector<float> upstream(static_cast<std::size_t>(rows), 0.0f);
     std::vector<float> generic(static_cast<std::size_t>(rows), 0.0f);
     std::vector<float> scalar(static_cast<std::size_t>(rows), 0.0f);
     std::vector<float> candidate(static_cast<std::size_t>(rows), 0.0f);
+    std::vector<float> candidate_v8(static_cast<std::size_t>(rows), 0.0f);
 
     run_upstream(original, activations.data(), rows, blocks, k, upstream);
     run_generic(original, activations.data(), rows, blocks, k, generic);
     run_scalar(original, activations.data(), rows, blocks, scalar);
     run_v7(prepared.data(), activations.data(), rows, blocks, candidate);
+    run_v8(original, scale_cache.data(), activations.data(), rows, blocks, candidate_v8);
     double max_abs = 0.0, max_rel = 0.0, rms_rel = 0.0, p99_abs = 0.0;
     if (!compare_outputs(upstream, generic, max_abs, max_rel, rms_rel, p99_abs)) {
         std::cerr << "upstream/generic mismatch tensor=" << info.name
