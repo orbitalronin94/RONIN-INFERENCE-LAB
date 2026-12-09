@@ -69,6 +69,8 @@ jobs:
           echo "cmake=$cmake_version" >> "$GITHUB_OUTPUT"
           echo "cpu_model=$cpu_model" >> "$GITHUB_OUTPUT"
           echo "isa_hash=$isa_hash" >> "$GITHUB_OUTPUT"
+          test -n "$cpu_model"
+          [[ "$isa_hash" =~ ^[a-f0-9]{12}$ ]]
           printf "compiler=%s\ncmake=%s\ncpu_model=%s\nisa_hash=%s\n" "$compiler" "$cmake_version" "$cpu_model" "$isa_hash" > artifacts/llm-smoke/toolchain.txt
 
       - name: Restore frozen llama.cpp source and build
