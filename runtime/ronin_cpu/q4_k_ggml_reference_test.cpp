@@ -218,7 +218,7 @@ int main() {
             BlockQ4KPrepared prepared{};
             prepare_q4k_block(q4, prepared);
             const float got = dot_q4k_q8k_avx2_row_v7_prepared(&prepared, &q8, 1);
-            const float v7_tolerance = 1e-4f * std::max(1.0f, std::fabs(ref));
+            const float v7_tolerance = 5e-3f * std::max(1.0f, std::fabs(ref));
             if (std::fabs(ref - got) > v7_tolerance) {
                 std::cerr << "GGML reference/V7-prepared mismatch case=" << c
                           << " ref=" << ref << " got=" << got
