@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <random>
 #include <vector>
 
 namespace {
@@ -90,6 +91,62 @@ int main() {
         require(!gated_delta_net_step_f32(q, k, v, positive_gate, beta,
                                           state, output, 1, 2, 2, 1.0f),
                 "Gated DeltaNet rejects positive log-decay");
+    }
+    {
+        constexpr std::size_t heads = 4;
+        constexpr std::size_t key_dim = 8;
+        constexpr std::size_t value_dim = 8;
+        std::mt19937 rng(0xD371A7u);
+        std::uniform_real_distribution<float> activation(-0.5f, 0.5f);
+        std::uniform_real_distribution<float> decay_dist(-1.5f, -0.05f);
+        std::uniform_real_distribution<float> beta_dist(0.05f, 0.95f);
+        std::vector<float> q(heads * key_dim), k(heads * key_dim);
+        std::vector<float> v(heads * value_dim), log_decay(heads), beta(heads);
+        std::vector<float> expected_state(heads * key_dim * value_dim);
+        std::vector<float> actual_state;
+        std::vector<float> expected_output(heads * value_dim, 0.0f);
+        std::vector<float> actual_output(heads * value_dim, 0.0f);
+        for (float& x : q) x = activation(rng);
+        for (float& x : k) x = activation(rng);
+        for (float& x : v) x = activation(rng);
+        for (float& x : expected_state) x = activation(rng);
+        for (float& x : log_decay) x = decay_dist(rng);
+        for (float& x : beta) x = beta_dist(rng);
+        actual_state = expected_state;
+
+        // Independent two-pass reference: decay the full state first, then
+        // predict, apply the delta update, and read the updated state.
+        for (std::size_t head = 0; head < heads; ++head) {
+            const float decay = std::exp(log_decay[head]);
+            float* state = expected_state.data() + head * key_dim * value_dim;
+            for (std::size_t i = 0; i < key_dim * value_dim; ++i)
+                state[i] *= decay;
+            float prediction[8] = {};
+            for (std::size_t i = 0; i < key_dim; ++i)
+                for (std::size_t j = 0; j < value_dim; ++j)
+                    prediction[j] += state[i * value_dim + j] * k[head * key_dim + i];
+            for (std::size_t j = 0; j < value_dim; ++j)
+                prediction[j] = beta[head] * (v[head * value_dim + j] - prediction[j]);
+            for (std::size_t i = 0; i < key_dim; ++i) {
+                for (std::size_t j = 0; j < value_dim; ++j) {
+                    float& value = state[i * value_dim + j];
+                    value += k[head * key_dim + i] * prediction[j];
+                    expected_output[head * value_dim + j] +=
+                        value * q[head * key_dim + i];
+                }
+            }
+        }
+        require(gated_delta_net_step_f32(
+                    q.data(), k.data(), v.data(), log_decay.data(), beta.data(),
+                    actual_state.data(), actual_output.data(),
+                    heads, key_dim, value_dim, 1.0f),
+                "fused Gated DeltaNet accepts randomized multi-head input");
+        for (std::size_t i = 0; i < actual_state.size(); ++i)
+            require(close(actual_state[i], expected_state[i], 2e-5f),
+                    "fused Gated DeltaNet state matches two-pass reference");
+        for (std::size_t i = 0; i < actual_output.size(); ++i)
+            require(close(actual_output[i], expected_output[i], 2e-5f),
+                    "fused Gated DeltaNet output matches two-pass reference");
     }
     require(!rms_norm_f32(nullptr, nullptr, nullptr, 0, 1e-6f),
             "RMSNorm rejects null/zero width");
