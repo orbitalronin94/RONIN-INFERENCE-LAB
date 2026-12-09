@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import re
+import resource
 import subprocess
 import sys
 import time
@@ -143,6 +144,7 @@ def main():
         "threads": args.threads,
         "prompt_count": len(outputs),
         "successful_prompts": sum(r["exit_code"] == 0 for r in outputs),
+        "peak_child_rss_mb": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 2),
         "llama_bench": [
             {
                 "test": r.get("test"), "threads": r.get("n_threads"),
