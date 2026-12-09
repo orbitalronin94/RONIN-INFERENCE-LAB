@@ -102,7 +102,7 @@ Consulta el [informe Q4_K](docs/RONIN_CPU_Q4K_VNNI.md) y la [preparación congel
 
 1. **R0 — Corrección de kernels:** paridad GGML canónica, fixtures aleatorios y sanitizers.
 2. **R1 — GEMV:** kernels multibloque/multifila y benchmarks de caché/streaming frente a llama.cpp.
-3. **R2 — GGUF/tensores:** lector GGUF defensivo y capa tensorial.
+3. **R2 — GGUF/tensores:** lector de metadatos/descriptores GGUF v2/v3 integrado; carga/mmap de pesos y capa tensorial pendientes.
 4. **R3 — Ejecución de modelos:** una arquitectura, paridad de tensores intermedios y logits.
 5. **R4 — Runtime:** CLI/API, planificador, límites de memoria y diagnóstico.
 6. **R5 — Inferencia integral:** tokens/s de prefill/decode, TTFT, latencia y RSS con cargas idénticas.
