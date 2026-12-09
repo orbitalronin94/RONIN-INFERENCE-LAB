@@ -134,6 +134,9 @@ int main() {
         }
     }
 
+    warmup.clear();
+    warmup.shrink_to_fit();
+
     std::array<double, kRepetitions> direct_samples{};
     std::array<double, kRepetitions> materialize_samples{};
     std::uint64_t final_checksum = 0;
@@ -149,6 +152,8 @@ int main() {
         final_checksum = checksum(packed);
     }
     std::sort(direct_samples.begin(), direct_samples.end());
+    struct rusage direct_usage {};
+    getrusage(RUSAGE_SELF, &direct_usage);
 
     std::uint64_t materialized_checksum = 0;
     for (int rep = 0; rep < kRepetitions; ++rep) {
@@ -171,18 +176,20 @@ int main() {
         return 10;
     }
 
-    struct rusage usage {};
-    getrusage(RUSAGE_SELF, &usage);
+    struct rusage materialized_usage {};
+    getrusage(RUSAGE_SELF, &materialized_usage);
     std::cout << "cpu,rows,K,source_bytes,packed_bytes,fixture_write_ms,parse_ms,mmap_open_ms,"
                  "direct_pack_median_ms,direct_pack_p90_ms,materialize_plus_pack_median_ms,"
-                 "materialize_plus_pack_p90_ms,extra_source_vector_bytes,max_rss_kb,repetitions,checksum\\n";
+                 "materialize_plus_pack_p90_ms,extra_source_vector_bytes,direct_peak_rss_kb,"
+                 "materialize_peak_rss_kb,repetitions,checksum\\n";
     std::cout << "runner," << kRows << "," << kK << "," << view->bytes << ","
               << warmup.size() * sizeof(Q4KBlockStorage) << ","
               << std::fixed << std::setprecision(3) << fixture_write_ms << ","
               << parse_ms << "," << mmap_open_ms << ","
               << direct_samples[5] << "," << direct_samples[9] << ","
               << materialize_samples[5] << "," << materialize_samples[9] << ","
-              << view->bytes << "," << usage.ru_maxrss << "," << kRepetitions << ","
+              << view->bytes << "," << direct_usage.ru_maxrss << ","
+              << materialized_usage.ru_maxrss << "," << kRepetitions << ","
               << final_checksum << "\\n";
 
     std::filesystem::remove(path);
