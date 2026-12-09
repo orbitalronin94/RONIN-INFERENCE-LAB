@@ -40,7 +40,7 @@ edit("ggml/include/ggml-cpu.h", patch_cpu_header)
 def patch_quants_header(text):
     anchor = "void ggml_vec_dot_q4_K_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);"
     insert = """
-#if defined(__AVX2__) && (defined(__x86_64__) || defined(__i386__))
+#if defined(__x86_64__) || defined(__i386__)
 void ggml_vec_dot_q4_K_q8_K_prepared_meta(int n, float * GGML_RESTRICT s,
     const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, const void * GGML_RESTRICT vmeta);
 #endif"""
@@ -103,17 +103,24 @@ bool ggml_cpu_prepare_q4k_meta(const struct ggml_tensor * src, void * dst, size_
             raise SystemExit("cannot find x86 quants preparation insertion point")
         text = text.replace(prepare_anchor, prepare_anchor + prepare, 1)
 
-    dot_anchor = "static inline __m128i get_scale_shuffle(int i) {"
     dot = r"""
-#if defined(__AVX2__) && (defined(__x86_64__) || defined(__i386__))
-#if defined(__GNUC__) || defined(__clang__)
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
 __attribute__((target("avx2,fma,f16c")))
-#endif
 void ggml_vec_dot_q4_K_q8_K_prepared_meta(
         int n, float * GGML_RESTRICT s,
         const void * GGML_RESTRICT vx,
         const void * GGML_RESTRICT vy,
         const void * GGML_RESTRICT vmeta) {
+    static const uint8_t shuffle_masks[8][32] = {
+        { 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1 },
+        { 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3 },
+        { 4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5 },
+        { 6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7 },
+        { 8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9 },
+        { 10, 11, 10, 11, 10, 11, 10, 11, 10, 11, 10, 11, 10, 11, 10, 11, 10, 11, 10, 11, 10, 11, 10, 11, 10, 11, 10, 11, 10, 11, 10, 11 },
+        { 12, 13, 12, 13, 12, 13, 12, 13, 12, 13, 12, 13, 12, 13, 12, 13, 12, 13, 12, 13, 12, 13, 12, 13, 12, 13, 12, 13, 12, 13, 12, 13 },
+        { 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15 }
+    };
     const block_q4_K * GGML_RESTRICT x = (const block_q4_K *) vx;
     const block_q8_K * GGML_RESTRICT y = (const block_q8_K *) vy;
     const uint8_t * GGML_RESTRICT meta = (const uint8_t *) vmeta;
@@ -142,39 +149,36 @@ void ggml_vec_dot_q4_K_q8_K_prepared_meta(
 
         __m256i block_dot = _mm256_setzero_si256();
         for (int pair = 0; pair < 4; ++pair) {
-            const __m256i packed = _mm256_loadu_si256(
-                (const __m256i *) (x[i].qs + pair * 32));
+            const __m256i packed = _mm256_loadu_si256((const __m256i *) (x[i].qs + pair * 32));
             const __m256i q4_low = _mm256_and_si256(packed, q4_mask);
-            const __m256i q4_high = _mm256_and_si256(
-                _mm256_srli_epi16(packed, 4), q4_mask);
-            const __m256i q8_low = _mm256_loadu_si256(
-                (const __m256i *) (y[i].qs + pair * 64));
-            const __m256i q8_high = _mm256_loadu_si256(
-                (const __m256i *) (y[i].qs + pair * 64 + 32));
-
+            const __m256i q4_high = _mm256_and_si256(_mm256_srli_epi16(packed, 4), q4_mask);
+            const __m256i q8_low = _mm256_loadu_si256((const __m256i *) (y[i].qs + pair * 64));
+            const __m256i q8_high = _mm256_loadu_si256((const __m256i *) (y[i].qs + pair * 64 + 32));
             const __m256i dot_low = _mm256_maddubs_epi16(q4_low, q8_low);
             const __m256i dot_high = _mm256_maddubs_epi16(q4_high, q8_high);
-            const __m256i scale_low = _mm256_shuffle_epi8(scales, get_scale_shuffle_k4(2 * pair));
-            const __m256i scale_high = _mm256_shuffle_epi8(scales, get_scale_shuffle_k4(2 * pair + 1));
+            const __m256i mask_low = _mm256_loadu_si256((const __m256i *) shuffle_masks[2 * pair]);
+            const __m256i mask_high = _mm256_loadu_si256((const __m256i *) shuffle_masks[2 * pair + 1]);
+            const __m256i scale_low = _mm256_shuffle_epi8(scales, mask_low);
+            const __m256i scale_high = _mm256_shuffle_epi8(scales, mask_high);
             const __m256i scaled_low = _mm256_madd_epi16(dot_low, scale_low);
             const __m256i scaled_high = _mm256_madd_epi16(dot_high, scale_high);
             block_dot = _mm256_add_epi32(block_dot, _mm256_add_epi32(scaled_low, scaled_high));
         }
-        scaled_acc = _mm256_fmadd_ps(
-            _mm256_set1_ps(d), _mm256_cvtepi32_ps(block_dot), scaled_acc);
+        scaled_acc = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(block_dot), scaled_acc);
     }
 
+    __m128 sum = _mm_add_ps(_mm256_castps256_ps128(scaled_acc), _mm256_extractf128_ps(scaled_acc, 1));
+    sum = _mm_hadd_ps(sum, sum);
+    sum = _mm_hadd_ps(sum, sum);
     __m128 min_sum = _mm_add_ps(min_acc, _mm_movehl_ps(min_acc, min_acc));
     min_sum = _mm_add_ss(min_sum, _mm_shuffle_ps(min_sum, min_sum, 1));
-    *s = hsum_float_8(scaled_acc) + _mm_cvtss_f32(min_sum);
+    *s = _mm_cvtss_f32(sum) + _mm_cvtss_f32(min_sum);
 }
 #endif
-
 """
+    dot = dot.replace("__SHUFFLE_TABLE__", r"""__SHUFFLE_TABLE__""")
     if "ggml_vec_dot_q4_K_q8_K_prepared_meta" not in text:
-        if dot_anchor not in text:
-            raise SystemExit("cannot find scale-shuffle helper insertion point")
-        text = text.replace(dot_anchor, dot + dot_anchor, 1)
+        text = text + "\n" + dot
     return text
 edit("ggml/src/ggml-cpu/arch/x86/quants.c", patch_x86_quants)
 
@@ -190,7 +194,7 @@ def patch_scheduler(text):
     availability_anchor = '#include "ggml-cpu.h"\n'
     availability = """#if defined(__x86_64__) || defined(__i386__)
 bool ggml_cpu_q4k_prepared_available(void) {
-#if defined(__AVX2__)
+#if defined(__GNUC__) || defined(__clang__)
     return true;
 #else
     return false;
@@ -206,7 +210,7 @@ bool ggml_cpu_q4k_prepared_available(void) {
                     vec_dot(ne00, &tmp[(ir0 - iir0) * num_rows_per_vec_dot], (num_rows_per_vec_dot > 1 ? 16 : 0), src0_row + ir0 * nb01, (num_rows_per_vec_dot > 1 ? nb01 * nr0_split : 0), src1_col, (num_rows_per_vec_dot > 1 ? src1_col_stride : 0), num_rows_per_vec_dot);
                 }"""
     replacement = """                for (int64_t ir0 = iir0; ir0 < iir0 + blck_0_split && ir0 < ir0_end_split; ++ir0) {
-#if defined(__AVX2__) && (defined(__x86_64__) || defined(__i386__))
+#if defined(__x86_64__) || defined(__i386__)
                     const struct ggml_tensor * q4k_meta = (const struct ggml_tensor *) src0->extra;
                     if (type == GGML_TYPE_Q4_K && num_rows_per_vec_dot == 1 &&
                         q4k_meta != NULL && q4k_meta->type == GGML_TYPE_I8 && q4k_meta->data != NULL) {
