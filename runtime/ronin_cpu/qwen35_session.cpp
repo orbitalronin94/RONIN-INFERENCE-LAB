@@ -28,7 +28,8 @@ bool Qwen35Session::forward_token(const Qwen35Model& model, std::uint32_t token_
                                   std::vector<float>& logits,
                                   std::size_t max_context, bool force_scalar,
                                   std::string* error,
-                                  std::vector<float>* final_hidden) {
+                                  std::vector<float>* final_hidden,
+                                  std::vector<float>* layer_inputs) {
     auto fail = [&](const std::string& message) {
         if (error) *error = message;
         return false;
@@ -53,9 +54,15 @@ bool Qwen35Session::forward_token(const Qwen35Model& model, std::uint32_t token_
     if (!q4k_dequantize_row_f32(*embeddings, token_id, hidden.data(), error))
         return false;
 
+    if (layer_inputs) {
+        layer_inputs->clear();
+        layer_inputs->reserve(32 * kHidden);
+    }
     std::size_t recurrent_index = 0;
     std::size_t attention_index = 0;
     for (std::size_t layer = 0; layer < 32; ++layer) {
+        if (layer_inputs)
+            layer_inputs->insert(layer_inputs->end(), hidden.begin(), hidden.end());
         bool ok = false;
         if ((layer + 1) % 4 == 0) {
             ok = full_attention_layer_step_f32(
