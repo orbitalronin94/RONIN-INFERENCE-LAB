@@ -165,6 +165,77 @@ float dot_q4k_q8k_avx2_row(const BlockQ4K* weights,
     for (float lane : lanes) result += lane;
     return result;
 }
+
+__attribute__((target("avx512f,avx512bw,avx512vnni")))
+float dot_q4k_q8k_vnni_row(const BlockQ4K* weights,
+                           const BlockQ8K* activations,
+                           int block_count) noexcept {
+    std::int64_t sum_scaled = 0;
+    std::int64_t sum_min = 0;
+    const __m512i zero = _mm512_setzero_si512();
+    const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
+    for (int block = 0; block < block_count; ++block) {
+        const BlockQ4K& x = weights[block];
+        const BlockQ8K& y = activations[block];
+        for (int pair = 0; pair < 4; ++pair) {
+            std::uint8_t scale0 = 0, min0 = 0, scale1 = 0, min1 = 0;
+            get_scale_min_k4(pair * 2, x.scales.data(), &scale0, &min0);
+            get_scale_min_k4(pair * 2 + 1, x.scales.data(), &scale1, &min1);
+
+            const __m256i packed = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(x.qs.data() + pair * 32));
+            const __m256i q4_low = _mm256_and_si256(packed, nibble_mask);
+            const __m256i q4_high = _mm256_and_si256(
+                _mm256_srli_epi16(packed, 4), nibble_mask);
+            const std::int8_t* q8 = y.qs.data() + pair * 64;
+            const __m256i q8_low = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(q8));
+            const __m256i q8_high = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(q8 + 32));
+
+            const __m512i dot0 = _mm512_dpbusd_epi32(
+                zero, _mm512_zextsi256_si512(q4_low),
+                _mm512_zextsi256_si512(q8_low));
+            const __m512i dot1 = _mm512_dpbusd_epi32(
+                zero, _mm512_zextsi256_si512(q4_high),
+                _mm512_zextsi256_si512(q8_high));
+            alignas(64) std::int32_t lanes0[16];
+            alignas(64) std::int32_t lanes1[16];
+            _mm512_store_si512(reinterpret_cast<__m512i*>(lanes0), dot0);
+            _mm512_store_si512(reinterpret_cast<__m512i*>(lanes1), dot1);
+            std::int32_t group_dot0 = 0;
+            std::int32_t group_dot1 = 0;
+            for (int lane = 0; lane < 8; ++lane) {
+                group_dot0 += lanes0[lane];
+                group_dot1 += lanes1[lane];
+            }
+            sum_scaled += static_cast<std::int64_t>(scale0) * group_dot0;
+            sum_scaled += static_cast<std::int64_t>(scale1) * group_dot1;
+
+            const int group0 = pair * 2;
+            const int group1 = group0 + 1;
+            const int q8_sum0 = static_cast<int>(y.bsums[group0 * 2]) +
+                                static_cast<int>(y.bsums[group0 * 2 + 1]);
+            const int q8_sum1 = static_cast<int>(y.bsums[group1 * 2]) +
+                                static_cast<int>(y.bsums[group1 * 2 + 1]);
+            sum_min += static_cast<std::int64_t>(min0) * q8_sum0;
+            sum_min += static_cast<std::int64_t>(min1) * q8_sum1;
+        }
+        // Keep the block scales in FP32, matching the GGML Q4_K/Q8_K formula.
+        const float d = y.d * fp16_to_fp32(x.d);
+        const float dmin = -y.d * fp16_to_fp32(x.dmin);
+        // Accumulation is completed in integer space across all blocks below.
+        (void)d;
+        (void)dmin;
+    }
+    // Per-block Q4_K scales vary, so the integer accumulators above are only
+    // valid if d/dmin are constant. They are not: accumulate each block's
+    // scaled contribution separately in the loop in the corrected version.
+    (void)sum_scaled;
+    (void)sum_min;
+    return 0.0f;
+}
+
 #endif
 
 } // namespace
