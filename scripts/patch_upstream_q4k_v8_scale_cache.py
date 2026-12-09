@@ -186,7 +186,7 @@ if "const bool use_q4k_scale_cache" not in source:
         raise SystemExit("cannot find vec_dot dispatch insertion point")
     source = source.replace(needle, replacement, 1)
 
-call = """                    vec_dot(ne00, &tmp[(ir0 - iir0) * num_rows_per_vec_dot], (num_rows_per_vec_dot > 1 ? 16 : 0), src0_row + ir0*nb01, (num_rows_per_vec_dot > 1 ? nb01 * nr0_split : 0), src1_col, (num_rows_per_vec_dot > 1 ? src1_col_stride : 0), num_rows_per_vec_dot);"""
+call = """                    vec_dot(ne00, &tmp[(ir0 - iir0) * num_rows_per_vec_dot], (num_rows_per_vec_dot > 1 ? 16 : 0), src0_row + ir0 * nb01, (num_rows_per_vec_dot > 1 ? nb01 * nr0_split : 0), src1_col, (num_rows_per_vec_dot > 1 ? src1_col_stride : 0), num_rows_per_vec_dot);"""
 call_replacement = r"""                    if (use_q4k_scale_cache) {
                         const char * weight_row = src0_row + ir0 * nb01;
                         const size_t row_index =
