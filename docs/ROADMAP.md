@@ -208,6 +208,18 @@ El lector GGUF, el registro de modelos y la sesión Qwen3.5 nativos siguen siend
 
 ### Hitos y criterios de aceptación
 
+### Presupuesto de ejecución: ocho horas
+
+Este bloque de trabajo tiene un **límite estricto de 8 horas**. Orden:
+1. Cerrar y fijar el baseline limpio de Qwen3.5.
+2. Ejecutar el A/B de V7 con tensores Q4_K reales del GGUF en tres runners.
+3. Solo si gana con pesos reales, demostrar ciclo de vida/invalidez de caché, límites de memoria y fallback seguro.
+4. Ejecutar A/B pareado del modelo completo contra upstream, incluyendo preparación y arranque en frío.
+5. Combinar únicamente candidatos que ya hayan ganado por separado y repetir el gate integral.
+6. Ejecutar pruebas de corrección/sanitizers, publicar resultados en bruto y mergear una mejora o retirar el candidato perdedor.
+
+El presupuesto no justifica saltarse puertas ni forzar un merge. Si no aparece una mejora neta, repetible y medida dentro del bloque, llama.cpp se queda intacto y se documenta el bloqueo.
+
 ### Regla innegociable: solo cambios que aumenten velocidad
 
 Solo se permite modificar el runtime mantenido de llama.cpp cuando el cambio aumenta la velocidad medida. El profiling, las pruebas, el baseline, la sincronización con upstream y la documentación pueden avanzar sin alterar el runtime. Ganar un microbenchmark no permite mergear: el A/B pareado de modelo completo debe demostrar una mejora neta incluyendo setup, empaquetado, preparación, memoria y arranque en frío. Un resultado estadísticamente inconcluso no cuenta como victoria. Solo se combinan hipótesis que hayan ganado individualmente y cada combinación debe superar el mismo gate integral.
