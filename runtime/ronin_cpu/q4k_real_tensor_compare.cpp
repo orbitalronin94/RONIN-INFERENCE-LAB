@@ -1,0 +1,250 @@
+// Compare the prepared-scale V7 AVX2 full-row kernel against the exact
+// pinned upstream GGML Q4_K x Q8_K kernel on real Q4_K tensor bytes from GGUF.
+// Activations are deterministic synthetic Q8_K blocks: this is a real-weight
+// projection benchmark, not a full-model inference result.
+#define RONIN_Q4K_NO_MAIN
+#include "q4_k_vnni.cpp"
+#include "gguf_reader.h"
+#include "ggml-cpu/quants.h"
+#include "ggml-quants.h"
+#include "ggml-cpu.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <iomanip>
+#include <iostream>
+#include <numeric>
+#include <random>
+#include <string>
+#include <vector>
+
+static_assert(sizeof(BlockQ4K) == sizeof(block_q4_K), "Q4_K block layout mismatch");
+static_assert(sizeof(BlockQ4KPrepared) == 148, "prepared Q4_K block layout mismatch");
+static_assert(sizeof(BlockQ8K) == sizeof(block_q8_K), "Q8_K block layout mismatch");
+
+namespace {
+constexpr int kRepetitions = 21;
+constexpr int kMaxTensors = 3;
+
+struct TensorCandidate {
+    const ronin::gguf::TensorInfo* info = nullptr;
+    std::uint64_t bytes = 0;
+};
+
+double elapsed_ms(std::chrono::steady_clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count();
+}
+
+double percentile(std::vector<double> values, double p) {
+    if (values.empty()) return 0.0;
+    std::sort(values.begin(), values.end());
+    const double position = (values.size() - 1) * p;
+    const auto lo = static_cast<std::size_t>(position);
+    const auto hi = std::min(lo + 1, values.size() - 1);
+    return values[lo] + (values[hi] - values[lo]) * (position - lo);
+}
+
+void fill_activations(std::vector<BlockQ8K>& activations, std::uint64_t seed) {
+    std::mt19937 rng(static_cast<std::uint32_t>(seed));
+    std::uniform_int_distribution<int> qdist(-127, 127);
+    activations.resize(activations.size());
+    for (auto& block : activations) {
+        block.d = 0.015625f;
+        for (auto& q : block.qs) q = static_cast<std::int8_t>(qdist(rng));
+        for (int group = 0; group < 16; ++group) {
+            int sum = 0;
+            for (int i = 0; i < 16; ++i) sum += block.qs[group * 16 + i];
+            block.bsums[group] = static_cast<std::int16_t>(sum);
+        }
+    }
+}
+
+void run_upstream(const BlockQ4K* weights, const BlockQ8K* activations,
+                  int rows, int blocks, int k, std::vector<float>& output) {
+    for (int row = 0; row < rows; ++row) {
+        ggml_vec_dot_q4_K_q8_K(
+            k, &output[row], sizeof(float),
+            weights + static_cast<std::size_t>(row) * blocks, sizeof(block_q4_K),
+            activations, sizeof(block_q8_K), 1);
+    }
+}
+
+void run_v7(const BlockQ4KPrepared* weights, const BlockQ8K* activations,
+            int rows, int blocks, std::vector<float>& output) {
+    for (int row = 0; row < rows; ++row) {
+        output[row] = dot_q4k_q8k_avx2_row_v7_prepared(
+            weights + static_cast<std::size_t>(row) * blocks, activations, blocks);
+    }
+}
+
+bool compare_outputs(const std::vector<float>& upstream,
+                     const std::vector<float>& candidate,
+                     double& max_abs, double& max_rel) {
+    if (upstream.size() != candidate.size()) return false;
+    max_abs = 0.0;
+    max_rel = 0.0;
+    for (std::size_t i = 0; i < upstream.size(); ++i) {
+        const double a = upstream[i];
+        const double b = candidate[i];
+        if (!std::isfinite(a) || !std::isfinite(b)) return false;
+        const double diff = std::fabs(a - b);
+        const double scale = std::max(1.0, std::fabs(a));
+        max_abs = std::max(max_abs, diff);
+        max_rel = std::max(max_rel, diff / scale);
+        if (diff > 5e-3 * scale) return false;
+    }
+    return true;
+}
+
+double checksum(const std::vector<float>& values) {
+    return std::accumulate(values.begin(), values.end(), 0.0);
+}
+
+bool benchmark_tensor(const ronin::gguf::TensorView& view,
+                      const ronin::gguf::TensorInfo& info,
+                      std::uint64_t tensor_index) {
+    if (info.dimensions.size() != 2) return false;
+    const std::uint64_t k64 = info.dimensions[0];
+    const std::uint64_t rows64 = info.dimensions[1];
+    if (k64 == 0 || rows64 == 0 || k64 % 256 != 0 ||
+        k64 > static_cast<std::uint64_t>(std::numeric_limits<int>::max()) ||
+        rows64 > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) return false;
+    const int k = static_cast<int>(k64);
+    const int rows = static_cast<int>(rows64);
+    const int blocks = k / 256;
+    const std::size_t count = static_cast<std::size_t>(rows) * blocks;
+    if (view.bytes != count * sizeof(BlockQ4K)) return false;
+
+    const auto* original = reinterpret_cast<const BlockQ4K*>(view.data);
+    std::vector<BlockQ4KPrepared> prepared(count);
+    const auto prep_start = std::chrono::steady_clock::now();
+    for (std::size_t i = 0; i < count; ++i)
+        prepare_q4k_block(original[i], prepared[i]);
+    const double prepare_ms = elapsed_ms(prep_start);
+
+    std::vector<BlockQ8K> activations(static_cast<std::size_t>(blocks));
+    fill_activations(activations, 20261209ULL + tensor_index);
+    std::vector<float> upstream(static_cast<std::size_t>(rows), 0.0f);
+    std::vector<float> candidate(static_cast<std::size_t>(rows), 0.0f);
+
+    run_upstream(original, activations.data(), rows, blocks, k, upstream);
+    run_v7(prepared.data(), activations.data(), rows, blocks, candidate);
+    double max_abs = 0.0, max_rel = 0.0;
+    if (!compare_outputs(upstream, candidate, max_abs, max_rel)) {
+        std::cerr << "parity failure tensor=" << info.name
+                  << " max_abs=" << max_abs << " max_rel=" << max_rel << "\n";
+        return false;
+    }
+
+    std::vector<double> upstream_samples, v7_samples;
+    upstream_samples.reserve(kRepetitions);
+    v7_samples.reserve(kRepetitions);
+    for (int rep = 0; rep < kRepetitions; ++rep) {
+        const bool upstream_first = (rep % 2) == 0;
+        for (int order = 0; order < 2; ++order) {
+            const bool do_upstream = order == 0 ? upstream_first : !upstream_first;
+            const auto start = std::chrono::steady_clock::now();
+            if (do_upstream)
+                run_upstream(original, activations.data(), rows, blocks, k, upstream);
+            else
+                run_v7(prepared.data(), activations.data(), rows, blocks, candidate);
+            const double ms = elapsed_ms(start);
+            (do_upstream ? upstream_samples : v7_samples).push_back(ms);
+        }
+    }
+
+    const double up_med = percentile(upstream_samples, 0.5);
+    const double v7_med = percentile(v7_samples, 0.5);
+    const double up_p90 = percentile(upstream_samples, 0.9);
+    const double v7_p90 = percentile(v7_samples, 0.9);
+    const double ratio = up_med / v7_med;
+    const double extra_bytes = prepared.size() * sizeof(BlockQ4KPrepared) - view.bytes;
+    const double break_even = ratio > 1.0
+        ? prepare_ms / (up_med - v7_med) : 0.0;
+
+    std::cout << '"' << info.name << '"' << ','
+              << rows << ',' << k << ',' << blocks << ',' << view.bytes << ','
+              << prepared.size() * sizeof(BlockQ4KPrepared) << ','
+              << extra_bytes << ',' << std::fixed << std::setprecision(6)
+              << prepare_ms << ',' << up_med << ',' << v7_med << ','
+              << ratio << ',' << up_p90 << ',' << v7_p90 << ','
+              << max_abs << ',' << max_rel << ','
+              << checksum(upstream) << ',' << checksum(candidate) << ','
+              << break_even << ',' << kRepetitions << "\n";
+    return true;
+}
+} // namespace
+
+int main(int argc, char** argv) {
+#if !defined(RONIN_X86_TARGETS)
+    std::cerr << "V7 benchmark requires x86 AVX2/FMA/F16C.\n";
+    return 77;
+#else
+    __builtin_cpu_init();
+    if (!__builtin_cpu_supports("avx2") ||
+        !__builtin_cpu_supports("fma") ||
+        !__builtin_cpu_supports("f16c")) {
+        std::cerr << "V7 benchmark requires AVX2/FMA/F16C.\n";
+        return 77;
+    }
+    if (argc != 2) {
+        std::cerr << "usage: q4k_real_tensor_compare MODEL.gguf\n";
+        return 64;
+    }
+
+    std::string error;
+    const std::string model_path = argv[1];
+    const auto file = ronin::gguf::read_file(model_path, &error);
+    if (!file) {
+        std::cerr << "GGUF parse failed: " << error << "\n";
+        return 20;
+    }
+    ronin::gguf::MappedFile mapping;
+    if (!mapping.open_readonly(model_path, &error)) {
+        std::cerr << "GGUF mmap failed: " << error << "\n";
+        return 21;
+    }
+
+    std::vector<TensorCandidate> candidates;
+    for (const auto& tensor : file->tensors) {
+        if (tensor.ggml_type != ronin::gguf::kGgmlTypeQ4K ||
+            tensor.dimensions.size() != 2) continue;
+        if (tensor.name.find("token_embd") != std::string::npos ||
+            tensor.name.find("output") != std::string::npos) continue;
+        if (tensor.dimensions[0] % 256 != 0) continue;
+        const auto bytes = ronin::gguf::tensor_storage_bytes(tensor, &error);
+        if (!bytes) continue;
+        candidates.push_back({&tensor, *bytes});
+    }
+    std::sort(candidates.begin(), candidates.end(),
+              [](const TensorCandidate& a, const TensorCandidate& b) {
+                  return a.bytes > b.bytes;
+              });
+    if (candidates.empty()) {
+        std::cerr << "no suitable 2-D Q4_K projection tensors found\n";
+        return 22;
+    }
+    if (candidates.size() > kMaxTensors) candidates.resize(kMaxTensors);
+
+    std::cout << "tensor,rows,K,blocks_per_row,source_bytes,prepared_bytes,extra_bytes,"
+                 "prepare_ms,upstream_median_ms,v7_median_ms,warm_speedup,"
+                 "upstream_p90_ms,v7_p90_ms,max_abs_error,max_rel_error,"
+                 "upstream_checksum,v7_checksum,break_even_calls,repetitions\n";
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        const auto view = ronin::gguf::map_tensor(
+            *file, mapping, *candidates[i].info, &error);
+        if (!view) {
+            std::cerr << "TensorView failed for " << candidates[i].info->name
+                      << ": " << error << "\n";
+            return 23;
+        }
+        if (!benchmark_tensor(*view, *candidates[i].info, i)) return 24;
+    }
+    return 0;
+#endif
+}
