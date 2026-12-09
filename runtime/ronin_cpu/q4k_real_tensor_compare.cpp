@@ -297,6 +297,10 @@ int main(int argc, char** argv) {
         return 64;
     }
 
+    // Upstream GGML Q4_K kernels use CPU FP16 lookup tables. Initialize them
+    // exactly as llama.cpp does before calling either upstream dot function.
+    ggml_cpu_init();
+
     std::string error;
     const std::string model_path = argv[1];
     const auto file = ronin::gguf::read_file(model_path, &error);
