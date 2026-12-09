@@ -103,3 +103,17 @@ This is the most promising current experiment because it tests data reuse rather
 - Do not equate VNNI availability with a guaranteed win.
 - Do not publish hot-cache blocks/s as tokens/s.
 - Do not replace canonical upstream kernels until correctness and end-to-end performance gates pass.
+
+
+### Independent GGML reference gate and second-host four-row result (2026-12-09)
+
+The repository now includes `runtime/ronin_cpu/q4_k_ggml_reference_test.cpp`, an independent arithmetic oracle adapted from the generic `ggml_vec_dot_q4_K_q8_K_generic` in the exact pinned llama.cpp revision used by the tournament: `756aea708a097e27c1aa437c4f1a2059c592ab8a` (source file blob `77850abd8bf2af8dc82f1b20abac492e08d5dd6b`). It deliberately decodes packed scales/minima and Q4 nibbles independently of RoninCPU's helper, then compares scalar, AVX2 and VNNI results on 10,000 deterministic randomized valid Q4_K/Q8_K block pairs.
+
+GitHub Actions run 48299588931 passed the new gate: **10,000 randomized blocks matched the pinned GGML reference**. The full validation workflow also passed Python/unit tests, both kernel builds, holdouts, YAML matrices, versioned contracts and hardware capture.
+
+On the same run's Intel Xeon 6975P-C runner (4 logical CPUs), three-repeat hot-cache A/B measurements were:
+- Four separate AVX2 row calls: 18.7138 ns/output block (p90 18.8749).
+- Four-row shared-activation AVX2: **16.3757 ns/output block** (p90 16.5737), a **12.5% lower median latency** in this run.
+- Both paths produced the same checksum. This repeats the direction of the earlier AMD EPYC 7763 result, but remains a small hot-cache benchmark; it is not evidence of a 12.5% end-to-end tokens/s gain.
+
+The four-row kernel remains experimental pending broader working-set tests (L1/L2/LLC/streaming), more independent runner executions, sanitizers and a minimal GGUF/logits-parity integration. No kernel is promoted based on this result alone.
