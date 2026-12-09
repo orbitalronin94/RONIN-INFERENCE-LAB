@@ -37,6 +37,10 @@ jobs:
             c++ -O3 -fno-tree-vectorize -std=c++17 runtime/ronin_cpu/q4_0_gemv.cpp -o /tmp/ronin-q4-kernel
           fi
           /tmp/ronin-q4-kernel 500000 | tee artifacts/ronin-cpu/q4-kernel-benchmark.txt
+      - name: Build and verify RoninCPU Q4_K x Q8_K VNNI prototype
+        run: |
+          c++ -O3 -fno-tree-vectorize -std=c++17 runtime/ronin_cpu/q4_k_vnni.cpp -o /tmp/ronin-q4k-vnni
+          /tmp/ronin-q4k-vnni 200000 | tee artifacts/ronin-cpu/q4-k-vnni-benchmark.txt
       - name: Validate holdouts
         run: python scripts/validate_holdouts.py
       - name: Validate YAML matrices
