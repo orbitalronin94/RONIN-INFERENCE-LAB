@@ -73,8 +73,7 @@ The separate VNNI full-model run [48411674000](https://github.com/orbitalronin94
 
 ## Next gates
 
-1. Integrate V7 behind the existing GGML Q4_K operation boundary as an opt-in experimental path, retaining upstream as default and fallback.
-2. Add a bounded, lifetime-safe per-tensor prepared-scale cache, cache lifecycle/release tests, non-AVX2 fallback tests and cold-start/memory accounting.
-3. Benchmark real Qwen3.5 Q4_K tensors and charge all preparation cost to the candidate.
-4. Run paired complete-model prefill/decode, TTFT, p50/p95 and peak-RSS tests with the persistent server holdout.
-5. Promote only if full-model performance improves without output/correctness regression. Otherwise retain the kernel as a research result and do not merge it.
+1. Run `.github/workflows/benchmark-q4k-real-tensor.yml`: compare V7 against pinned upstream on the largest real Qwen3.5 Q4_K projection tensors, using identical deterministic synthetic Q8_K activations for both kernels.
+2. If the real-weight projection A/B wins repeatably, design and test a bounded, lifetime-safe per-tensor prepared-scale cache, including model-unload invalidation, non-AVX2 fallback and cold-start/memory accounting. If it loses or is inconclusive, stop.
+3. Only after those gates pass, create an isolated llama.cpp patch and run paired complete-model prefill/decode, TTFT, p50/p95 and peak-RSS tests with the persistent server holdout.
+4. Promote only if full-model performance improves net of every cost without output/correctness regression. Otherwise delete the candidate and keep upstream unchanged.
