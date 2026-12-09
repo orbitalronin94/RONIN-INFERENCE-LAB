@@ -24,8 +24,8 @@ def edit(rel, old, new, label):
 edit(
     "ggml/include/ggml-cpu.h",
     "    GGML_BACKEND_API void ggml_cpu_init(void);",
-    "    // Prepare the 16-byte-per-block Q4_K scale/min cache used by the CPU V8 dot path.\\n"
-    "    GGML_BACKEND_API void ggml_cpu_q4k_scale_cache_prepare(const struct ggml_tensor * weights, struct ggml_tensor * cache);\\n\\n"
+    "    // Prepare the 16-byte-per-block Q4_K scale/min cache used by the CPU V8 dot path.\n"
+    "    GGML_BACKEND_API void ggml_cpu_q4k_scale_cache_prepare(const struct ggml_tensor * weights, struct ggml_tensor * cache);\n\n"
     "    GGML_BACKEND_API void ggml_cpu_init(void);",
     "declare scale-cache preparation API",
 )
