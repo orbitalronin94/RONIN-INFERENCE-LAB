@@ -168,16 +168,22 @@ jobs:
             export RONIN_MODEL_QUANT="Q4_K_M"
             export RONIN_MODEL_LICENSE="$model_license"
 
-            if ! curl --fail --location --retry 4 --retry-delay 2 \
-              "https://huggingface.co/$model_repo/resolve/$model_revision/$model_file" \
-              --output "$model_path"; then
-              echo "$model_id: download_failed" | tee -a "$status_file"
-              failed=1
-              # Preserve each verified GGUF in this run frozen model pool.
-              continue
+            model_checksum="$model_path.sha256"
+            if [[ -f "$model_path" && -f "$model_checksum" ]] && \
+               (cd models && sha256sum -c "$model_file.sha256" >/dev/null 2>&1); then
+              echo "$model_id: reused verified per-run/cross-run GGUF cache"
+            else
+              rm -f "$model_path" "$model_checksum"
+              if ! curl --fail --location --retry 4 --retry-delay 2 \
+                "https://huggingface.co/$model_repo/resolve/$model_revision/$model_file" \
+                --output "$model_path"; then
+                echo "$model_id: download_failed" | tee -a "$status_file"
+                failed=1
+                continue
+              fi
+              sha256sum "$model_path" | tee "$model_checksum"
             fi
-
-            sha256sum "$model_path" | tee "$out/model.sha256"
+            cp "$model_checksum" "$out/model.sha256"
             if python scripts/run_llm_server_benchmark.py \
               --model "$model_path" \
               --llama-server .runtime/llama.cpp/build/bin/llama-server \
@@ -195,7 +201,6 @@ jobs:
               echo "$model_id: benchmark_failed" | tee -a "$status_file"
               failed=1
             fi
-            rm -f "$model_path"
           done <<'MODELS'
           qwen3.5-4b-instruct|ggml-org/Qwen3.5-4B-GGUF|8d43d97|Qwen3.5-4B-Q4_K_M.gguf|apache-2.0
           granite-4.2-3b-instruct|ibm-granite/granite-4.2-3b-GGUF|c40945d|granite-4.2-3b-Q4_K_M.gguf|apache-2.0
@@ -206,6 +211,12 @@ jobs:
           cat "$status_file"
           exit "$failed"
 
+      - name: Save verified Qwen3.5 GGUF cache
+        if: always() && env.MODEL_FILTER == 'qwen3.5-4b-instruct' && steps.model-cache.outputs.cache-hit != 'true' && hashFiles('models/*.gguf.sha256') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: models
+          key: ${{ runner.os }}-ronin-model-qwen3.5-4b-instruct-${{ env.MODEL_CACHE_REVISION }}
       - name: Write immutable preparation manifest
         if: always()
         env:
