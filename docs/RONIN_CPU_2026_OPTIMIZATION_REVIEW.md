@@ -341,3 +341,18 @@ Percentages are Ronin latency relative to GGML x86; positive means slower. v6 is
 The five-way comparison also repeats the two-row shared-Q8 result as a negative control: it is 10.6–15.8 ns/block here, far behind both GGML and the single-row candidates. Do not select it.
 
 This is still a synthetic Q4_K × Q8_K projection microbenchmark, not a real model layer or end-to-end inference. No tokens/s or TTFT gain is claimed.
+
+
+### Cross-vendor repeat of the F16C scale ablation (2026-12-09)
+
+Run [48362859724](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48362859724) repeated the five-way interleaved benchmark on a mixed CPU sample: AMD EPYC 9V45, Intel Xeon Platinum 8573C and AMD EPYC 9V74. The build, diagnostic disassembly capture, parity check and benchmark all passed on all three runners. Every candidate returned checksum `-7200220.217`.
+
+| Runner | GGML x86 | v3 FP16 table | v5 F16C + shuffle | v6 F16C + broadcast |
+|---|---:|---:|---:|---:|
+| AMD EPYC 9V45 | 5.0031 ns/block | 5.3410 (+6.8%) | **5.1420 (+2.8%)** | 5.4715 (+9.4%) |
+| Intel Xeon Platinum 8573C | 7.5593 ns/block | 8.2675 (+9.4%) | **7.7208 (+2.1%)** | 8.7370 (+15.6%) |
+| AMD EPYC 9V74 | 6.5370 ns/block | 7.5407 (+15.4%) | **6.9802 (+6.8%)** | 7.8214 (+19.6%) |
+
+Percentages are latency relative to GGML x86; positive means slower. This independent sample confirms the v6 broadcast ablation loses to v5 on all three CPUs (about 6.4–13.2% slower), including Intel. Reject v6. The v5 scale-shuffle path is still the best Ronin candidate in this sample, but remains 2.1–6.8% slower than GGML x86. v3 is also behind. The two-row shared-Q8 negative control remains substantially slower (13.1–13.2 ns/block).
+
+This closes the current F16C-vs-shuffle question: retain v5 as an experimental candidate; do not promote v6 or claim a RoninCPU win. The benchmark remains synthetic and does not establish model-level throughput or tokens/s.
