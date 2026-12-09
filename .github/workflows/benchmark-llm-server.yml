@@ -38,7 +38,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ronin-full-model-server-\${{ github.ref }}
+  group: ronin-full-model-server-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -48,8 +48,8 @@ jobs:
     steps:
       - name: Download exact source revision
         env:
-          SOURCE_REPOSITORY: \${{ github.event.pull_request.head.repo.full_name || github.repository }}
-          SOURCE_REF: \${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/source.tar.gz"
           tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
@@ -93,8 +93,8 @@ jobs:
 
       - name: Run each complete model on the same host, loading it once
         env:
-          RONIN_THREADS: \${{ github.event.inputs.threads || '4' }}
-          MODEL_FILTER: \${{ github.event.inputs.model || 'all' }}
+          RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
+          MODEL_FILTER: ${{ github.event.inputs.model || 'all' }}
           RONIN_ENGINE_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
         shell: bash
         run: |
@@ -160,7 +160,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ronin-full-model-\${{ github.run_id }}
+          name: ronin-full-model-${{ github.run_id }}
           path: artifacts/full-model/
           if-no-files-found: warn
           retention-days: 30
