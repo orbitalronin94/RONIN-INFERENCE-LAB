@@ -15,6 +15,10 @@ Avoid paying the same setup cost on every benchmark iteration while keeping ever
 
 The build cache key changes when any of these change: runner OS, llama.cpp commit, C++ compiler version, or CMake version. Change the key inputs whenever build flags or required targets change. Do not restore a cache from a different upstream commit. The build is reconfigured and preflighted after every restore.
 
+## Build target profiles
+
+The persistent-server tournament caches the pinned `llama-server` + `llama-bench` build. The legacy CLI smoke workflow uses a separate `full-tools-v1` cache profile containing `llama-cli`, `llama-server` and `llama-bench`; on its first run it may restore the same-commit server build as a fallback, compile the additional CLI target, then save the complete profile. Keep target profiles distinct unless every workflow builds and validates the same tool set. This prevents a cache hit from silently restoring a build tree that lacks the executable a workflow needs.
+
 ## Large model weights and GitHub limits
 
 Do not put the entire model matrix into `actions/cache` by default. GitHub Actions caches are size-limited, can be evicted, and can be costly to save/restore for multi-GB GGUFs. Model weights are instead frozen once within the run and verified by SHA-256. If cross-run model persistence becomes necessary, use a separately managed content-addressed object store or release asset with explicit retention and checksum verification; a cache hit must never be required for correctness.
