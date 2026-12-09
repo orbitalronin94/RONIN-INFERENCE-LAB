@@ -19,7 +19,7 @@ class _SSEHandler(BaseHTTPRequestHandler):
             {"choices": [{"delta": {"reasoning_content": "private trace"}}]},
             {"choices": [{"delta": {"content": "respuesta"}}]},
             {"choices": [{"delta": {"content": " correcta"}}]},
-            {"choices": [], "timings": {"prompt_n": 12, "prompt_ms": 24.0,
+            {"choices": [{"delta": {}, "finish_reason": "stop"}], "timings": {"prompt_n": 12, "prompt_ms": 24.0,
                                         "predicted_n": 2, "predicted_ms": 10.0}},
         ]
         for event in events:
@@ -58,6 +58,7 @@ class ServerBenchmarkTests(unittest.TestCase):
         self.assertIsNotNone(result["ttft_seconds"])
         self.assertGreaterEqual(result["wall_seconds"], result["ttft_seconds"])
         self.assertEqual(result["timings"]["prompt_n"], 12)
+        self.assertEqual(result["finish_reason"], "stop")
 
     def test_rate_uses_server_timings(self):
         self.assertEqual(
