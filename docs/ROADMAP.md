@@ -51,6 +51,8 @@ Build a native, quantization-aware CPU inference runtime for modern language mod
 - Measure no-prefetch against 2/8/32-block prefetch across working sets and CPU families. Current evidence does not justify enabling prefetch by default; shared-activation wins are CPU/shape dependent.
 - Report ns/output, effective bandwidth, checksums, median/p90 and variance. Compare with pinned llama.cpp on the same host.
 - Current evidence: the synthetic 4096×4096 block-major + shared-activation path beat row-major AVX2 by 10.9–13.1% in the first matrix and 12.0–12.5% in a repeat; six runner executions covered EPYC 7763/9V74 and Xeon 6975P-C/8573C with matching checksums. Pack cost was 3.5–4.9 ms per 9 MiB matrix.
+- A per-kernel selector now chooses VNNI, AVX2 or scalar from runtime CPU features; this is not yet a whole-runtime dispatch layer. VNNI per-row was only ~1–2% ahead of AVX2 in the projection test, while AVX2 shared-four-row reuse was ~7–12% ahead of VNNI per-row on the VNNI-capable samples.
+- Exact-zero Q8_K activation-block skipping passed parity; interleaved 25% zero blocks improved the synthetic GEMV by ~24.6–26.1%, and 50% by ~49.6–50.3% across three runner executions. Real-model activation sparsity remains unmeasured; near-zero skipping is not enabled.
 - Exit: numerical parity and a documented cache/streaming profile with no unqualified cross-CPU speedup claim; then same-host llama.cpp kernel comparison.
 
 **R2 — GGUF reader and tensor layer**
@@ -164,6 +166,8 @@ Construir un runtime nativo de inferencia CPU, consciente de la cuantización, p
 - Medir sin prefetch frente a distancias de 2/8/32 bloques en varios working sets y familias CPU. La evidencia actual no justifica activar prefetch por defecto; la ganancia de activación compartida depende de CPU y forma.
 - Informar ns/salida, ancho de banda efectivo, checksums, mediana/p90 y varianza. Comparar con llama.cpp fijado en el mismo host.
 - Evidencia actual: la ruta sintética 4096×4096 con layout block-major y activaciones compartidas superó a AVX2 row-major un 10,9–13,1 % en la primera matriz y un 12,0–12,5 % en la repetición; seis ejecuciones cubrieron EPYC 7763/9V74 y Xeon 6975P-C/8573C con checksums idénticos. Empaquetar una matriz de 9 MiB costó 3,5–4,9 ms.
+- El selector por kernel elige VNNI, AVX2 o escalar según las capacidades detectadas; todavía no es una capa de dispatch para todo el runtime. VNNI por fila solo aventajó a AVX2 alrededor de un 1–2 %, mientras que AVX2 con reutilización de cuatro filas superó a VNNI por fila alrededor de un 7–12 % en las muestras compatibles con VNNI.
+- El skipping de bloques Q8_K con cero exacto pasó paridad; con un 25 % de bloques cero intercalados mejoró el GEMV sintético un 24,6–26,1 %, y con un 50 % un 49,6–50,3 % en tres ejecuciones. Aún falta medir la dispersión de activaciones en modelos reales; no se activa skipping aproximado.
 - Salida: paridad numérica y perfil documentado de caché/streaming, sin afirmar una mejora universal entre CPUs; después, comparación del kernel con llama.cpp en el mismo host.
 
 **R2 — Lector GGUF y capa tensorial**
