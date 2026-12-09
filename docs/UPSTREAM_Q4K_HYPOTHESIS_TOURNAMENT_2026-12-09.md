@@ -113,6 +113,12 @@ Median across all nine comparisons: **1.067×**; range **1.026×–1.289×**. By
 
 This is strong real-weight projection evidence across two CPU families, but it is still not an end-to-end llama.cpp result: activations are synthetic and the full model graph/cache/scheduler are not included. Next: benchmark a scale-only sidecar to reduce memory, then integrate only the winning representation behind the upstream GGML operation and measure paired full-model tokens/s, latency and RSS.
 
+## V8 scale-only sidecar: independent parity gate passed
+
+The scale-only V8 kernel stores only the 16 unpacked scale/min bytes per Q4_K block and reuses the original mapped Q4_K block for `d`, `dmin` and `qs`. Its sidecar is 16 bytes/block (estimated 1,474,560 bytes for the real tensors above, versus 13,639,680 bytes for the full V7 copy).
+
+The independent 10,000-random-block reference test passed for both V7 and V8 on all three runners in [run 48421841811](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48421841811). This is correctness-only evidence for V8; no V8 real-tensor or speed result exists yet. The next benchmark compares upstream, full-copy V7 and scale-only V8 on the same real Q4_K tensors with interleaved timing.
+
 ## Memory accounting correction and next optimization
 
 The table above reports the **full sidecar allocation**, not a net difference. For each real tensor the original mapped bytes are 13,271,040 and the prepared sidecar is 13,639,680 bytes. The earlier 368,640-byte value was only the difference between these sizes and understated incremental memory by a factor of about 37. The same correction applies to the synthetic +262,144-byte figure: the sidecar is 9,699,328 bytes, not 262,144 bytes.
