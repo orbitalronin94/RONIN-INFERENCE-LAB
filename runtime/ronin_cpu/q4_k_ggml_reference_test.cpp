@@ -57,18 +57,18 @@ int main() {
     // Exercise dispatch ordering without invoking unsupported instructions.
     if (select_q4k_dot(CpuFeatures{false, false}) != dot_q4k_q8k_scalar ||
         std::strcmp(selected_q4k_backend(CpuFeatures{false, false}), "scalar") != 0) {
-        std::cerr << "scalar dispatch fallback selection failed\\n";
+        std::cerr << "scalar dispatch fallback selection failed\n";
         return 4;
     }
 #if defined(RONIN_X86_TARGETS)
     if (select_q4k_dot(CpuFeatures{true, false}) != dot_q4k_q8k_avx2 ||
         std::strcmp(selected_q4k_backend(CpuFeatures{true, false}), "avx2") != 0) {
-        std::cerr << "AVX2 dispatch selection failed\\n";
+        std::cerr << "AVX2 dispatch selection failed\n";
         return 5;
     }
     if (select_q4k_dot(CpuFeatures{true, true}) != dot_q4k_q8k_vnni ||
         std::strcmp(selected_q4k_backend(CpuFeatures{true, true}), "avx512_vnni") != 0) {
-        std::cerr << "VNNI dispatch selection failed\\n";
+        std::cerr << "VNNI dispatch selection failed\n";
         return 6;
     }
 #endif
