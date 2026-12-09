@@ -30,3 +30,7 @@ See docs/EXPERIMENT_MATRIX.md, configs/llm-matrix.yaml, configs/image-matrix.yam
 
 ## Result policy
 Record commit, UTC timestamp, runner image, CPU model/flags, RAM, engine version/build flags, immutable model revision, quantization, prompt/context settings, seed, warmups/repetitions, load/prefill/decode or generation time, peak RSS, exit status, output hash and quality score. Missing metrics are null, never zero. Preserve failures and OOMs.
+
+
+## Holdout privacy note
+This repository is public, so the current question prompts, reference answers and rubrics are visible. This is a reproducible public evaluation set, **not a sealed blind test**. For a genuinely hidden holdout, move prompts and answer keys to a private repository or inject them from private GitHub Actions secrets before running candidate models.
