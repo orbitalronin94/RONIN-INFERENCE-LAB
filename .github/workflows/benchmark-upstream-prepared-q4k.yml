@@ -92,17 +92,18 @@ jobs:
           path: models/${{ env.MODEL_FILE }}
           key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
 
-      - name: Fetch complete upstream history at the pinned commit
+      - name: Fetch pinned upstream source and submodules
         run: |
           set -euo pipefail
           git clone --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-upstream"
           git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
+          git -C "$RUNNER_TEMP/llama-upstream" submodule update --init --recursive
           test "$(git -C "$RUNNER_TEMP/llama-upstream" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
           test -f "$RUNNER_TEMP/llama-upstream/LICENSE"
           grep -q "MIT License" "$RUNNER_TEMP/llama-upstream/LICENSE"
           printf 'upstream_repository=ggml-org/llama.cpp\nupstream_commit=%s\n' "$UPSTREAM_COMMIT" | tee artifacts/upstream-source-pin.txt
 
-      - name: Import upstream history into Ronin SHA-256 object format
+      - name: Publish pinned upstream source snapshot
         id: upstream-import
         continue-on-error: true
         env:
@@ -110,24 +111,32 @@ jobs:
           GH_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # Ronin's repository uses SHA-256 Git object IDs; upstream llama.cpp
-          # uses SHA-1. fast-export/fast-import preserves the complete commit
-          # graph and tree contents while translating object IDs.
-          git -C "$RUNNER_TEMP/llama-upstream" update-ref refs/heads/ronin-upstream-base "$UPSTREAM_COMMIT"
-          git init --bare --object-format=sha256 "$RUNNER_TEMP/llama-upstream-sha256.git"
-          git -C "$RUNNER_TEMP/llama-upstream" fast-export --show-original-ids refs/heads/ronin-upstream-base > "$RUNNER_TEMP/upstream-history.fi"
-          git --git-dir="$RUNNER_TEMP/llama-upstream-sha256.git" fast-import < "$RUNNER_TEMP/upstream-history.fi"
-          imported_sha="$(git --git-dir="$RUNNER_TEMP/llama-upstream-sha256.git" rev-parse refs/heads/ronin-upstream-base)"
-          test "$(git --git-dir="$RUNNER_TEMP/llama-upstream-sha256.git" cat-file -t "$imported_sha")" = commit
-          printf 'upstream_sha1=%s\nronin_sha256_imported_head=%s\n' "$UPSTREAM_COMMIT" "$imported_sha" | tee artifacts/upstream-import-map.txt
+          snapshot="$RUNNER_TEMP/llama-upstream-snapshot"
+          mkdir -p "$snapshot"
+          git init --object-format=sha256 "$snapshot"
+          git -C "$snapshot" config user.name "Ronin Upstream Snapshot"
+          git -C "$snapshot" config user.email "ronin-upstream-snapshot@users.noreply.github.com"
+          rsync -a --delete --exclude='.git' "$RUNNER_TEMP/llama-upstream/" "$snapshot/"
+          cat > "$snapshot/RONIN_UPSTREAM_PIN.md" <<EOF
+          # Upstream source pin
+          - Repository: ggml-org/llama.cpp
+          - Upstream commit (SHA-1): $UPSTREAM_COMMIT
+          - Representation: SHA-256 source snapshot, not translated upstream history.
+          - Submodules: pinned working-tree contents are flattened into this snapshot; independent histories are not imported.
+          EOF
+          git -C "$snapshot" add -A
+          git -C "$snapshot" commit -m "Import llama.cpp source snapshot at $UPSTREAM_COMMIT"
+          snapshot_sha="$(git -C "$snapshot" rev-parse HEAD)"
           remote="https://x-access-token:$GH_TOKEN@github.com/$GH_REPOSITORY.git"
           existing="$(git ls-remote --heads "$remote" refs/heads/ronin-upstream-base | awk '{print $1}')"
           if [[ -z "$existing" ]]; then
-            git --git-dir="$RUNNER_TEMP/llama-upstream-sha256.git" push "$remote" refs/heads/ronin-upstream-base:refs/heads/ronin-upstream-base
-          elif [[ "$existing" != "$imported_sha" ]]; then
-            echo "ronin-upstream-base already exists at $existing, expected $imported_sha; refusing to overwrite."
-            exit 2
+            git -C "$snapshot" push "$remote" HEAD:refs/heads/ronin-upstream-base
+          else
+            git -C "$snapshot" fetch "$remote" refs/heads/ronin-upstream-base:refs/remotes/origin/ronin-upstream-base
+            marker="$(git -C "$snapshot" show refs/remotes/origin/ronin-upstream-base:RONIN_UPSTREAM_PIN.md)"
+            grep -Fq "$UPSTREAM_COMMIT" <<<"$marker" || { echo "Existing snapshot has a different upstream pin; refusing overwrite."; exit 2; }
           fi
+          printf 'upstream_sha1=%s\nsnapshot_sha256=%s\n' "$UPSTREAM_COMMIT" "$snapshot_sha" | tee artifacts/upstream-import-map.txt
 
       - name: Create pristine and patched upstream worktrees
         run: |
