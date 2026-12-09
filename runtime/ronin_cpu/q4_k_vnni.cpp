@@ -1078,8 +1078,12 @@ static CpuFeatures detect_cpu_features() {
 
 static Q4KDotFn select_q4k_dot(CpuFeatures features) {
 #if defined(RONIN_X86_TARGETS)
-    if (features.avx512_vnni) return dot_q4k_q8k_vnni;
+    // Same-host full-projection comparisons show the current AVX2 fused-row
+    // path is substantially faster than our VNNI candidate. The block-dot
+    // VNNI kernel also loses to GGML's AVX2 path on tested VNNI-capable CPUs.
+    // Prefer AVX2 when present; keep VNNI only as a fallback experiment.
     if (features.avx2) return dot_q4k_q8k_avx2;
+    if (features.avx512_vnni) return dot_q4k_q8k_vnni;
 #else
     (void) features;
 #endif
@@ -1110,8 +1114,8 @@ static const char* selected_q4k_4row_backend(CpuFeatures features) {
 
 static const char* selected_q4k_backend(CpuFeatures features) {
 #if defined(RONIN_X86_TARGETS)
-    if (features.avx512_vnni) return "avx512_vnni";
     if (features.avx2) return "avx2";
+    if (features.avx512_vnni) return "avx512_vnni_experimental_fallback";
 #else
     (void) features;
 #endif
