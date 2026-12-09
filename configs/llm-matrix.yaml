@@ -15,6 +15,13 @@ engines:
     priority: baseline
     formats: [GGUF]
     build: "Release; GGML_NATIVE=ON; GGML_CUDA=OFF"
+  - id: ronin-cpu
+    repo: https://github.com/orbitalronin94/RONIN-INFERENCE-LAB
+    revision: 2a65b7cfdafbafac00a93b1d7dd2c86a73979b7b2269aed499ed7253b9d39610
+    class: experimental-cpp-runtime
+    priority: experimental
+    formats: [Q4_0-kernel-prototype]
+    build: "C++17 Release; runtime-dispatched scalar/AVX2 prototype; not a complete GGUF runtime"
   - id: ik_llama.cpp
     repo: https://github.com/ik_llama/ik_llama.cpp
     class: cpp-fork
