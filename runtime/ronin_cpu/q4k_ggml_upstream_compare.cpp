@@ -341,7 +341,7 @@ void measure_interleaved_q4k(const std::array<const char*, 4>& names,
                   << median_ms << ',' << p90_ms << ','
                   << (median_ms * 1e6 / blocks) << ','
                   << (p90_ms * 1e6 / blocks) << ','
-                  << std::setprecision(3) << checksums[variant] << '\\n';
+                  << std::setprecision(3) << checksums[variant] << '\n';
     }
 }
 
@@ -415,7 +415,7 @@ int main() {
     std::cout << "variant,pack_ms,median_ms,p90_ms,median_ns_per_output_block,p90_ns_per_output_block,checksum\n";
     measure("llama_cpp_pinned_ggml_generic", 0.0, [&] { return run_ggml_generic(p); });
     measure("llama_cpp_pinned_ggml_x86", 0.0, [&] { return run_ggml_upstream(p); });
-    std::cout << "interleaved_variant,pack_ms,median_ms,p90_ms,median_ns_per_output_block,p90_ns_per_output_block,checksum\\n";
+    std::cout << "interleaved_variant,pack_ms,median_ms,p90_ms,median_ns_per_output_block,p90_ns_per_output_block,checksum\n";
     measure_interleaved_q4k(
         {"ggml_x86", "ronin_v3_fp16_table", "ronin_v5_scale_shuffle", "ronin_2row_shared_q8"}, 0.0,
         [&](int variant) -> std::vector<float> {
