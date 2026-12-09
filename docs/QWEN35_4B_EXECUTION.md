@@ -303,3 +303,13 @@ A second-token test is being added now to exercise the complete hybrid state acr
 - Both output argmax IDs were 198 for this synthetic two-token input.
 
 The second token is faster because the model's mmap pages and kernels are warm. These are raw token IDs, not a natural-language prompt. The roughly 1.33 tokens/s decode-step rate is an initial baseline for this implementation, not a claimed win over llama.cpp. The direct two-token logit parity workflow against pinned llama.cpp is now being brought online.
+
+
+### Second GGML audit: superseded GDN and full-forward figures
+
+The first GDN reference correction still used the wrong key-head mapping. Direct inspection of the pinned GGML CPU kernel showed `iq1 = iv1 % H_k`; the runtime now matches that exact modulo/tiled mapping. Therefore:
+- the 29.4913 ms / 1.6186× GDN timing from Actions 48381528450 is superseded;
+- the 867.674 ms and 751.167 ms full-model token timings from Actions 48383511619 are also superseded because they used the wrong GDN head map;
+- the standalone full-attention microbenchmark remains valid.
+
+The reference-parity gate is being rerun with the corrected mapping. This is precisely why the project requires direct logits comparison before accepting end-to-end performance numbers.
