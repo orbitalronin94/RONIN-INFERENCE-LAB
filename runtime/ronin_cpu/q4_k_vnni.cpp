@@ -444,7 +444,7 @@ int main(int argc, char** argv) {
     const bool has_avx2 = cpu_features.avx2;
     const bool has_vnni = cpu_features.avx512_vnni;
     const Q4KDotFn dispatched_kernel = select_q4k_dot(cpu_features);
-    std::cout << "cpu_dispatch,selected=" << selected_q4k_backend(cpu_features) << "\\n";
+    std::cout << "cpu_dispatch,selected=" << selected_q4k_backend(cpu_features) << "\n";
 #if defined(RONIN_X86_TARGETS)
     if (has_avx2) {
         for (int c = 0; c < kCases; ++c) {
