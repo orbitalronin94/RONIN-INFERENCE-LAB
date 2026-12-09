@@ -64,7 +64,7 @@ jobs:
           compiler="$(c++ -dumpfullversion -dumpversion)"
           cmake_version="$(cmake --version | head -n1 | tr ' ' '-')"
           cpu_model="$(lscpu | awk -F: '/Model name:/ {sub(/^[[:space:]]+/, "", $2); print $2; exit}' | sed 's/[^A-Za-z0-9._-]/-/g')"
-          isa_hash="$(awk -F: '/^Flags:/ {print $2; exit}' /proc/cpuinfo | tr ' ' '\n' | sort -u | tr '\n' ' ' | sha256sum | cut -c1-12)"
+          isa_hash="$(awk -F: 'tolower($1) ~ /^flags[[:space:]]*$/ {print $2; exit}' /proc/cpuinfo | tr ' ' '\n' | sort -u | tr '\n' ' ' | sha256sum | cut -c1-12)"
           echo "compiler=$compiler" >> "$GITHUB_OUTPUT"
           echo "cmake=$cmake_version" >> "$GITHUB_OUTPUT"
           echo "cpu_model=$cpu_model" >> "$GITHUB_OUTPUT"
