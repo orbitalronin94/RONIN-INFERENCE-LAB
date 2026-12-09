@@ -210,6 +210,20 @@ All output checksums matched. This strengthens the portable AVX2 four-row defaul
 
 This is the strongest evidence so far for testing a prepacked block-major layout: it improved the same 4096×4096 shape on four distinct CPU SKUs, unlike the inconsistent small-block prefetch experiment. It remains a single-thread synthetic projection benchmark. The next gates are to include the transformation in a model-load path, measure aggregate model load/RSS, exercise real GGUF tensor layouts and compare end-to-end decode against pinned llama.cpp. Do not silently rewrite the user's GGUF or claim the matrix result is a model speedup.
 
+### GGUF mmap → TensorView → block-major pack path (2026-12-09)
+
+The adapter `runtime/ronin_cpu/q4_k_gguf_layout.h` bridges the GGUF reader's `TensorView` to direct mapped-byte packing. It rejects non-Q4_K types, non-2-D tensors, K dimensions not divisible by 256, output rows not divisible by four, overflow and payload-size mismatches. It packs [K,N] tensor bytes into block-major storage without allocating an intermediate row-major vector and never modifies the source mapping. A synthetic real-GGUF mmap fixture exercises the complete reader → TensorView → pack path; Actions run **48337103078** passed the GGUF reader, independent oracle and ASan/UBSan gates. This is a loader building block, not yet automatic model loading.
+
+A dedicated three-runner benchmark **48338156065** measured the 9 MiB synthetic GGUF path, including parse, mmap and packing, with 11 repetitions per packing variant. Direct mapped-payload packing was compared against materializing a 9 MiB row-major vector and then packing it:
+
+| Runner CPU | Direct mmap pack median / p90 | Materialize + pack median / p90 | Median speedup | Peak RSS direct → baseline |
+|---|---:|---:|---:|---:|
+| AMD EPYC 7763 (replica 1) | 0.764 / 0.870 ms | 10.150 / 10.246 ms | 13.3× | 22,360 → 31,576 KiB |
+| AMD EPYC 7763 (replica 2) | 0.690 / 0.785 ms | 10.069 / 10.211 ms | 14.6× | 22,312 → 31,528 KiB |
+| Intel Xeon Platinum 8370C | 1.899 / 2.253 ms | 9.821 / 11.513 ms | 5.2× | 22,356 → 31,572 KiB |
+
+The direct path avoids one extra 9,437,184-byte source-layout allocation and reduced measured peak RSS by about 9 MiB on every runner. GGUF parse took 0.026–0.037 ms and mmap open 0.010–0.011 ms. All direct and materialized outputs had the same full-payload checksum. Fixture writing is reported separately and is not included in pack timing. This is a synthetic loader-path measurement, not full-model load or decode performance.
+
 ### Exact-zero Q8_K activation skipping and dispatch comparison (2026-12-09)
 
 The 4096×4096 projection benchmark now tests an exact-zero skip at the K-block loop: if a Q8_K activation block has `d == 0.0f`, the complete Q4_K × Q8_K contribution is mathematically zero and the four-row weight tile can be skipped. No thresholding or approximate pruning is used. Zero blocks are interleaved through the 16 K blocks (25% or 50%) to avoid a trivially contiguous branch pattern.
