@@ -49,6 +49,17 @@ def choose_port():
         return sock.getsockname()[1]
 
 
+def build_server_command(server, model, threads, context_size, port):
+    return [
+        server, "-m", str(model),
+        "--host", "127.0.0.1", "--port", str(port),
+        "-t", str(threads), "-tb", str(threads),
+        "--ctx-size", str(context_size), "--parallel", "1",
+        "--alias", "ronin-local", "--metrics",
+        "--reasoning", "off",
+    ]
+
+
 def http_json(url, payload=None, timeout=30):
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     headers = {"Content-Type": "application/json"} if data is not None else {}
@@ -256,6 +267,8 @@ def main():
         "temperature": 0,
         "seed": 424242,
         "model_loads_per_prompt": 0,
+        "model_loads_per_run": 1,
+        "reasoning_mode": "off",
     }
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
@@ -264,13 +277,9 @@ def main():
 
     port = choose_port()
     base_url = f"http://127.0.0.1:{port}"
-    server_command = [
-        args.llama_server, "-m", str(model),
-        "--host", "127.0.0.1", "--port", str(port),
-        "-t", str(args.threads), "-tb", str(args.threads),
-        "--ctx-size", str(args.context_size), "--parallel", "1",
-        "--alias", "ronin-local", "--metrics",
-    ]
+    server_command = build_server_command(
+        args.llama_server, model, args.threads, args.context_size, port
+    )
     (output / "server-command.json").write_text(json.dumps(server_command, indent=2) + "\n")
     server_log = output / "llama-server.log"
     responses = []
