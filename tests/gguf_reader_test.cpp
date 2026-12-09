@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -83,6 +84,29 @@ static std::vector<std::uint8_t> q4k_matrix_fixture() {
             b.insert(b.end(), 144, marker);
         }
     }
+    return b;
+}
+
+static std::vector<std::uint8_t> unsupported_type_fixture() {
+    std::vector<std::uint8_t> b{'G','G','U','F'};
+    put_u32(b, 3); put_u64(b, 1); put_u64(b, 0);
+    put_string(b, "unknown.weight");
+    put_u32(b, 1); put_u64(b, 256);
+    put_u32(b, 999); // deliberately unsupported GGML type
+    put_u64(b, 0);
+    while (b.size() % 32) b.push_back(0);
+    b.resize(b.size() + 144, 0);
+    return b;
+}
+
+static std::vector<std::uint8_t> overflowing_shape_fixture() {
+    std::vector<std::uint8_t> b{'G','G','U','F'};
+    put_u32(b, 3); put_u64(b, 1); put_u64(b, 0);
+    put_string(b, "overflow.weight");
+    put_u32(b, 2); put_u64(b, 256);
+    put_u64(b, std::numeric_limits<std::uint64_t>::max());
+    put_u32(b, 12); put_u64(b, 0);
+    while (b.size() % 32) b.push_back(0);
     return b;
 }
 
@@ -218,6 +242,20 @@ int main() {
     assert(!read_file(misaligned_path.string(), &error).has_value());
     assert(error.find("aligned") != std::string::npos);
 
+    // Unknown tensor storage types are rejected, never size-guessed.
+    const auto unsupported_path = temp_path("unsupported-type");
+    write_file(unsupported_path, unsupported_type_fixture());
+    error.clear();
+    assert(!read_file(unsupported_path.string(), &error).has_value());
+    assert(error.find("unsupported GGML tensor type") != std::string::npos);
+
+    // Tensor byte-size multiplication must reject hostile overflowing dimensions.
+    const auto overflow_path = temp_path("overflowing-shape");
+    write_file(overflow_path, overflowing_shape_fixture());
+    error.clear();
+    assert(!read_file(overflow_path.string(), &error).has_value());
+    assert(error.find("overflows") != std::string::npos);
+
     // Two individually in-bounds tensor descriptors must not alias payload bytes.
     const auto overlap_path = temp_path("overlapping-tensors");
     write_file(overlap_path, overlapping_tensor_fixture());
@@ -248,6 +286,8 @@ int main() {
     assert(!read_file(bad_block_path.string(), &error).has_value());
     assert(error.find("block size") != std::string::npos);
 
+    std::filesystem::remove(unsupported_path);
+    std::filesystem::remove(overflow_path);
     std::filesystem::remove(overlap_path);
     std::filesystem::remove(q4k_path);
     std::filesystem::remove(valid_path);
