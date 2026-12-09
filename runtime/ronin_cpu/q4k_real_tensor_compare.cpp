@@ -102,10 +102,15 @@ void run_v7(const BlockQ4KPrepared* weights, const BlockQ8K* activations,
 
 bool compare_outputs(const std::vector<float>& upstream,
                      const std::vector<float>& candidate,
-                     double& max_abs, double& max_rel) {
+                     double& max_abs, double& max_rel,
+                     double& rms_rel, double& p99_abs) {
     if (upstream.size() != candidate.size()) return false;
     max_abs = 0.0;
     max_rel = 0.0;
+    double sum_sq_diff = 0.0;
+    double sum_sq_ref = 0.0;
+    std::vector<double> abs_errors;
+    abs_errors.reserve(upstream.size());
     for (std::size_t i = 0; i < upstream.size(); ++i) {
         const double a = upstream[i];
         const double b = candidate[i];
@@ -114,9 +119,13 @@ bool compare_outputs(const std::vector<float>& upstream,
         const double scale = std::max(1.0, std::fabs(a));
         max_abs = std::max(max_abs, diff);
         max_rel = std::max(max_rel, diff / scale);
-        if (diff > 5e-3 * scale) return false;
+        sum_sq_diff += diff * diff;
+        sum_sq_ref += a * a;
+        abs_errors.push_back(diff);
     }
-    return true;
+    rms_rel = std::sqrt(sum_sq_diff / std::max(1e-30, sum_sq_ref));
+    p99_abs = percentile(abs_errors, 0.99);
+    return max_rel <= 5e-3;
 }
 
 double checksum(const std::vector<float>& values) {
@@ -154,13 +163,14 @@ bool benchmark_tensor(const ronin::gguf::TensorView& view,
     run_upstream(original, activations.data(), rows, blocks, k, upstream);
     run_generic(original, activations.data(), rows, blocks, k, generic);
     run_v7(prepared.data(), activations.data(), rows, blocks, candidate);
-    double max_abs = 0.0, max_rel = 0.0;
-    if (!compare_outputs(upstream, generic, max_abs, max_rel)) {
+    double max_abs = 0.0, max_rel = 0.0, rms_rel = 0.0, p99_abs = 0.0;
+    if (!compare_outputs(upstream, generic, max_abs, max_rel, rms_rel, p99_abs)) {
         std::cerr << "upstream/generic mismatch tensor=" << info.name
-                  << " max_abs=" << max_abs << " max_rel=" << max_rel << "\n";
+                  << " max_abs=" << max_abs << " max_rel=" << max_rel
+                  << " rms_rel=" << rms_rel << " p99_abs=" << p99_abs << "\n";
         return false;
     }
-    if (!compare_outputs(generic, candidate, max_abs, max_rel)) {
+    if (!compare_outputs(generic, candidate, max_abs, max_rel, rms_rel, p99_abs)) {
         std::size_t first_bad = 0;
         for (; first_bad < generic.size(); ++first_bad) {
             const double diff = std::fabs(static_cast<double>(generic[first_bad]) - candidate[first_bad]);
@@ -176,6 +186,7 @@ bool benchmark_tensor(const ronin::gguf::TensorView& view,
                   << " upstream=" << upstream[first_bad]
                   << " v7=" << candidate[first_bad]
                   << " max_abs=" << max_abs << " max_rel=" << max_rel
+                  << " rms_rel=" << rms_rel << " p99_abs=" << p99_abs
                   << " d=0x" << std::hex << first_weight.d
                   << " dmin=0x" << first_weight.dmin
                   << " scale_min=";
@@ -216,7 +227,7 @@ bool benchmark_tensor(const ronin::gguf::TensorView& view,
               << extra_bytes << ',' << std::fixed << std::setprecision(6)
               << prepare_ms << ',' << up_med << ',' << v7_med << ','
               << ratio << ',' << up_p90 << ',' << v7_p90 << ','
-              << max_abs << ',' << max_rel << ','
+              << max_abs << ',' << max_rel << ',' << rms_rel << ',' << p99_abs << ','
               << checksum(upstream) << ',' << checksum(candidate) << ','
               << break_even << ',' << kRepetitions << "\n";
     return true;
@@ -276,7 +287,7 @@ int main(int argc, char** argv) {
 
     std::cout << "tensor,rows,K,blocks_per_row,source_bytes,prepared_bytes,extra_bytes,"
                  "prepare_ms,upstream_median_ms,v7_median_ms,warm_speedup,"
-                 "upstream_p90_ms,v7_p90_ms,max_abs_error,max_rel_error,"
+                 "upstream_p90_ms,v7_p90_ms,max_abs_error,max_rel_error,rms_rel_error,p99_abs_error,"
                  "upstream_checksum,v7_checksum,break_even_calls,repetitions\n";
     for (std::size_t i = 0; i < candidates.size(); ++i) {
         const auto view = ronin::gguf::map_tensor(
