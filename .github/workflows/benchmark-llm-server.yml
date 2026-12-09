@@ -33,7 +33,7 @@ permissions:
 
 env:
   LLAMA_CPP_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
-  MODEL_FILTER: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.model || 'all' }}
+  MODEL_FILTER: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.model || 'qwen3.5-4b-instruct' }}
   MODEL_CACHE_REVISION: 8d43d97
   LLAMA_BUILD_PROFILE: native-server-bench-v1
 
