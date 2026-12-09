@@ -1,0 +1,166 @@
+#define RONIN_Q4K_NO_MAIN
+#include "q4_k_vnni.cpp"
+
+#include <iomanip>
+#include <vector>
+
+namespace {
+constexpr int kRows = 4096;
+constexpr int kK = 4096;
+constexpr int kBlocks = kK / 256;
+constexpr int kMeasuredReps = 5;
+
+struct Projection {
+    std::vector<BlockQ4K> row_major;   // [output row][K block], GGUF-like
+    std::vector<BlockQ4K> block_major; // [K block][output row], activation reuse
+    std::array<BlockQ8K, kBlocks> activations{};
+};
+
+static void fill_projection(Projection& p) {
+    std::mt19937 rng(20261209);
+    std::uniform_int_distribution<int> byte_dist(0, 255);
+    std::uniform_int_distribution<int> activation_dist(-127, 127);
+    p.row_major.resize(static_cast<std::size_t>(kRows) * kBlocks);
+    for (auto& w : p.row_major) {
+        w.d = 0x2c00;
+        w.dmin = 0x2800;
+        for (auto& v : w.scales) v = static_cast<std::uint8_t>(byte_dist(rng));
+        for (auto& v : w.qs) v = static_cast<std::uint8_t>(byte_dist(rng));
+    }
+    for (auto& a : p.activations) {
+        a.d = 0.015625f;
+        for (auto& v : a.qs) v = static_cast<std::int8_t>(activation_dist(rng));
+        for (int group = 0; group < 16; ++group) {
+            int sum = 0;
+            for (int i = 0; i < 16; ++i) sum += a.qs[group * 16 + i];
+            a.bsums[group] = static_cast<std::int16_t>(sum);
+        }
+    }
+}
+
+static double pack_block_major(Projection& p) {
+    const auto start = std::chrono::steady_clock::now();
+    p.block_major.resize(p.row_major.size());
+    for (int row = 0; row < kRows; ++row)
+        for (int b = 0; b < kBlocks; ++b)
+            p.block_major[static_cast<std::size_t>(b) * kRows + row] =
+                p.row_major[static_cast<std::size_t>(row) * kBlocks + b];
+    return std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count();
+}
+
+static std::vector<float> run_scalar_row_major(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int row = 0; row < kRows; ++row)
+        for (int b = 0; b < kBlocks; ++b)
+            out[row] += dot_q4k_q8k_scalar(
+                p.row_major[static_cast<std::size_t>(row) * kBlocks + b],
+                p.activations[b]);
+    return out;
+}
+
+static std::vector<float> run_row_major_avx2(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int row = 0; row < kRows; ++row)
+        for (int b = 0; b < kBlocks; ++b)
+            out[row] += dot_q4k_q8k_avx2(
+                p.row_major[static_cast<std::size_t>(row) * kBlocks + b],
+                p.activations[b]);
+    return out;
+}
+
+static std::vector<float> run_block_major_individual(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int b = 0; b < kBlocks; ++b)
+        for (int row = 0; row < kRows; ++row)
+            out[row] += dot_q4k_q8k_avx2(
+                p.block_major[static_cast<std::size_t>(b) * kRows + row],
+                p.activations[b]);
+    return out;
+}
+
+static std::vector<float> run_block_major_shared(const Projection& p, int tile_rows) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int b = 0; b < kBlocks; ++b) {
+        for (int tile = 0; tile < kRows; tile += tile_rows) {
+            const int tile_end = std::min(kRows, tile + tile_rows);
+            for (int row = tile; row < tile_end; row += 4) {
+                float partial[4];
+                dot_q4k_q8k_avx2_4row(
+                    p.block_major.data() + static_cast<std::size_t>(b) * kRows + row,
+                    p.activations[b], partial);
+                for (int lane = 0; lane < 4; ++lane) out[row + lane] += partial[lane];
+            }
+        }
+    }
+    return out;
+}
+
+static bool same(const std::vector<float>& a, const std::vector<float>& b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const float tol = 2e-3f * std::max(1.0f, std::fabs(a[i]));
+        if (!std::isfinite(a[i]) || !std::isfinite(b[i]) ||
+            std::fabs(a[i] - b[i]) > tol) return false;
+    }
+    return true;
+}
+
+template <typename Fn>
+static void measure(const char* name, int tile_rows, double pack_ms, Fn fn) {
+    (void) fn();
+    std::array<double, kMeasuredReps> samples{};
+    double checksum = 0.0;
+    for (int rep = 0; rep < kMeasuredReps; ++rep) {
+        const auto start = std::chrono::steady_clock::now();
+        const auto output = fn();
+        const auto stop = std::chrono::steady_clock::now();
+        for (float v : output) checksum += v;
+        samples[rep] = std::chrono::duration<double, std::nano>(stop - start).count() /
+                       (static_cast<double>(kRows) * kBlocks);
+    }
+    std::sort(samples.begin(), samples.end());
+    std::cout << name << "," << tile_rows << "," << std::fixed << std::setprecision(3)
+              << pack_ms << "," << samples[2] << "," << samples[4] << ","
+              << checksum << "\n";
+}
+} // namespace
+
+int main() {
+    const CpuFeatures features = detect_cpu_features();
+    std::cout << "cpu_dispatch,selected=" << selected_q4k_backend(features) << "\n";
+    if (!features.avx2) {
+        std::cerr << "4096x4096 projection benchmark requires AVX2; scalar remains available.\n";
+        return 3;
+    }
+
+    Projection p;
+    fill_projection(p);
+    const double pack_ms = pack_block_major(p);
+    const auto scalar = run_scalar_row_major(p);
+    const auto row_major = run_row_major_avx2(p);
+    const auto block_individual = run_block_major_individual(p);
+    if (!same(scalar, row_major) || !same(scalar, block_individual)) {
+        std::cerr << "projection scalar/AVX2 layout parity failure\n";
+        return 2;
+    }
+    for (int tile : {64, 128, 256, 512, 1024, 4096}) {
+        if (!same(scalar, run_block_major_shared(p, tile))) {
+            std::cerr << "projection shared/tiled parity failure tile_rows=" << tile << "\n";
+            return 2;
+        }
+    }
+
+    const std::size_t matrix_bytes = p.row_major.size() * sizeof(BlockQ4K);
+    std::cout << "shape,rows,K,blocks,matrix_bytes,temporary_pack_peak_bytes,repetitions\n";
+    std::cout << "Q4K_projection," << kRows << "," << kK << "," << kBlocks << ","
+              << matrix_bytes << "," << matrix_bytes * 2 << "," << kMeasuredReps << "\n";
+    std::cout << "variant,tile_rows,pack_ms,median_ns_per_output_block,p90_ns_per_output_block,checksum\n";
+    measure("row_major_avx2", kRows, 0.0, [&] { return run_row_major_avx2(p); });
+    measure("block_major_individual_avx2", kRows, pack_ms,
+            [&] { return run_block_major_individual(p); });
+    for (int tile : {64, 128, 256, 512, 1024, 4096})
+        measure("block_major_shared_4row", tile, pack_ms,
+                [&] { return run_block_major_shared(p, tile); });
+    return 0;
+}
