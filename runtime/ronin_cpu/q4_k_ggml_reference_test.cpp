@@ -6,6 +6,7 @@
 #include "q4_k_vnni.cpp"
 #undef main
 #include "q4_k_layout.h"
+#include "q4_k_gguf_layout.h"
 
 #include <cstring>
 #include <limits>
@@ -83,6 +84,34 @@ int main() {
             mapped_payload.data(), mapped_payload.size() - 1, 4, 3, mapped_packed)) {
         std::cerr << "Q4_K mapped-payload packing/size validation failed\\n";
         return 9;
+    }
+    ronin::gguf::TensorView tensor_view;
+    tensor_view.data = mapped_payload.data();
+    tensor_view.bytes = mapped_payload.size();
+    tensor_view.ggml_type = ronin::gguf::kGgmlTypeQ4K;
+    tensor_view.dimensions = {768, 4};
+    std::vector<BlockQ4K> tensor_packed;
+    std::string tensor_error;
+    if (!ronin::gguf::pack_q4k_tensor_view_block_major<BlockQ4K>(
+            tensor_view, tensor_packed, &tensor_error) ||
+        std::memcmp(layout_packed.data(), tensor_packed.data(),
+                    layout_packed.size() * sizeof(BlockQ4K)) != 0) {
+        std::cerr << "GGUF TensorView Q4_K pack failed: " << tensor_error << "\\n";
+        return 10;
+    }
+    auto wrong_type_view = tensor_view;
+    wrong_type_view.ggml_type = 0;
+    if (ronin::gguf::pack_q4k_tensor_view_block_major<BlockQ4K>(
+            wrong_type_view, tensor_packed, &tensor_error)) {
+        std::cerr << "GGUF TensorView accepted non-Q4_K type\\n";
+        return 11;
+    }
+    auto wrong_shape_view = tensor_view;
+    wrong_shape_view.dimensions = {767, 4};
+    if (ronin::gguf::pack_q4k_tensor_view_block_major<BlockQ4K>(
+            wrong_shape_view, tensor_packed, &tensor_error)) {
+        std::cerr << "GGUF TensorView accepted invalid Q4_K shape\\n";
+        return 12;
     }
 
     // Exercise dispatch ordering without invoking unsupported instructions.
