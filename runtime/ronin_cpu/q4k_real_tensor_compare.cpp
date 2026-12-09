@@ -82,6 +82,16 @@ void run_upstream(const BlockQ4K* weights, const BlockQ8K* activations,
     }
 }
 
+void run_generic(const BlockQ4K* weights, const BlockQ8K* activations,
+                  int rows, int blocks, int k, std::vector<float>& output) {
+    for (int row = 0; row < rows; ++row) {
+        ggml_vec_dot_q4_K_q8_K_generic(
+            k, &output[row], sizeof(float),
+            weights + static_cast<std::size_t>(row) * blocks, sizeof(block_q4_K),
+            activations, sizeof(block_q8_K), 1);
+    }
+}
+
 void run_v7(const BlockQ4KPrepared* weights, const BlockQ8K* activations,
             int rows, int blocks, std::vector<float>& output) {
     for (int row = 0; row < rows; ++row) {
@@ -138,14 +148,39 @@ bool benchmark_tensor(const ronin::gguf::TensorView& view,
     std::vector<BlockQ8K> activations(static_cast<std::size_t>(blocks));
     fill_activations(activations, 20261209ULL + tensor_index);
     std::vector<float> upstream(static_cast<std::size_t>(rows), 0.0f);
+    std::vector<float> generic(static_cast<std::size_t>(rows), 0.0f);
     std::vector<float> candidate(static_cast<std::size_t>(rows), 0.0f);
 
     run_upstream(original, activations.data(), rows, blocks, k, upstream);
+    run_generic(original, activations.data(), rows, blocks, k, generic);
     run_v7(prepared.data(), activations.data(), rows, blocks, candidate);
     double max_abs = 0.0, max_rel = 0.0;
-    if (!compare_outputs(upstream, candidate, max_abs, max_rel)) {
-        std::cerr << "parity failure tensor=" << info.name
+    if (!compare_outputs(upstream, generic, max_abs, max_rel)) {
+        std::cerr << "upstream/generic mismatch tensor=" << info.name
                   << " max_abs=" << max_abs << " max_rel=" << max_rel << "\n";
+        return false;
+    }
+    if (!compare_outputs(generic, candidate, max_abs, max_rel)) {
+        std::size_t first_bad = 0;
+        for (; first_bad < generic.size(); ++first_bad) {
+            const double diff = std::fabs(static_cast<double>(generic[first_bad]) - candidate[first_bad]);
+            const double scale = std::max(1.0, std::fabs(static_cast<double>(generic[first_bad])));
+            if (!std::isfinite(generic[first_bad]) || !std::isfinite(candidate[first_bad]) ||
+                diff > 5e-3 * scale) break;
+        }
+        const auto& first_weight = original[first_bad * static_cast<std::size_t>(blocks)];
+        const auto& first_prepared = prepared[first_bad * static_cast<std::size_t>(blocks)];
+        std::cerr << "V7/generic parity failure tensor=" << info.name
+                  << " row=" << first_bad
+                  << " generic=" << generic[first_bad]
+                  << " upstream=" << upstream[first_bad]
+                  << " v7=" << candidate[first_bad]
+                  << " max_abs=" << max_abs << " max_rel=" << max_rel
+                  << " d=0x" << std::hex << first_weight.d
+                  << " dmin=0x" << first_weight.dmin
+                  << " scale_min=";
+        for (auto v : first_prepared.scale_min) std::cerr << static_cast<int>(v) << ',';
+        std::cerr << std::dec << "\n";
         return false;
     }
 
