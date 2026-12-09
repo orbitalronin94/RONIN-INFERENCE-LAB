@@ -47,6 +47,25 @@ struct Projection {
     std::array<block_q8_K, kBlocks> ggml_activations{};
 };
 
+bool check_fp16_table() {
+    for (std::uint32_t h = 0; h <= 0xffffu; ++h) {
+        const float reference = fp16_to_fp32(static_cast<std::uint16_t>(h));
+        const float candidate = fp16_to_fp32_table(static_cast<std::uint16_t>(h));
+        if (std::isnan(reference)) {
+            if (!std::isnan(candidate)) {
+                std::cerr << "FP16 table NaN mismatch h=" << h << '\\n';
+                return false;
+            }
+        } else if (reference != candidate) {
+            std::cerr << "FP16 table mismatch h=" << h
+                      << " reference=" << reference
+                      << " candidate=" << candidate << '\\n';
+            return false;
+        }
+    }
+    return true;
+}
+
 void fill_projection(Projection& p) {
     std::mt19937 rng(20261209);
     std::uniform_int_distribution<int> byte_dist(0, 255);
@@ -269,6 +288,7 @@ int main() {
     // Initialize CPU lookup tables (notably FP16 conversion tables) first.
     ggml_cpu_init();
 
+    if (!check_fp16_table()) return 7;
     Projection p;
     fill_projection(p);
     const double pack_ms = pack_block_major(p);
