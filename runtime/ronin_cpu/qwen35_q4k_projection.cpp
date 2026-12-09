@@ -279,4 +279,100 @@ bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
     return true;
 }
 
+
+bool q4k_gemv_multi_f32(const gguf::TensorView* const* weights,
+                        float* const* outputs, std::size_t matrix_count,
+                        const float* input, bool force_scalar,
+                        std::string* error) {
+    auto fail = [&](const char* message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (!weights || !outputs || !input || matrix_count == 0)
+        return fail("null/empty batched Q4_K GEMV argument");
+
+    struct MatrixRange {
+        const BlockQ4K* weights = nullptr;
+        float* output = nullptr;
+        std::size_t first_row = 0;
+        std::size_t rows = 0;
+    };
+    std::vector<MatrixRange> ranges(matrix_count);
+    std::size_t k = 0;
+    std::size_t total_rows = 0;
+    std::size_t blocks_per_row = 0;
+    for (std::size_t matrix = 0; matrix < matrix_count; ++matrix) {
+        const gguf::TensorView* tensor = weights[matrix];
+        if (!tensor || !outputs[matrix] || !tensor->data ||
+            tensor->ggml_type != 12 || tensor->dimensions.size() != 2)
+            return fail("batched Q4_K GEMV requires non-null Q4_K matrices and outputs");
+        const std::uint64_t k64 = tensor->dimensions[0];
+        const std::uint64_t rows64 = tensor->dimensions[1];
+        if (k64 == 0 || rows64 == 0 || k64 % 256 != 0 ||
+            k64 > std::numeric_limits<std::size_t>::max() ||
+            rows64 > std::numeric_limits<std::size_t>::max())
+            return fail("batched Q4_K GEMV dimensions are invalid");
+        const std::size_t matrix_k = static_cast<std::size_t>(k64);
+        const std::size_t matrix_rows = static_cast<std::size_t>(rows64);
+        if (matrix == 0) {
+            k = matrix_k;
+            blocks_per_row = k / 256;
+        } else if (matrix_k != k) {
+            return fail("batched Q4_K GEMV matrices must share input width");
+        }
+        if (matrix_rows > std::numeric_limits<std::size_t>::max() / blocks_per_row ||
+            matrix_rows * blocks_per_row > std::numeric_limits<std::size_t>::max() /
+                                                sizeof(BlockQ4K) ||
+            tensor->bytes != matrix_rows * blocks_per_row * sizeof(BlockQ4K))
+            return fail("batched Q4_K GEMV payload size does not match dimensions");
+        if (matrix_rows > std::numeric_limits<std::size_t>::max() - total_rows)
+            return fail("batched Q4_K GEMV total row count overflows");
+        ranges[matrix] = {
+            reinterpret_cast<const BlockQ4K*>(tensor->data),
+            outputs[matrix], total_rows, matrix_rows
+        };
+        total_rows += matrix_rows;
+    }
+
+    std::vector<BlockQ8K> activations;
+    quantize_q8k(input, k, activations);
+    bool use_avx2 = false;
+#if defined(RONIN_Q4K_HAS_TARGETS)
+    __builtin_cpu_init();
+    use_avx2 = !force_scalar && __builtin_cpu_supports("avx2") &&
+               __builtin_cpu_supports("fma");
+#else
+    (void)force_scalar;
+#endif
+
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(static)
+#endif
+    for (std::int64_t global_row_index = 0;
+         global_row_index < static_cast<std::int64_t>(total_rows);
+         ++global_row_index) {
+        const std::size_t global_row = static_cast<std::size_t>(global_row_index);
+        std::size_t matrix = 0;
+        while (matrix + 1 < matrix_count &&
+               global_row >= ranges[matrix].first_row + ranges[matrix].rows)
+            ++matrix;
+        const MatrixRange& range = ranges[matrix];
+        const std::size_t row = global_row - range.first_row;
+        const BlockQ4K* row_weights = range.weights + row * blocks_per_row;
+#if defined(RONIN_Q4K_HAS_TARGETS)
+        if (use_avx2) {
+            range.output[row] = dot_q4k_q8k_avx2_row(
+                row_weights, activations.data(), static_cast<int>(blocks_per_row));
+            continue;
+        }
+#endif
+        float sum = 0.0f;
+        for (std::size_t block = 0; block < blocks_per_row; ++block)
+            sum += dot_q4k_q8k_scalar(row_weights[block], activations[block]);
+        range.output[row] = sum;
+    }
+    if (error) error->clear();
+    return true;
+}
+
 } // namespace ronin::qwen35
