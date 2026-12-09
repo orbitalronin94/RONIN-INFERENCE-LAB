@@ -2,6 +2,7 @@
 
 #include "gguf_reader.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
