@@ -114,6 +114,7 @@ jobs:
           grep -q -- '--parallel' artifacts/full-model/server-help.txt
           grep -q -- '--metrics' artifacts/full-model/server-help.txt
           grep -q -- '--alias' artifacts/full-model/server-help.txt
+          grep -q -- '--reasoning' artifacts/full-model/server-help.txt
           .runtime/llama.cpp/build/bin/llama-bench --help >/dev/null
 
       - name: Save verified llama.cpp build cache
@@ -125,7 +126,7 @@ jobs:
       - name: Run each complete model on the same host, loading it once
         env:
           RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
-          MODEL_FILTER: ${{ github.event_name == 'pull_request' && 'qwen3.5-4b-instruct' || (github.event_name == 'push' && 'qwen3.5-4b-instruct') || github.event.inputs.model || 'all' }}
+          MODEL_FILTER: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.model || 'all' }}
           RONIN_ENGINE_COMMIT: ${{ env.LLAMA_CPP_COMMIT }}
         shell: bash
         run: |
@@ -166,7 +167,7 @@ jobs:
               --holdout benchmarks/text-holdout-50.jsonl \
               --threads "$RONIN_THREADS" \
               --max-items 0 \
-              --max-new-tokens 128 \
+              --max-new-tokens 256 \
               --context-size 2048 \
               --startup-timeout 900 \
               --request-timeout 600 \
