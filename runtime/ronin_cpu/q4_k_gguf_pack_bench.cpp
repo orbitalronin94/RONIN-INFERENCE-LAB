@@ -207,6 +207,7 @@ std::string cpu_model_name() {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1) return benchmark_real_model(argv[1]);
     const auto path = std::filesystem::temp_directory_path() /
         ("ronincpu-q4k-pack-" + std::to_string(static_cast<long long>(getpid())) + ".gguf");
 
@@ -319,6 +320,5 @@ int main(int argc, char** argv) {
               << final_checksum << "\n";
 
     std::filesystem::remove(path);
-    if (argc > 1) return benchmark_real_model(argv[1]);
     return 0;
 }
