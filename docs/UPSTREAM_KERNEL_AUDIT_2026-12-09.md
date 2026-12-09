@@ -62,7 +62,7 @@ The pinned upstream source is MIT-licensed. Any copied or modified upstream file
 The manual A/B matrix [run 48412012881](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48412012881) completed successfully on three GitHub-hosted AMD runners. It compared 4096×4096 synthetic Q4_K × Q8_K projections with 31 repetitions and interleaved candidate/upstream order. All candidates returned the same aggregate checksum.
 
 - Prepared-scale full-row V7 AVX2: **1.062×–1.078×** versus pinned upstream x86 in the interleaved measurements; median **1.074×**.
-- Preparation: 3.98–5.26 ms; prepared bytes: 9,699,328 versus 9,437,184 (+262,144 bytes, +2.78%). Approximate break-even for the tested projection: 104–161 repeated invocations.
+- Preparation: 3.98–5.26 ms; prepared bytes: 9,699,328 versus 9,437,184 (+262,144 bytes, +2.78%). Approximate break-even for the tested projection: 119–161 repeated invocations (median about 140).
 - V5 scale-shuffle is CPU-dependent: 1.078× on EPYC 7763, but 0.927×–0.936× on EPYC 9V74. It is not a portable default.
 - The current VNNI row kernel is approximately 2.5× slower than upstream x86 on both VNNI-capable runners. Reject this implementation.
 
