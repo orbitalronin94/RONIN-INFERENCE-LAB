@@ -63,18 +63,22 @@ jobs:
           free -h | tee artifacts/llm-smoke/memory.txt
           compiler="$(c++ -dumpfullversion -dumpversion)"
           cmake_version="$(cmake --version | head -n1 | tr ' ' '-')"
+          cpu_model="$(lscpu | awk -F: '/Model name:/ {sub(/^[[:space:]]+/, "", $2); print $2; exit}' | sed 's/[^A-Za-z0-9._-]/-/g')"
+          isa_hash="$(awk -F: '/^Flags:/ {print $2; exit}' /proc/cpuinfo | tr ' ' '\n' | sort -u | tr '\n' ' ' | sha256sum | cut -c1-12)"
           echo "compiler=$compiler" >> "$GITHUB_OUTPUT"
           echo "cmake=$cmake_version" >> "$GITHUB_OUTPUT"
-          printf 'compiler=%s\ncmake=%s\n' "$compiler" "$cmake_version" > artifacts/llm-smoke/toolchain.txt
+          echo "cpu_model=$cpu_model" >> "$GITHUB_OUTPUT"
+          echo "isa_hash=$isa_hash" >> "$GITHUB_OUTPUT"
+          printf "compiler=%s\ncmake=%s\ncpu_model=%s\nisa_hash=%s\n" "$compiler" "$cmake_version" "$cpu_model" "$isa_hash" > artifacts/llm-smoke/toolchain.txt
 
       - name: Restore frozen llama.cpp source and build
         id: llama-build-cache
         uses: actions/cache/restore@v4
         with:
           path: .runtime/llama.cpp
-          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ env.LLAMA_BUILD_PROFILE }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
+          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ env.LLAMA_BUILD_PROFILE }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}-${{ steps.toolchain.outputs.cpu_model }}-${{ steps.toolchain.outputs.isa_hash }}
           restore-keys: |
-            ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
+            ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-native-server-bench-v1-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}-${{ steps.toolchain.outputs.cpu_model }}-${{ steps.toolchain.outputs.isa_hash }}
 
       - name: Fetch pinned llama.cpp only on cache miss
         run: |
@@ -186,6 +190,8 @@ jobs:
         env:
           SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
           RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
+          RONIN_CPU_MODEL: ${{ steps.toolchain.outputs.cpu_model }}
+          RONIN_CPU_ISA_HASH: ${{ steps.toolchain.outputs.isa_hash }}
         run: |
           python scripts/write_frozen_manifest.py \
             --output artifacts/llm-smoke/frozen-manifest.json \
