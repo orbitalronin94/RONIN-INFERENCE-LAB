@@ -20,6 +20,9 @@ on:
       - "runtime/ronin_cpu/qwen35_model.cpp"
       - "runtime/ronin_cpu/qwen35_model.h"
       - "runtime/ronin_cpu/qwen35_load_smoke.cpp"
+      - "runtime/ronin_cpu/qwen35_q4k_projection.cpp"
+      - "runtime/ronin_cpu/qwen35_q4k_projection.h"
+      - "runtime/ronin_cpu/qwen35_q4k_projection_test.cpp"
       - "runtime/ronin_cpu/gguf_reader.cpp"
       - "runtime/ronin_cpu/gguf_reader.h"
       - ".github/workflows/test-qwen35-4b-gguf.yml"
@@ -90,7 +93,7 @@ jobs:
             source/runtime/ronin_cpu/gguf_reader.cpp \
             -o "$RUNNER_TEMP/qwen35-gguf-inspect"
 
-      - name: Compile zero-copy Qwen3.5 model loader
+      - name: Compile zero-copy Qwen3.5 model loader and projection
         run: |
           set -euo pipefail
           c++ -O2 -std=c++17 -Wall -Wextra -Werror \
@@ -110,28 +113,9 @@ jobs:
             source/runtime/ronin_cpu/qwen35_q4k_projection.cpp \
             -o "$RUNNER_TEMP/qwen35-q4k-projection-test"
           "$RUNNER_TEMP/qwen35-q4k-projection-test" | tee artifacts/qwen35-q4k-projection-test.txt
-          grep -q '^q4k_scalar_avx2_parity=PASS        run: |
-          set -euo pipefail
-          "$RUNNER_TEMP/qwen35-gguf-inspect" "models/$MODEL_FILE" \
-            | tee artifacts/qwen35-4b-architecture.txt
-          grep -q '^layer_schedule=24:gated-delta-net,8:full-attention$' artifacts/qwen35-4b-architecture.txt
-          grep -q '^gated_deltanet_qkv_layers=24$' artifacts/qwen35-4b-architecture.txt
-          grep -q '^full_attention_q_layers=8$' artifacts/qwen35-4b-architecture.txt
-          grep -q '^mmap_tensor_views=426$' artifacts/qwen35-4b-architecture.txt
-          grep -q '^qwen35_4b_gguf_contract=PASS$' artifacts/qwen35-4b-architecture.txt
-          "$RUNNER_TEMP/qwen35-load-smoke" "models/$MODEL_FILE" \
-            | tee artifacts/qwen35-4b-load-smoke.txt
-          grep -q '^model_tensor_registry=426$' artifacts/qwen35-4b-load-smoke.txt
-          grep -q '^qwen35_zero_copy_model_load=PASS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ronincpu-qwen35-4b-architecture-contract
-          path: artifacts/
-          if-no-files-found: error
-          retention-days: 30
- artifacts/qwen35-q4k-projection-test.txt
+          grep -q '^q4k_scalar_avx2_parity=PASS$' artifacts/qwen35-q4k-projection-test.txt
 
-      - name: Validate real Qwen3.5-4B architecture and tensor inventory
+      - name: Validate real Qwen3.5-4B architecture, loader and projection
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/qwen35-gguf-inspect" "models/$MODEL_FILE" \
@@ -145,68 +129,7 @@ jobs:
             | tee artifacts/qwen35-4b-load-smoke.txt
           grep -q '^model_tensor_registry=426$' artifacts/qwen35-4b-load-smoke.txt
           grep -q '^qwen35_zero_copy_model_load=PASS$' artifacts/qwen35-4b-load-smoke.txt
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ronincpu-qwen35-4b-architecture-contract
-          path: artifacts/
-          if-no-files-found: error
-          retention-days: 30
- artifacts/qwen35-4b-load-smoke.txt
-          grep -q '^real_q4k_projection=PASS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ronincpu-qwen35-4b-architecture-contract
-          path: artifacts/
-          if-no-files-found: error
-          retention-days: 30
- artifacts/qwen35-q4k-projection-test.txt
-
-      - name: Validate real Qwen3.5-4B architecture and tensor inventory
-        run: |
-          set -euo pipefail
-          "$RUNNER_TEMP/qwen35-gguf-inspect" "models/$MODEL_FILE" \
-            | tee artifacts/qwen35-4b-architecture.txt
-          grep -q '^layer_schedule=24:gated-delta-net,8:full-attention$' artifacts/qwen35-4b-architecture.txt
-          grep -q '^gated_deltanet_qkv_layers=24$' artifacts/qwen35-4b-architecture.txt
-          grep -q '^full_attention_q_layers=8$' artifacts/qwen35-4b-architecture.txt
-          grep -q '^mmap_tensor_views=426$' artifacts/qwen35-4b-architecture.txt
-          grep -q '^qwen35_4b_gguf_contract=PASS$' artifacts/qwen35-4b-architecture.txt
-          "$RUNNER_TEMP/qwen35-load-smoke" "models/$MODEL_FILE" \
-            | tee artifacts/qwen35-4b-load-smoke.txt
-          grep -q '^model_tensor_registry=426$' artifacts/qwen35-4b-load-smoke.txt
-          grep -q '^qwen35_zero_copy_model_load=PASS$' artifacts/qwen35-4b-load-smoke.txt
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ronincpu-qwen35-4b-architecture-contract
-          path: artifacts/
-          if-no-files-found: error
-          retention-days: 30
- artifacts/qwen35-4b-load-smoke.txt
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ronincpu-qwen35-4b-architecture-contract
-          path: artifacts/
-          if-no-files-found: error
-          retention-days: 30
- artifacts/qwen35-q4k-projection-test.txt
-
-      - name: Validate real Qwen3.5-4B architecture and tensor inventory
-        run: |
-          set -euo pipefail
-          "$RUNNER_TEMP/qwen35-gguf-inspect" "models/$MODEL_FILE" \
-            | tee artifacts/qwen35-4b-architecture.txt
-          grep -q '^layer_schedule=24:gated-delta-net,8:full-attention$' artifacts/qwen35-4b-architecture.txt
-          grep -q '^gated_deltanet_qkv_layers=24$' artifacts/qwen35-4b-architecture.txt
-          grep -q '^full_attention_q_layers=8$' artifacts/qwen35-4b-architecture.txt
-          grep -q '^mmap_tensor_views=426$' artifacts/qwen35-4b-architecture.txt
-          grep -q '^qwen35_4b_gguf_contract=PASS$' artifacts/qwen35-4b-architecture.txt
-          "$RUNNER_TEMP/qwen35-load-smoke" "models/$MODEL_FILE" \
-            | tee artifacts/qwen35-4b-load-smoke.txt
-          grep -q '^model_tensor_registry=426$' artifacts/qwen35-4b-load-smoke.txt
-          grep -q '^qwen35_zero_copy_model_load=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^real_q4k_projection=PASS$' artifacts/qwen35-4b-load-smoke.txt
 
       - uses: actions/upload-artifact@v4
         with:
