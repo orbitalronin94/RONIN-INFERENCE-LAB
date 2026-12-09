@@ -37,8 +37,8 @@ jobs:
         run: |
           set -euo pipefail
           curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/ronin.tar.gz"
-          mkdir -p "${RONIN_SOURCE}"
-          tar -xzf "$RUNNER_TEMP/ronin.tar.gz" --strip-components=1 -C "${RONIN_SOURCE}"
+          mkdir -p "$RUNNER_TEMP/ronin-source"
+          tar -xzf "$RUNNER_TEMP/ronin.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/ronin-source"
 
       - name: Restore pinned Qwen3.5-4B GGUF cache
         id: model-cache
@@ -65,8 +65,8 @@ jobs:
           curl --fail --location --retry 4 \
             "https://codeload.github.com/ggml-org/llama.cpp/tar.gz/$LLAMA_COMMIT" \
             --output "$RUNNER_TEMP/llama.tar.gz"
-          mkdir -p "${LLAMA_SOURCE}"
-          tar -xzf "$RUNNER_TEMP/llama.tar.gz" --strip-components=1 -C "${LLAMA_SOURCE}"
+          mkdir -p "$RUNNER_TEMP/llama-source"
+          tar -xzf "$RUNNER_TEMP/llama.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/llama-source"
           echo "llama_commit=$LLAMA_COMMIT" | tee artifacts/reference-pin.txt
 
       - name: Configure pinned llama.cpp plus Ronin comparison harness
