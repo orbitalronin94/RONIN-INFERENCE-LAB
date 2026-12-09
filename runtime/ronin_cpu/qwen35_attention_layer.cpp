@@ -3,6 +3,7 @@
 #include "qwen35_ffn.h"
 #include "qwen35_linear.h"
 #include "qwen35_ops.h"
+#include "qwen35_q4k_projection.h"
 
 #include <algorithm>
 #include <cmath>
@@ -133,10 +134,21 @@ bool full_attention_layer_step_f32(
     if (!rms_norm_f32(input, reinterpret_cast<const float*>(attn_norm->data),
                       normalized.data(), kHidden, kRmsEpsilon))
         return fail("full-attention input RMSNorm failed");
-    if (!linear_f32(*q_weights, normalized.data(), qg.data(), force_scalar, error) ||
-        !linear_f32(*k_weights, normalized.data(), k.data(), force_scalar, error) ||
-        !linear_f32(*v_weights, normalized.data(), v.data(), force_scalar, error))
-        return false;
+    if (q_weights->ggml_type == 12 && k_weights->ggml_type == 12 &&
+        v_weights->ggml_type == 12) {
+        const gguf::TensorView* shared_weights[] = {
+            q_weights, k_weights, v_weights
+        };
+        float* shared_outputs[] = {qg.data(), k.data(), v.data()};
+        if (!q4k_gemv_multi_f32(shared_weights, shared_outputs, 3,
+                               normalized.data(), force_scalar, error))
+            return false;
+    } else {
+        if (!linear_f32(*q_weights, normalized.data(), qg.data(), force_scalar, error) ||
+            !linear_f32(*k_weights, normalized.data(), k.data(), force_scalar, error) ||
+            !linear_f32(*v_weights, normalized.data(), v.data(), force_scalar, error))
+            return false;
+    }
 
     const double projections_ms = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - projection_start).count();
