@@ -30,20 +30,23 @@ Independent canonical arithmetic parity is now tested. `runtime/ronin_cpu/q4_k_g
 
 The benchmark is hot-cache and block-level. A separate four-row A/B test on Intel Xeon 6975P-C measured 18.7138 ns/output block for four independent calls and 16.3757 ns/output block for shared-activation AVX2 (12.5% lower median latency; same checksum; three measured repetitions). It excludes streaming memory traffic, tensor operators, GGUF loading, KV cache, tokenization and full model execution. The 6.89× figure is **not** a model-inference speedup and is not yet a comparison against llama.cpp's optimized kernel.
 
-### Multi-row working-set matrix (2026-12-09)
+### Multi-row working-set matrix across three runners (2026-12-09)
 
-[Three-runner Actions matrix 48304407580](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304407580) measured 4, 16 and 64 output rows over 16 KiB, 256 KiB, 8 MiB, 64 MiB and 512 MiB working sets. The three hosts were AMD EPYC 9V45 (32 MiB L3), AMD EPYC 9V74 (32 MiB L3) and Intel Xeon 6975P-C (480 MiB L3). All 45 cases passed scalar/AVX2/shared-activation parity with matching checksums.
+The [three-replica Actions matrix 48304689059](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304689059) measured 4, 16 and 64 output rows at 16 KiB, 256 KiB, 8 MiB, 64 MiB and 512 MiB working sets. Hosts: two AMD EPYC 9V74 runners (32 MiB L3) and one Intel Xeon 6973P-C (480 MiB L3). All 45 cases passed scalar/AVX2/shared-activation parity with matching checksums.
 
-| Working set | Shared/individual speedup range | Interpretation |
-|---|---:|---|
-| 16 KiB | 0.614–1.072× | Very small cases are timing-sensitive; one 64-row case regressed |
-| 256 KiB | 1.001–1.112× | Small, mostly positive gains |
-| 8 MiB | 0.993–1.079× | Near parity to modest gains |
-| 64 MiB | 0.897–1.117× | Host-dependent; one 4-row case regressed |
-| 512 MiB | 1.023–1.215× | Positive on all nine host/row combinations; actual data sets 540–545 MB |
+Speedup is individual-call latency divided by shared-kernel latency; values above 1 are faster:
 
-The 512 MiB set exceeds the observed LLC on all three runners, including the 480 MiB Xeon LLC, but only narrowly on that host. It is a large sequential working-set scan, not a fully random DRAM benchmark. The shared-activation path therefore looks promising for larger working sets, but it is not a universal win across every cache tier or shape. No kernel promotion should be based on this alone.
+| Working set | 4 rows | 16 rows | 64 rows |
+|---|---:|---:|---:|
+| 16 KiB (L1-sized) | 1.036–1.074× | 1.066–1.087× | 1.049–1.062× |
+| 256 KiB (L2-sized) | 1.016–1.065× | 1.024–1.073× | 1.036–1.069× |
+| 8 MiB | 0.976–1.064× | 1.026–1.127× | 1.008–1.128× |
+| 64 MiB | 1.055–1.111× | 1.075–1.142× | 1.040–1.072× |
+| 512 MiB | 0.973–1.055× | 1.067–1.228× | 1.053–1.150× |
 
+The 16- and 64-row workloads were faster in all three replicas for all five working sets. The four-row case had two small regressions on the Intel runner at 8 MiB and 512 MiB. The 64 MiB set fits inside the 480 MiB Intel L3 but exceeds the 32 MiB AMD L3; 512 MiB exceeds all observed L3 sizes. Actual 512 MiB data sets were 540–545 MB.
+
+The 16/64-row cases are not dedicated 16/64-row kernels: they repeatedly invoke the existing four-row shared-activation primitive over larger output-row groups. The result supports evaluating batched use of the four-row primitive, not claiming separate 16/64-row implementations. This is kernel evidence only, not tokens/s or end-to-end inference. Keep the kernel experimental pending sanitizers, more CPU families and a same-host llama.cpp comparison.
 ### Next gates
 
 1. Add sanitizers, edge-case fixtures and independent repetitions of the GGML oracle.
@@ -81,20 +84,23 @@ La paridad aritmética canónica ya cuenta con una prueba independiente. `runtim
 
 El benchmark principal es de bloques y con datos en caché. En una prueba A/B independiente de cuatro filas en Intel Xeon 6975P-C, cuatro llamadas separadas midieron 18,7138 ns/bloque de salida y AVX2 compartiendo activaciones midió 16,3757 ns/bloque (12,5% menos latencia mediana; mismo checksum; tres repeticiones medidas). Siguen pendientes el tráfico de memoria streaming, operadores tensoriales, carga GGUF, KV cache, tokenización y ejecución integral del modelo. La cifra 6,89× **no es una mejora de velocidad de inferencia** ni una comparación contra el kernel optimizado de llama.cpp.
 
-### Matriz de working sets multifila (2026-12-09)
+### Matriz multifila de working sets en tres runners (2026-12-09)
 
-La [matriz de Actions en tres runners 48304407580](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304407580) midió 4, 16 y 64 filas sobre working sets de 16 KiB, 256 KiB, 8 MiB, 64 MiB y 512 MiB. Los tres hosts fueron AMD EPYC 9V45 (L3 32 MiB), AMD EPYC 9V74 (L3 32 MiB) e Intel Xeon 6975P-C (L3 480 MiB). Los 45 casos pasaron paridad escalar/AVX2/activaciones compartidas con checksums coincidentes.
+La [matriz de Actions en tres réplicas 48304689059](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304689059) midió 4, 16 y 64 filas con working sets de 16 KiB, 256 KiB, 8 MiB, 64 MiB y 512 MiB. Hosts: dos runners AMD EPYC 9V74 (L3 32 MiB) y un Intel Xeon 6973P-C (L3 480 MiB). Los 45 casos pasaron paridad escalar/AVX2/activaciones compartidas con checksums coincidentes.
 
-| Working set | Rango de aceleración compartido/individual | Interpretación |
-|---|---:|---|
-| 16 KiB | 0,614–1,072× | Casos muy pequeños sensibles al ruido; un caso de 64 filas regresó |
-| 256 KiB | 1,001–1,112× | Ganancias pequeñas, mayoritariamente positivas |
-| 8 MiB | 0,993–1,079× | De paridad a mejoras moderadas |
-| 64 MiB | 0,897–1,117× | Depende del host; regresó un caso de 4 filas |
-| 512 MiB | 1,023–1,215× | Positivo en las nueve combinaciones host/filas; datasets reales de 540–545 MB |
+La aceleración es latencia de llamadas individuales dividida por latencia del kernel compartido; valores superiores a 1 son más rápidos:
 
-El conjunto de 512 MiB supera la LLC observada en los tres runners, incluida la LLC de 480 MiB del Xeon, aunque por poco en ese host. Es un recorrido secuencial con working set grande, no un benchmark DRAM completamente aleatorio. La ruta de activaciones compartidas parece prometedora para conjuntos grandes, pero no gana en todas las cachés ni formas. Esta evidencia por sí sola no justifica promocionar el kernel.
+| Working set | 4 filas | 16 filas | 64 filas |
+|---|---:|---:|---:|
+| 16 KiB (tamaño L1) | 1,036–1,074× | 1,066–1,087× | 1,049–1,062× |
+| 256 KiB (tamaño L2) | 1,016–1,065× | 1,024–1,073× | 1,036–1,069× |
+| 8 MiB | 0,976–1,064× | 1,026–1,127× | 1,008–1,128× |
+| 64 MiB | 1,055–1,111× | 1,075–1,142× | 1,040–1,072× |
+| 512 MiB | 0,973–1,055× | 1,067–1,228× | 1,053–1,150× |
 
+Las cargas de 16 y 64 filas fueron más rápidas en las tres réplicas y en los cinco working sets. El caso de cuatro filas tuvo dos pequeñas regresiones en Intel, a 8 MiB y 512 MiB. Los 64 MiB caben en la L3 Intel de 480 MiB pero superan la AMD de 32 MiB; 512 MiB supera todas las L3 observadas. Los datasets reales de 512 MiB ocuparon 540–545 MB.
+
+Los casos de 16/64 filas no son kernels dedicados: invocan repetidamente el primitivo existente de cuatro filas con activaciones compartidas sobre grupos mayores. El resultado apoya evaluar el uso por lotes del primitivo de cuatro filas, no afirmar implementaciones separadas de 16/64 filas. Es evidencia de kernel, no tokens/s ni inferencia integral. Mantener el kernel experimental hasta completar sanitizers, más familias de CPU y comparación en el mismo host contra llama.cpp.
 ### Siguientes puertas
 
 1. Añadir sanitizers, fixtures de casos límite y repeticiones independientes de la prueba GGML.
