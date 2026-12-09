@@ -243,7 +243,7 @@ int main(int argc, char** argv) {
             scalar_metrics.ronin_top1 == scalar_metrics.reference_top1;
     }
 
-    std::vector<std::uint32_t> generated_tokens;
+    std::vector<llama_token> generated_tokens;
     constexpr std::size_t greedy_steps = 4;
     for (std::size_t step = 0; step < greedy_steps; ++step) {
         const std::uint32_t ronin_next = static_cast<std::uint32_t>(
@@ -269,7 +269,7 @@ int main(int argc, char** argv) {
             all_top1_match = false;
             break;
         }
-        generated_tokens.push_back(ronin_next);
+        generated_tokens.push_back(static_cast<llama_token>(ronin_next));
         if (!ronin_session.forward_token(ronin_model, ronin_next, ronin_logits,
                                          64, false, &error)) {
             std::cerr << "Ronin generated-token forward failed: " << error << '\n';
@@ -301,6 +301,27 @@ int main(int argc, char** argv) {
         print_metrics("greedy_decode", ronin_next, generated_metrics, vocab_size);
         all_top1_match = all_top1_match &&
             generated_metrics.ronin_top1 == generated_metrics.reference_top1;
+    }
+    std::vector<char> generated_text(1024);
+    int32_t generated_text_length = llama_detokenize(
+        vocab, generated_tokens.data(), static_cast<int32_t>(generated_tokens.size()),
+        generated_text.data(), static_cast<int32_t>(generated_text.size()), true, false);
+    if (generated_text_length < 0) {
+        generated_text.resize(static_cast<std::size_t>(-generated_text_length));
+        generated_text_length = llama_detokenize(
+            vocab, generated_tokens.data(), static_cast<int32_t>(generated_tokens.size()),
+            generated_text.data(), static_cast<int32_t>(generated_text.size()), true, false);
+    }
+    if (generated_text_length >= 0) {
+        std::cout << "generated_text="
+                  << std::string(generated_text.data(),
+                                 static_cast<std::size_t>(generated_text_length)) << '\n';
+    } else {
+        std::cerr << "llama.cpp generated text detokenization failed\n";
+        llama_free(reference_context);
+        llama_model_free(reference_model);
+        llama_backend_free();
+        return 17;
     }
     std::cout << "generated_token_count=" << generated_tokens.size() << '\n'
               << "qwen35_text_prompt_greedy_decode=" << (all_top1_match ? "PASS" : "DIVERGED") << '\n'
