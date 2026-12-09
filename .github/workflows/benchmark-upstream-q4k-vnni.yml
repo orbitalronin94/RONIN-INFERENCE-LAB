@@ -210,6 +210,13 @@ jobs:
             echo "A/B run incomplete; inspect logs and raw artifacts." | tee artifacts/summary.md
           fi
 
+      - name: Record upstream branch publication status
+        if: always()
+        run: |
+          echo "Upstream history publication step: ${{ steps.upstream-import.outcome }}" | tee -a artifacts/upstream-import-status.txt
+          if [[ -f artifacts/upstream-import-map.txt ]]; then cat artifacts/upstream-import-map.txt; fi
+          cat artifacts/upstream-import-status.txt >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload complete A/B evidence
         if: always()
         uses: actions/upload-artifact@v4
