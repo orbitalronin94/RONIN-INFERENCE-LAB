@@ -33,7 +33,7 @@ permissions:
 
 env:
   LLAMA_CPP_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
-  MODEL_FILTER: ${{ github.event_name == 'pull_request' && 'qwen3.5-4b-instruct' || (github.event_name == 'push' && 'qwen3.5-4b-instruct') || github.event.inputs.model || 'all' }}
+  MODEL_FILTER: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.model || 'all' }}
   MODEL_CACHE_REVISION: 8d43d97
 
 concurrency:
@@ -82,18 +82,25 @@ jobs:
           free -h | tee artifacts/full-model/memory.txt
           compiler="$(c++ -dumpfullversion -dumpversion)"
           cmake_version="$(cmake --version | head -n1 | tr ' ' '-')"
+          cpu_model="$(lscpu | awk -F: '/Model name:/ {sub(/^[ \t]+/, "", $2); print $2; exit}')"
+          cpu_model_key="$(printf '%s' "$cpu_model" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-')"
+          cpu_flags_hash="$(grep -m1 '^flags' /proc/cpuinfo | cut -d: -f2- | tr ' ' '\n' | sed '/^$/d' | sort -u | tr '\n' ' ' | sha256sum | cut -c1-12)"
+          cpu_key="${cpu_model_key}-${cpu_flags_hash}"
           echo "compiler=$compiler" >> "$GITHUB_OUTPUT"
           echo "cmake=$cmake_version" >> "$GITHUB_OUTPUT"
-          printf 'compiler=%s\ncmake=%s\n' "$compiler" "$cmake_version" > artifacts/full-model/toolchain.txt
+          echo "cpu_key=$cpu_key" >> "$GITHUB_OUTPUT"
+          printf 'compiler=%s\ncmake=%s\ncpu_model=%s\ncpu_flags_hash=%s\ncpu_key=%s\n' "$compiler" "$cmake_version" "$cpu_model" "$cpu_flags_hash" "$cpu_key" > artifacts/full-model/toolchain.txt
 
       - name: Restore frozen llama.cpp source and build
         id: llama-build-cache
         uses: actions/cache/restore@v4
         with:
           path: .runtime/llama.cpp
-          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
+          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}-${{ steps.toolchain.outputs.cpu_key }}
 
       - name: Fetch pinned llama.cpp only on cache miss
+        env:
+          CPU_CACHE_KEY: ${{ steps.toolchain.outputs.cpu_key }}
         run: |
           set -euo pipefail
           if git -C .runtime/llama.cpp rev-parse HEAD >/dev/null 2>&1 && \
@@ -107,7 +114,7 @@ jobs:
             git -C .runtime/llama.cpp fetch --depth 1 origin "$LLAMA_CPP_COMMIT"
             git -C .runtime/llama.cpp checkout --detach FETCH_HEAD
           fi
-          printf 'llama_build_cache_hit=%s\n' '${{ steps.llama-build-cache.outputs.cache-hit }}' | tee artifacts/full-model/preparation-cache.txt
+          printf 'llama_build_cache_hit=%s\ncpu_cache_key=%s\n' '${{ steps.llama-build-cache.outputs.cache-hit }}' "$CPU_CACHE_KEY" | tee artifacts/full-model/preparation-cache.txt
 
       - name: Build pinned llama-server and llama-bench incrementally
         run: |
@@ -127,6 +134,7 @@ jobs:
           grep -q -- '--parallel' artifacts/full-model/server-help.txt
           grep -q -- '--metrics' artifacts/full-model/server-help.txt
           grep -q -- '--alias' artifacts/full-model/server-help.txt
+          grep -q -- '--reasoning' artifacts/full-model/server-help.txt
           .runtime/llama.cpp/build/bin/llama-bench --help >/dev/null
 
       - name: Save verified llama.cpp build cache
@@ -134,7 +142,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .runtime/llama.cpp
-          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
+          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}-${{ steps.toolchain.outputs.cpu_key }}
       - name: Restore pinned Qwen3.5 GGUF cache
         id: model-cache
         if: env.MODEL_FILTER == 'qwen3.5-4b-instruct'
@@ -191,7 +199,7 @@ jobs:
               --holdout benchmarks/text-holdout-50.jsonl \
               --threads "$RONIN_THREADS" \
               --max-items 0 \
-              --max-new-tokens 128 \
+              --max-new-tokens 256 \
               --context-size 2048 \
               --startup-timeout 900 \
               --request-timeout 600 \
