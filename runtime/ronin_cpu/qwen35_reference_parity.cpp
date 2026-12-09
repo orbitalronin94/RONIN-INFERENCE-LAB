@@ -330,8 +330,8 @@ int main(int argc, char** argv) {
               << "qwen35_text_prompt_llama_reference_comparison=COMPLETE\n"
               << "qwen35_text_prompt_top1_match=" << (all_top1_match ? "PASS" : "FAIL") << '\n';
 
-    // Throughput comparison: replay the same 9-token stream several times
-    // through fresh sessions, with intermediate-layer capture disabled.
+    // Paired end-to-end throughput benchmark. Every sample starts from a clean
+    // recurrent/KV state; trial order alternates to reduce thermal/order bias.
     std::vector<llama_token> replay_tokens = prompt_tokens;
     replay_tokens.insert(replay_tokens.end(), generated_tokens.begin(), generated_tokens.end());
     if (replay_tokens.empty()) {
@@ -342,7 +342,7 @@ int main(int argc, char** argv) {
         return 18;
     }
     llama_context_params bench_params = llama_context_default_params();
-    bench_params.n_ctx = 64;
+    bench_params.n_ctx = 128;
     bench_params.n_batch = 1;
     bench_params.n_ubatch = 1;
     bench_params.n_seq_max = 1;
@@ -359,19 +359,23 @@ int main(int argc, char** argv) {
     }
     ronin::qwen35::Qwen35Session bench_session;
     std::vector<float> bench_logits;
-    auto run_ronin_replay = [&](std::size_t repeats) {
-        for (std::size_t rep = 0; rep < repeats; ++rep) {
+    constexpr std::size_t benchmark_repeats_per_trial = 4;
+    constexpr std::size_t benchmark_trials = 8;
+    const std::size_t benchmark_tokens =
+        replay_tokens.size() * benchmark_repeats_per_trial;
+    auto run_ronin_replay = [&]() {
+        for (std::size_t rep = 0; rep < benchmark_repeats_per_trial; ++rep) {
             for (const llama_token token : replay_tokens) {
                 if (!bench_session.forward_token(
                         ronin_model, static_cast<std::uint32_t>(token),
-                        bench_logits, 64, false, &error))
+                        bench_logits, 128, false, &error))
                     return false;
             }
         }
         return true;
     };
-    auto run_llama_replay = [&](std::size_t repeats) {
-        for (std::size_t rep = 0; rep < repeats; ++rep) {
+    auto run_llama_replay = [&]() {
+        for (std::size_t rep = 0; rep < benchmark_repeats_per_trial; ++rep) {
             for (llama_token token : replay_tokens) {
                 llama_batch batch = llama_batch_get_one(&token, 1);
                 if (llama_decode(bench_context, batch) != 0)
@@ -380,7 +384,9 @@ int main(int argc, char** argv) {
         }
         return true;
     };
-    if (!run_ronin_replay(1) || !run_llama_replay(1)) {
+    bench_session.reset();
+    llama_memory_clear(llama_get_memory(bench_context), true);
+    if (!run_ronin_replay() || !run_llama_replay()) {
         std::cerr << "decode benchmark warmup failed\n";
         llama_free(bench_context);
         llama_free(reference_context);
@@ -388,44 +394,74 @@ int main(int argc, char** argv) {
         llama_backend_free();
         return 20;
     }
-    bench_session.reset();
-    llama_memory_clear(llama_get_memory(bench_context), true);
-    constexpr std::size_t benchmark_repeats = 5;
-    const std::size_t benchmark_tokens = replay_tokens.size() * benchmark_repeats;
-    const auto ronin_bench_start = std::chrono::steady_clock::now();
-    if (!run_ronin_replay(benchmark_repeats)) {
-        std::cerr << "Ronin decode benchmark failed\n";
-        llama_free(bench_context);
-        llama_free(reference_context);
-        llama_model_free(reference_model);
-        llama_backend_free();
-        return 21;
+    std::vector<double> ronin_samples;
+    std::vector<double> llama_samples;
+    ronin_samples.reserve(benchmark_trials);
+    llama_samples.reserve(benchmark_trials);
+    for (std::size_t trial = 0; trial < benchmark_trials; ++trial) {
+        auto measure_ronin = [&]() {
+            bench_session.reset();
+            const auto begin = std::chrono::steady_clock::now();
+            const bool ok = run_ronin_replay();
+            const double seconds = std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - begin).count();
+            if (!ok) return false;
+            ronin_samples.push_back(seconds);
+            return true;
+        };
+        auto measure_llama = [&]() {
+            llama_memory_clear(llama_get_memory(bench_context), true);
+            const auto begin = std::chrono::steady_clock::now();
+            const bool ok = run_llama_replay();
+            const double seconds = std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - begin).count();
+            if (!ok) return false;
+            llama_samples.push_back(seconds);
+            return true;
+        };
+        const bool ok = (trial % 2 == 0)
+            ? (measure_ronin() && measure_llama())
+            : (measure_llama() && measure_ronin());
+        if (!ok) {
+            std::cerr << "paired decode benchmark trial failed: " << trial << '\n';
+            llama_free(bench_context);
+            llama_free(reference_context);
+            llama_model_free(reference_model);
+            llama_backend_free();
+            return 21;
+        }
     }
-    const double ronin_bench_seconds = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - ronin_bench_start).count();
-    llama_memory_clear(llama_get_memory(bench_context), true);
-    const auto llama_bench_start = std::chrono::steady_clock::now();
-    if (!run_llama_replay(benchmark_repeats)) {
-        std::cerr << "llama.cpp decode benchmark failed\n";
-        llama_free(bench_context);
-        llama_free(reference_context);
-        llama_model_free(reference_model);
-        llama_backend_free();
-        return 22;
-    }
-    const double llama_bench_seconds = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - llama_bench_start).count();
-    const double ronin_tokens_per_second = static_cast<double>(benchmark_tokens) /
-                                           ronin_bench_seconds;
-    const double llama_tokens_per_second = static_cast<double>(benchmark_tokens) /
-                                           llama_bench_seconds;
+    auto median = [](std::vector<double> values) {
+        std::sort(values.begin(), values.end());
+        const std::size_t middle = values.size() / 2;
+        return values.size() % 2
+            ? values[middle] : (values[middle - 1] + values[middle]) * 0.5;
+    };
+    auto bounds = [](std::vector<double> values) {
+        std::sort(values.begin(), values.end());
+        return std::pair<double, double>{values.front(), values.back()};
+    };
+    const double ronin_median = median(ronin_samples);
+    const double llama_median = median(llama_samples);
+    const auto ronin_bounds = bounds(ronin_samples);
+    const auto llama_bounds = bounds(llama_samples);
+    const double ronin_tokens_per_second =
+        static_cast<double>(benchmark_tokens) / ronin_median;
+    const double llama_tokens_per_second =
+        static_cast<double>(benchmark_tokens) / llama_median;
     std::cout << std::fixed << std::setprecision(4)
-              << "decode_benchmark_tokens=" << benchmark_tokens << '\n'
-              << "ronin_decode_benchmark_seconds=" << ronin_bench_seconds << '\n'
-              << "llama_decode_benchmark_seconds=" << llama_bench_seconds << '\n'
-              << "ronin_decode_tokens_per_second=" << ronin_tokens_per_second << '\n'
-              << "llama_decode_tokens_per_second=" << llama_tokens_per_second << '\n'
-              << "ronin_over_llama_decode_speedup="
+              << "benchmark_trials=" << benchmark_trials << '\n'
+              << "benchmark_repeats_per_trial=" << benchmark_repeats_per_trial << '\n'
+              << "benchmark_tokens_per_trial=" << benchmark_tokens << '\n'
+              << "ronin_median_seconds=" << ronin_median << '\n'
+              << "ronin_min_seconds=" << ronin_bounds.first << '\n'
+              << "ronin_max_seconds=" << ronin_bounds.second << '\n'
+              << "llama_median_seconds=" << llama_median << '\n'
+              << "llama_min_seconds=" << llama_bounds.first << '\n'
+              << "llama_max_seconds=" << llama_bounds.second << '\n'
+              << "ronin_teacher_forced_tokens_per_second=" << ronin_tokens_per_second << '\n'
+              << "llama_teacher_forced_tokens_per_second=" << llama_tokens_per_second << '\n'
+              << "ronin_over_llama_speedup="
               << (llama_tokens_per_second > 0.0
                     ? ronin_tokens_per_second / llama_tokens_per_second : 0.0)
               << '\n'
