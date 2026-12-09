@@ -123,7 +123,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .runtime/llama.cpp
-          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ env.LLAMA_BUILD_PROFILE }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
+          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ env.LLAMA_BUILD_PROFILE }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}-${{ steps.toolchain.outputs.cpu_model }}-${{ steps.toolchain.outputs.isa_hash }}
 
       - name: Run all pinned models serially on the same CPU runner
         env:
