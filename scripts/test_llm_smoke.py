@@ -1,6 +1,6 @@
 import unittest
 
-from scripts.run_llm_smoke import extract_response, parse_rate
+from scripts.run_llm_smoke import extract_response, parse_rate, sanitize_model_output
 
 
 class TimingParserTests(unittest.TestCase):
@@ -24,6 +24,14 @@ class TimingParserTests(unittest.TestCase):
         prompt = "Solve 1+1"
         raw = "Loading model...\n> " + prompt + "\n2\n[ Prompt: 20.0 t/s | Generation: 10.0 t/s ]\n\nExiting...\n"
         self.assertEqual(extract_response(raw, prompt), "2")
+
+    def test_bracketed_reasoning_is_removed(self):
+        raw = "visible answer\\n[Start thinking]private trace"
+        self.assertEqual(sanitize_model_output(raw), "visible answer\\n")
+
+    def test_standard_reasoning_is_removed(self):
+        raw = "visible answer\\n<think>private trace</think> hidden"
+        self.assertEqual(sanitize_model_output(raw), "visible answer\\n")
 
     def test_missing_rate_is_null(self):
         self.assertIsNone(parse_rate("no timing metrics emitted", "eval time"))
