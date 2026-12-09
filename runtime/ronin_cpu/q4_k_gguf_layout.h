@@ -20,7 +20,8 @@ constexpr std::uint32_t kGgmlTypeQ4K = 12;
 template <typename Block>
 bool pack_q4k_tensor_view_block_major(const TensorView& tensor,
                                       std::vector<Block>& destination,
-                                      std::string* error = nullptr) {
+                                      std::string* error = nullptr,
+                                      int tile_rows = 0) {
     auto fail = [&](const char* message) {
         if (error) *error = message;
         return false;
@@ -54,10 +55,14 @@ bool pack_q4k_tensor_view_block_major(const TensorView& tensor,
     if (tensor.bytes != expected_bytes)
         return fail("Q4_K tensor byte count does not match dimensions");
 
-    if (!pack_q4k_bytes_to_block_major<Block>(
-            tensor.data, tensor.bytes, static_cast<int>(rows),
-            static_cast<int>(blocks), destination))
-        return fail("Q4_K tensor payload packing failed");
+    const bool packed = tile_rows == 0
+        ? pack_q4k_bytes_to_block_major<Block>(
+              tensor.data, tensor.bytes, static_cast<int>(rows),
+              static_cast<int>(blocks), destination)
+        : pack_q4k_bytes_to_block_major_tiled<Block>(
+              tensor.data, tensor.bytes, static_cast<int>(rows),
+              static_cast<int>(blocks), tile_rows, destination);
+    if (!packed) return fail("Q4_K tensor payload packing failed");
     if (error) error->clear();
     return true;
 }
