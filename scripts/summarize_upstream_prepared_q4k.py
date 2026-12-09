@@ -140,7 +140,8 @@ outputs_identical = len(common) == len(baseline_responses) == len(prepared_respo
 ttft_ok = ttft_ratio is None or ttft_ratio <= 1.10
 startup_ok = startup_delta is None or startup_delta <= 2.0
 rss_ok = rss_delta is None or rss_delta <= 512.0
-accepted = decode_speedup >= 1.02 and prefill_speedup >= 0.98 and outputs_identical and ttft_ok and startup_ok and rss_ok
+resources_available = all(value is not None for value in (baseline_ttft, prepared_ttft, baseline_startup, prepared_startup, baseline_rss, prepared_rss))
+accepted = decode_speedup >= 1.02 and prefill_speedup >= 0.98 and outputs_identical and prep_summary is not None and resources_available and ttft_ok and startup_ok and rss_ok
 status = "short_gate_passed" if accepted else (
     "correctness_divergence" if mismatched or not outputs_identical else "no_win_or_resource_regression"
 )
@@ -171,6 +172,7 @@ summary = {
     "server_startup_delta_seconds": startup_delta,
     "peak_rss_delta_mb": rss_delta,
     "prepared_metadata": prep_summary,
+    "resources_available": resources_available,
     "short_gate_passed": accepted,
     "merge_eligible": False,
     "next_gate": "A short-gate win still requires the complete 50-prompt holdout and at least three independent runner executions before merge.",
