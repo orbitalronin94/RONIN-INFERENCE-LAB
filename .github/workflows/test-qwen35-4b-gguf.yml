@@ -10,6 +10,10 @@ on:
       - "runtime/ronin_cpu/qwen35_q4k_projection.cpp"
       - "runtime/ronin_cpu/qwen35_q4k_projection.h"
       - "runtime/ronin_cpu/qwen35_q4k_projection_test.cpp"
+      - "runtime/ronin_cpu/qwen35_ffn.cpp"
+      - "runtime/ronin_cpu/qwen35_ffn.h"
+      - "runtime/ronin_cpu/qwen35_ops.cpp"
+      - "runtime/ronin_cpu/qwen35_ops.h"
       - "runtime/ronin_cpu/gguf_reader.cpp"
       - "runtime/ronin_cpu/gguf_reader.h"
       - ".github/workflows/test-qwen35-4b-gguf.yml"
@@ -23,6 +27,10 @@ on:
       - "runtime/ronin_cpu/qwen35_q4k_projection.cpp"
       - "runtime/ronin_cpu/qwen35_q4k_projection.h"
       - "runtime/ronin_cpu/qwen35_q4k_projection_test.cpp"
+      - "runtime/ronin_cpu/qwen35_ffn.cpp"
+      - "runtime/ronin_cpu/qwen35_ffn.h"
+      - "runtime/ronin_cpu/qwen35_ops.cpp"
+      - "runtime/ronin_cpu/qwen35_ops.h"
       - "runtime/ronin_cpu/gguf_reader.cpp"
       - "runtime/ronin_cpu/gguf_reader.h"
       - ".github/workflows/test-qwen35-4b-gguf.yml"
@@ -93,7 +101,7 @@ jobs:
             source/runtime/ronin_cpu/gguf_reader.cpp \
             -o "$RUNNER_TEMP/qwen35-gguf-inspect"
 
-      - name: Compile zero-copy Qwen3.5 model loader and projection
+      - name: Compile zero-copy loader, Q4_K projection and FFN subgraph
         run: |
           set -euo pipefail
           c++ -O2 -std=c++17 -Wall -Wextra -Werror \
@@ -101,6 +109,8 @@ jobs:
             source/runtime/ronin_cpu/qwen35_load_smoke.cpp \
             source/runtime/ronin_cpu/qwen35_model.cpp \
             source/runtime/ronin_cpu/qwen35_q4k_projection.cpp \
+            source/runtime/ronin_cpu/qwen35_ffn.cpp \
+            source/runtime/ronin_cpu/qwen35_ops.cpp \
             source/runtime/ronin_cpu/gguf_reader.cpp \
             -o "$RUNNER_TEMP/qwen35-load-smoke"
 
@@ -115,7 +125,7 @@ jobs:
           "$RUNNER_TEMP/qwen35-q4k-projection-test" | tee artifacts/qwen35-q4k-projection-test.txt
           grep -q '^q4k_scalar_avx2_parity=PASS$' artifacts/qwen35-q4k-projection-test.txt
 
-      - name: Validate real Qwen3.5-4B architecture, loader and projection
+      - name: Validate real Qwen3.5-4B architecture, loader, projection and FFN
         run: |
           set -euo pipefail
           lscpu | tee artifacts/runner-cpu.txt
@@ -132,6 +142,8 @@ jobs:
           grep -q '^qwen35_zero_copy_model_load=PASS$' artifacts/qwen35-4b-load-smoke.txt
           grep -q '^real_q4k_scalar_auto_parity=PASS$' artifacts/qwen35-4b-load-smoke.txt
           grep -q '^real_q4k_projection=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^real_qwen35_ffn_scalar_auto_parity=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^real_qwen35_ffn=PASS$' artifacts/qwen35-4b-load-smoke.txt
 
       - uses: actions/upload-artifact@v4
         with:
