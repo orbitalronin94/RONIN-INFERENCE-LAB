@@ -2,6 +2,7 @@
 #include "qwen35_ffn.h"
 #include "qwen35_recurrent_layer.h"
 #include "qwen35_attention_layer.h"
+#include "qwen35_session.h"
 #include "qwen35_q4k_projection.h"
 
 #include <algorithm>
@@ -391,6 +392,33 @@ int main(int argc, char** argv) {
               << "real_qwen35_full_attention_repetitions=" << attention_repetitions << '\n'
               << "real_qwen35_full_attention_kv_cache=PASS\n"
               << "real_qwen35_full_attention=PASS\n";
+
+    ronin::qwen35::Qwen35Session full_session;
+    std::vector<float> full_logits;
+    const auto full_start = std::chrono::steady_clock::now();
+    if (!full_session.forward_token(model, 1, full_logits, 16, false, &error)) {
+        std::cerr << "full 32-layer Qwen3.5 token execution failed: " << error << '\n';
+        return 40;
+    }
+    const double full_token_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - full_start).count();
+    if (full_session.tokens_seen() != 1 || full_logits.size() != 248320) {
+        std::cerr << "full Qwen3.5 token output dimensions are invalid\n";
+        return 41;
+    }
+    const auto best_logit = std::max_element(full_logits.begin(), full_logits.end());
+    const std::size_t best_token = static_cast<std::size_t>(
+        std::distance(full_logits.begin(), best_logit));
+    double logits_checksum = 0.0;
+    for (std::size_t i = 0; i < full_logits.size(); ++i)
+        logits_checksum += static_cast<double>(full_logits[i]) *
+                           (1.0 + static_cast<double>(i % 17) * 0.0001);
+    std::cout << "qwen35_full_32_layer_logits=" << full_logits.size() << '\n'
+              << "qwen35_full_32_layer_argmax=" << best_token << '\n'
+              << "qwen35_full_32_layer_checksum=" << logits_checksum << '\n'
+              << std::fixed << std::setprecision(3)
+              << "qwen35_full_32_layer_single_token_ms=" << full_token_ms << '\n'
+              << "qwen35_full_32_layer_token_execution=PASS\n";
 
     std::cout << "tensor_inventory_begin\n";
     for (const auto& descriptor : model.gguf_file().tensors) {
