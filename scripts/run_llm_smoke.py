@@ -203,7 +203,7 @@ def main():
     wall_values = [r["wall_seconds"] for r in outputs if r["exit_code"] == 0]
     summary = {
         "schema_version": 1,
-        "status": "completed" if all(r["exit_code"] == 0 for r in outputs) else "partial",
+        "status": "completed" if all(r["exit_code"] == 0 and bool(r["response_text"].strip()) for r in outputs) else "partial",
         "run_type": manifest["run_type"],
         "model_sha256": manifest["model_sha256"],
         "threads": args.threads,
@@ -232,7 +232,7 @@ def main():
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
     if summary["status"] != "completed":
-        raise SystemExit(1)
+        raise SystemExit("inference failed or produced no user-facing answer for one or more prompts")
 
 if __name__ == "__main__":
     main()
