@@ -47,6 +47,7 @@ jobs:
         env:
           SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+          CPU_CACHE_KEY: ${{ steps.toolchain.outputs.cpu_key }}
         run: |
           curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/source.tar.gz"
           tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
@@ -69,16 +70,21 @@ jobs:
           free -h | tee artifacts/full-model/memory.txt
           compiler="$(c++ -dumpfullversion -dumpversion)"
           cmake_version="$(cmake --version | head -n1 | tr ' ' '-')"
+          cpu_model="$(lscpu | awk -F: '/Model name:/ {sub(/^[ 	]+/, "", $2); print $2; exit}')"
+          cpu_model_key="$(printf '%s' "$cpu_model" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-')"
+          cpu_flags_hash="$(grep -m1 '^flags' /proc/cpuinfo | cut -d: -f2- | tr ' ' '\n' | sed '/^$/d' | sort -u | tr '\n' ' ' | sha256sum | cut -c1-12)"
+          cpu_key="${cpu_model_key}-${cpu_flags_hash}"
           echo "compiler=$compiler" >> "$GITHUB_OUTPUT"
           echo "cmake=$cmake_version" >> "$GITHUB_OUTPUT"
-          printf 'compiler=%s\ncmake=%s\n' "$compiler" "$cmake_version" > artifacts/full-model/toolchain.txt
+          echo "cpu_key=$cpu_key" >> "$GITHUB_OUTPUT"
+          printf 'compiler=%s\ncmake=%s\ncpu_model=%s\ncpu_flags_hash=%s\ncpu_key=%s\n' "$compiler" "$cmake_version" "$cpu_model" "$cpu_flags_hash" "$cpu_key" > artifacts/full-model/toolchain.txt
 
       - name: Restore frozen llama.cpp source and build
         id: llama-build-cache
         uses: actions/cache/restore@v4
         with:
           path: .runtime/llama.cpp
-          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
+          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}-${{ steps.toolchain.outputs.cpu_key }}
 
       - name: Fetch pinned llama.cpp only on cache miss
         run: |
