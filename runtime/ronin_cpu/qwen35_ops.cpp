@@ -1,6 +1,7 @@
 #include "qwen35_ops.h"
 
 #include <cmath>
+#include <cstdint>
 
 namespace ronin::qwen35 {
 
@@ -23,7 +24,11 @@ bool rms_norm_f32(const float* input, const float* weight, float* output,
 bool swiglu_f32(const float* gate, const float* up, float* output,
                 std::size_t width) noexcept {
     if (!gate || !up || !output || width == 0) return false;
-    for (std::size_t i = 0; i < width; ++i) {
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(static)
+#endif
+    for (std::int64_t index = 0; index < static_cast<std::int64_t>(width); ++index) {
+        const std::size_t i = static_cast<std::size_t>(index);
         const float x = gate[i];
         // Numerically stable SiLU(x) = x * sigmoid(x).
         const float silu = x >= 0.0f
@@ -43,7 +48,12 @@ bool causal_depthwise_conv1d_step_f32(
         (kernel_size > 1 && !history)) return false;
 
     const std::size_t history_width = kernel_size - 1;
-    for (std::size_t channel = 0; channel < channels; ++channel) {
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(static)
+#endif
+    for (std::int64_t channel_index = 0;
+         channel_index < static_cast<std::int64_t>(channels); ++channel_index) {
+        const std::size_t channel = static_cast<std::size_t>(channel_index);
         const float* w = weights + channel * kernel_size;
         float* h = history_width ? history + channel * history_width : nullptr;
         float sum = 0.0f;
@@ -82,7 +92,12 @@ bool gated_delta_net_step_f32(
             return false;
     }
 
-    for (std::size_t head = 0; head < value_heads; ++head) {
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(static)
+#endif
+    for (std::int64_t head_index = 0;
+         head_index < static_cast<std::int64_t>(value_heads); ++head_index) {
+        const std::size_t head = static_cast<std::size_t>(head_index);
         const float decay = std::exp(gate_log_decay[head]);
         const float* q = query + head * key_dim;
         const float* k = key + head * key_dim;
