@@ -32,7 +32,7 @@ The three-runner kernel tournament and its independent repeat show that the V7 f
 - First tournament: 1.062×–1.078×, median 1.074×.
 - Independent repeat: 1.051×–1.083×, median 1.054×.
 - All six runner executions passed checksum parity.
-- Preparation cost: approximately 3.1–5.4 ms; prepared representation adds 262,144 bytes (+2.78%) for the tested tensor.
+- Preparation cost: approximately 3.1–5.4 ms. Memory correction: the full prepared sidecar is 9,699,328 bytes in addition to the 9,437,184-byte mapped tensor; +262,144 was only the difference between representation sizes, not incremental memory. A scale-only 16-byte/block sidecar is estimated at 1,048,576 bytes and must be benchmarked.
 
 This is sufficient to justify a carefully isolated full-model experiment, **not** to merge the kernel. The V7 benchmark uses a prepared sidecar layout; the upstream dot ABI receives row pointers and does not itself provide tensor ownership/lifetime. A cache cannot be added casually. Any integration must prove bounded memory, safe invalidation on model unload, correct behavior with mmap and non-AVX2 fallback, and a net Qwen3.5 speed increase after cold-start/preparation costs.
 
@@ -80,3 +80,5 @@ Full raw results and runner metadata: [UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-1
 ## Third synthetic repeat and random-block correctness check
 
 [Run 48417847204](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48417847204) added an independent 10,000-random-block reference test and passed it on all three runners. The synthetic projection A/B again favored V7: EPYC 7763 1.073×, EPYC 7763 1.069× and EPYC 9V74 1.095× (median 1.073×). All checksums matched. This confirms only the synthetic workload. It does not override the real-GGUF parity blocker above.
+
+The corrected real-weight run [48420237579](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48420237579) allocates a 13,639,680-byte full sidecar per tested tensor, in addition to the 13,271,040-byte mapped source. The earlier +368,640-byte difference was not the actual incremental allocation. A 16-byte/block scale-only sidecar is estimated at 1,474,560 bytes per tensor and is the next optimization to benchmark.
