@@ -97,6 +97,12 @@ jobs:
           chmod +x .runtime/bin/llama-cli .runtime/bin/llama-bench
           test -x .runtime/bin/llama-cli
           test -x .runtime/bin/llama-bench
+          ldd .runtime/bin/llama-cli | tee artifacts/llm-smoke/llama-cli-ldd.txt
+          ldd .runtime/bin/llama-bench | tee artifacts/llm-smoke/llama-bench-ldd.txt
+          ! grep -q "not found" artifacts/llm-smoke/llama-cli-ldd.txt
+          ! grep -q "not found" artifacts/llm-smoke/llama-bench-ldd.txt
+          .runtime/bin/llama-cli --version
+          .runtime/bin/llama-bench --help >/dev/null
       - name: Record engine version
         run: |
           set -o pipefail
