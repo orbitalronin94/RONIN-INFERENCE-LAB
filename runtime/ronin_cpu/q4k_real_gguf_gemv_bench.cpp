@@ -196,6 +196,7 @@ int main(int argc, char** argv) {
     // block-major layout. Do not materialize an intermediate row-major copy.
     std::vector<BlockQ4K> weights;
     std::array<double, kRepetitions> pack_samples{};
+    double first_pack_ms = 0.0;
     for (int rep = 0; rep < kRepetitions; ++rep) {
         std::vector<BlockQ4K> packed;
         const auto pack_start = std::chrono::steady_clock::now();
@@ -205,11 +206,13 @@ int main(int argc, char** argv) {
             return 16;
         }
         pack_samples[rep] = elapsed_ms(pack_start);
-        if (rep == 0) weights = std::move(packed);
+        if (rep == 0) {
+            first_pack_ms = pack_samples[rep];
+            weights = std::move(packed);
+        }
     }
     std::sort(pack_samples.begin(), pack_samples.end());
 
-    const std::size_t count = static_cast<std::size_t>(rows) * blocks;
     if (weights.size() != count) {
         std::cerr << "direct mmap pack returned unexpected block count\n";
         return 16;
@@ -219,8 +222,7 @@ int main(int argc, char** argv) {
     for (std::size_t i = 0; i < count; ++i)
         prepare_q4k_block(weights[i], prepared[i]);
     const double scale_prepare_ms = elapsed_ms(cold_prepare_start);
-    const double cold_pack_plus_scale_ms =
-        pack_samples[kRepetitions / 2] + scale_prepare_ms;
+    const double cold_pack_plus_scale_ms = first_pack_ms + scale_prepare_ms;
 
     std::array<double, kRepetitions> scale_prepare_samples{};
     for (int rep = 0; rep < kRepetitions; ++rep) {
@@ -281,15 +283,18 @@ int main(int argc, char** argv) {
     getrusage(RUSAGE_SELF, &usage);
 
     std::cout << "tensor,rows,K,blocks_per_row,source_bytes,packed_bytes,prepared_bytes,"
-                 "direct_mmap_pack_median_ms,direct_mmap_pack_p90_ms,"
-                 "scale_prepare_median_ms,cold_pack_plus_scale_ms,peak_rss_kb,repetitions\n";
+                 "direct_mmap_pack_first_ms,direct_mmap_pack_median_ms,direct_mmap_pack_p90_ms,"
+                 "scale_prepare_first_ms,scale_prepare_median_ms,cold_pack_plus_scale_ms,"
+                 "peak_rss_kb,repetitions\n";
     std::cout << '"' << tensor_name << '"' << ',' << rows << ',' << k << ','
               << blocks << ',' << view->bytes << ','
               << weights.size() * sizeof(BlockQ4K) << ','
               << prepared.size() * sizeof(BlockQ4KPrepared) << ','
               << std::fixed << std::setprecision(4)
+              << first_pack_ms << ','
               << pack_samples[kRepetitions / 2] << ','
               << pack_samples[(9 * kRepetitions + 9) / 10 - 1] << ','
+              << scale_prepare_ms << ','
               << scale_prepare_samples[kRepetitions / 2] << ','
               << cold_pack_plus_scale_ms << ',' << usage.ru_maxrss << ','
               << kRepetitions << '\n';
