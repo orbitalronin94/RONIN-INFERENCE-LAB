@@ -25,7 +25,7 @@ bool swiglu_f32(const float* gate, const float* up, float* output,
                 std::size_t width) noexcept {
     if (!gate || !up || !output || width == 0) return false;
 #if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) if(width >= 32768)
 #endif
     for (std::int64_t index = 0; index < static_cast<std::int64_t>(width); ++index) {
         const std::size_t i = static_cast<std::size_t>(index);
@@ -49,7 +49,7 @@ bool causal_depthwise_conv1d_step_f32(
 
     const std::size_t history_width = kernel_size - 1;
 #if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) if(channels >= 32768)
 #endif
     for (std::int64_t channel_index = 0;
          channel_index < static_cast<std::int64_t>(channels); ++channel_index) {
