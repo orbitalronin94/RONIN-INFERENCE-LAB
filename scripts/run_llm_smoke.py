@@ -53,8 +53,8 @@ def parse_rate(output, label):
 
 def sanitize_model_output(raw):
     """Drop the entire tail from the first reasoning marker before persistence."""
-    patterns = [r"(?is)\\x5bStart thinking\\x5d", r"(?is)<think>", r"(?is)<[|]thinking[|]>"]
-    positions = [m.start() for pattern in patterns if (m := re.search(pattern, raw))]
+    markers = ["[Start thinking]", "<think>", "<|thinking|>"]
+    positions = [raw.find(marker) for marker in markers if raw.find(marker) >= 0]
     return raw[:min(positions)] if positions else raw
 
 def extract_response(raw, prompt):
