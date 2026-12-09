@@ -23,10 +23,10 @@
 ## Implementation stages
 
 ### R0 — kernel lab
-- Q4_0 block fused-dequant dot-product microkernel with scalar reference and AVX2 path.
-- Correctness tests over deterministic and randomized blocks.
-- Microbenchmark reports ns/block and effective values/s; this is kernel-only, not tokens/s.
-- Add Q4_K block support only after the Q4_0 harness is stable.
+- Q4_0 block fused-dequant dot-product microkernel with scalar reference, AVX2 and runtime-dispatched AVX-512 path.
+- Correctness tests over deterministic and randomized blocks, with CPU feature detection before AVX-512 execution.
+- Microbenchmark reports ns/block and effective values/s for scalar, AVX2 and AVX-512; this is kernel-only, not tokens/s.
+- Add Q4_K block support only after the Q4_0 harness is stable; Q4_K is the priority because the admitted GGUF models use Q4_K_M.
 
 ### R1 — GGUF reader and operator graph
 - Minimal safe GGUF metadata/tensor reader; reject unsupported tensor types explicitly.
@@ -54,6 +54,6 @@ No claim that RoninCPU is faster until end-to-end decode tokens/s and TTFT impro
 
 ## First implementation
 
-The controlled three-repeat hosted-runner measurement is recorded in [`RONIN_CPU_KERNEL_BASELINE.md`](RONIN_CPU_KERNEL_BASELINE.md): AVX2 reached 5.61 ns/block vs 14.19 ns/block scalar (2.53× median kernel speedup, matching checksums). This is a hot-cache synthetic Q4_0 microbenchmark, not an end-to-end inference speedup.
+The controlled three-repeat hosted-runner measurement is recorded in [RONIN_CPU_KERNEL_BASELINE.md](RONIN_CPU_KERNEL_BASELINE.md): AVX2 reached 5.61 ns/block vs 14.19 ns/block scalar (2.53× median kernel speedup, matching checksums). A runtime-dispatched AVX-512 variant has now been added and is awaiting CI parity/performance measurement. The current hosted runner exposes AVX-512F/BW and FMA, so it is a useful target for the next measurement. This remains a hot-cache synthetic Q4_0 microbenchmark, not an end-to-end inference speedup.
 
 `runtime/ronin_cpu/q4_0_gemv.cpp` is an isolated kernel experiment. It is not yet a GGUF loader, transformer runtime, or a replacement for llama.cpp.

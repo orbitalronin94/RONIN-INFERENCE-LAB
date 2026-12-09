@@ -78,7 +78,7 @@ Statuses start as NOT STARTED unless linked evidence proves otherwise.
 **Exit gate:** contributors can run validation; contracts have negative tests; behavioral changes cannot land without acceptance criteria.
 
 ### CP-01 — Reproducible inference benchmark
-**Deliverables:** engine/model matrix (current 2.6B–4B peers), pinned model manifests, text/image holdouts, evaluator, runner hardware capture, immutable JSON results and artifacts. RoninCPU experimental kernel lab is tracked in `docs/RONIN_CPU_RUNTIME.md`.  
+**Deliverables:** engine/model matrix (current 2.6B–15B models, including a separate sparse-MoE stress subgroup), pinned model manifests, text/image holdouts, evaluator, runner hardware capture, immutable JSON results and artifacts. RoninCPU experimental kernel lab is tracked in `docs/RONIN_CPU_RUNTIME.md`.  
 **Exit gate:** at least one real hosted-runner measurement per admitted model; three repetitions for promoted speed results; median/p90; prefill/decode/TTFT/total latency and peak RSS separated; quality floor before balanced ranking; raw outputs and evaluator evidence retained. RoninCPU is promoted only after end-to-end parity and speed wins against pinned llama.cpp.
 
 ### CP-02 — Web research toolchain

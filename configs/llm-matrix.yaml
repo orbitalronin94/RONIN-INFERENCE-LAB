@@ -55,6 +55,7 @@ engines:
 
 threads: [1, 2, 4]
 contexts: [2048, 4096, 8192]
+benchmark_context_size: 2048
 kv_cache: [f16, q8_0, q4_0]
 quantizations: [Q8_0, Q6_K, Q5_K_M, Q4_K_M, IQ4_XS, IQ3_S, Q2_K]
 repetitions: 3
@@ -149,6 +150,21 @@ models:
     license: fair-noncommercial-research-license
     enabled: false
     notes: "Released 2026-11-30; gated files and non-commercial research license. Do not use for commercial deployment."
+
+  - id: minicpm5-15b-a2.5b-instruct
+    parameters: 15B-total-2.5B-active
+    q4_file_size_gb: 9.12
+    architecture: moe-transformer
+    repo: openbmb/MiniCPM5-15B-A2.5B-GGUF
+    file: MiniCPM5-15B-A2.5B-Q4_K_M.gguf
+    tier: large-stress
+    purpose: larger-capacity-moe-cpu-scaling-test
+    revision: 9f0e57b2c67d789c4d746ea10090653fa37886c9
+    sha256: compute-and-record-per-artifact
+    quantization: Q4_K_M
+    license: apache-2.0
+    enabled: true
+    notes: "Official OpenBMB GGUF; llama.cpp MiniCPM5 MoE support merged 2026-11-29, before pinned engine commit. Q4_K_M is 9.12 GB decimal (8.49 GiB); fixed 2048-token context on 16 GB runners. Score as MoE subgroup; active parameters do not estimate resident weight memory."
 admission:
   require_immutable_revision: true
   require_sha256: true

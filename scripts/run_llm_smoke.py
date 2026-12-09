@@ -23,8 +23,18 @@ def sha256(path):
 def run(cmd, timeout):
     started = time.perf_counter()
     p = subprocess.run(cmd, text=True, stdout=subprocess.PIPE,
-                       stderr=subprocess.STDOUT, timeout=timeout)
+                       stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                       timeout=timeout)
     return p.returncode, p.stdout, time.perf_counter() - started
+
+
+def run_cli(cmd, timeout):
+    """Keep generated text separate from runtime diagnostics."""
+    started = time.perf_counter()
+    p = subprocess.run(cmd, text=True, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                       timeout=timeout)
+    return p.returncode, p.stdout, p.stderr, time.perf_counter() - started
 
 def parse_rate(output, label):
     """Read llama.cpp diagnostic timings or the compact --simple-io summary."""
@@ -80,6 +90,7 @@ def main():
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--max-items", type=int, default=0, help="0 runs the complete holdout")
     ap.add_argument("--max-new-tokens", type=int, default=96)
+    ap.add_argument("--context-size", type=int, default=2048)
     ap.add_argument("--output", default="artifacts/llm-smoke")
     args = ap.parse_args()
 
@@ -125,6 +136,7 @@ def main():
         "model_sha256": sha256(model),
         "items": [r["id"] for r in selected],
         "max_new_tokens": args.max_new_tokens,
+        "context_size": args.context_size,
         "temperature": 0,
         "seed": 424242,
     }
@@ -158,21 +170,25 @@ def main():
             + row["prompt"]
         )
         cmd = [args.llama_cli, "-m", str(model), "-p", prompt,
-               "-n", str(args.max_new_tokens), "-t", str(args.threads),
+               "-n", str(args.max_new_tokens), "-c", str(args.context_size),
+               "-t", str(args.threads),
                "--temp", "0", "--seed", "424242",
-               "--no-display-prompt", "--simple-io", "--conversation", "--single-turn"]
-        cmd.extend(["--reasoning", "off", "--reasoning-budget", "0"])
-        code, raw, elapsed = run(cmd, timeout=900)
+               "--no-display-prompt", "--simple-io"]
+        # The pinned llama.cpp CLI supports -st; avoid legacy conversation
+        # and reasoning switches that are absent from this pinned revision.
+        cmd.append("-st")
+        code, raw, diagnostics, elapsed = run_cli(cmd, timeout=900)
         safe_raw = sanitize_model_output(raw)
         response_text = extract_response(safe_raw, prompt)
         (out / f"{row['id']}.sanitized.txt").write_text(safe_raw[-12000:], encoding="utf-8")
+        (out / f"{row['id']}.stderr.txt").write_text(diagnostics[-12000:], encoding="utf-8")
         outputs.append({
             "id": row["id"], "category": row["category"],
             "prompt": row["prompt"], "output": safe_raw[-12000:],
             "response_text": response_text,
             "exit_code": code, "wall_seconds": elapsed,
-            "prefill_tokens_per_second": parse_rate(raw, "prompt eval time"),
-            "decode_tokens_per_second": parse_rate(raw, "eval time"),
+            "prefill_tokens_per_second": parse_rate(raw + "\n" + diagnostics, "prompt eval time"),
+            "decode_tokens_per_second": parse_rate(raw + "\n" + diagnostics, "eval time"),
             "reference": row["reference"],
             "rubric": row["rubric"],
             "evaluation_status": "awaiting_blind_or_human_scoring" if response_text.strip() else "invalid_empty_or_reasoning_only",
