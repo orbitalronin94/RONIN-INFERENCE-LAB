@@ -182,7 +182,7 @@ int main() {
             const double speedup = individual_ns / shared_ns;
             std::cout << ws.tier << "," << ws.target_bytes << "," << dataset_bytes
                       << "," << rows << "," << ws.k << "," << blocks << ","
-                      << bank_count << "," << std::fixed << std::setprecision(3)
+                      << bank_count << "," << individual_passes << "," << std::fixed << std::setprecision(3)
                       << individual_ns << "," << shared_ns << "," << speedup
                       << "," << individual_checksum << "," << shared_checksum << "\n";
             sink += individual_checksum + shared_checksum;
