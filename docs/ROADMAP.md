@@ -216,11 +216,10 @@ El lector GGUF, el registro de modelos y la sesión Qwen3.5 nativos siguen siend
 - **Salida:** tres ejecuciones upstream limpias y repetibles con artefactos JSON/CSV en bruto. Los baselines antiguos de llama.cpp son referencia histórica, no sustituyen esta nueva medición pareada.
 
 **M3 — Integrar un único delta Ronin**
-- Primer candidato: helper AVX-512 VNNI mínimo para Q4_K × Q8_K dentro de la operación x86 upstream `ggml_vec_dot_q4_K_q8_K`; el GEMV full-row preparado queda como segunda hipótesis.
-- Inspeccionar qué operación GGML CPU selecciona upstream realmente para ese tensor, forma e ISA.
-- Implementar el candidato detrás del límite de operación/dispatch GGML existente; no sustituir el loader, el grafo ni la capa de modelo.
-- Mantener el kernel upstream como control y fallback. Conservar pruebas escalares/oráculo para corrección numérica.
-- Contabilizar preparación de pesos, asignación de caché, bytes adicionales y coste de arranque en frío.
+- Primer candidato para integración: ruta AVX2 V7 full-row con escalas preparadas y caché por tensor. El torneo intercalado de tres runners midió 1,062×–1,102× frente a GGML x86 upstream (mediana 1,078×), con checksums coincidentes. Es evidencia de proyección sintética, no de throughput integral. Preparar cuesta 4,0–5,3 ms y añade 262.144 bytes para el tensor probado. Véase [el informe medido](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md).
+- La implementación Ronin AVX-512 VNNI actual queda rechazada como hipótesis de kernel: fue aproximadamente 2,5× más lenta que upstream x86 en los dos runners compatibles. No activarla mediante dispatch.
+- Mantener intactos el ABI del scheduler upstream, `nrows=1`, `nrc=1`, el kernel AVX2 upstream y el fallback genérico. Añadir V7 detrás de la operación Q4_K existente con caché por tensor acotada y de ciclo de vida seguro; upstream sigue siendo el default/fallback.
+- Usar `.github/workflows/benchmark-q4k-ggml-upstream.yml` para el torneo manual de kernels en tres runners y `.github/workflows/benchmark-upstream-q4k-vnni.yml` solo como diagnóstico/falsación a nivel de modelo completo.
 - **Salida:** mismo contrato de salida y acuerdo tensor/logits dentro de tolerancia explícita; ninguna instrucción ISA no soportada; ninguna copia extra salvo que esté amortizada y medida.
 
 **M4 — A/B pareado de modelo completo**
