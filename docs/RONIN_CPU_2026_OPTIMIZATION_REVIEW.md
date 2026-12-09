@@ -117,3 +117,22 @@ On the same run's Intel Xeon 6975P-C runner (4 logical CPUs), three-repeat hot-c
 - Both paths produced the same checksum. This repeats the direction of the earlier AMD EPYC 7763 result, but remains a small hot-cache benchmark; it is not evidence of a 12.5% end-to-end tokens/s gain.
 
 The four-row kernel remains experimental pending broader working-set tests (L1/L2/LLC/streaming), more independent runner executions, sanitizers and a minimal GGUF/logits-parity integration. No kernel is promoted based on this result alone.
+
+
+### Multi-row working-set matrix across three runners (2026-12-09)
+
+The new benchmark `runtime/ronin_cpu/q4_k_multiblock_gemv_bench.cpp` measures 4/16/64 output rows at 16 KiB, 256 KiB, 8 MiB, 64 MiB and 512 MiB working sets. Small sets are looped until at least 65,536 output blocks have been measured; each case uses one warmup and three timed repetitions, reporting the median. Run **48304689059** completed on three independent 4-vCPU runners: two AMD EPYC 9V74 hosts (32 MiB L3) and one Intel Xeon 6973P-C host (480 MiB L3). Scalar, individual AVX2 and shared-activation paths passed parity with matching checksums in every case.
+
+Speedup is individual-call latency divided by shared-kernel latency; values above 1 are faster:
+
+| Working set | 4 rows | 16 rows | 64 rows |
+|---|---:|---:|---:|
+| 16 KiB (L1-sized) | 1.036–1.074× | 1.066–1.087× | 1.049–1.062× |
+| 256 KiB (L2-sized) | 1.016–1.065× | 1.024–1.073× | 1.036–1.069× |
+| 8 MiB | 0.976–1.064× | 1.026–1.127× | 1.008–1.128× |
+| 64 MiB | 1.055–1.111× | 1.075–1.142× | 1.040–1.072× |
+| 512 MiB | 0.973–1.055× | 1.067–1.228× | 1.053–1.150× |
+
+The 16- and 64-row workloads were faster in all three replicas for all five working sets. The four-row case had small regressions on the Intel Xeon 6973P-C at 8 MiB and 512 MiB. The largest observed gains were with 16/64 rows at 512 MiB. These are kernel microbenchmarks, not model tokens/s.
+
+Cache classification depends on the CPU: 64 MiB fits inside the 480 MiB L3 of the Intel Xeon 6973P-C but exceeds the 32 MiB L3 of the AMD hosts; 512 MiB exceeds all observed L3 sizes. An earlier single-host Xeon 8573C run (260 MiB L3) showed regressions on a 64 MiB LLC-resident set. This discrepancy is why the kernel remains experimental: the results vary by CPU SKU and row count. The benchmark workflow is merged, but no universal speedup or production dispatch policy is claimed.
