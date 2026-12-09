@@ -16,7 +16,7 @@ if "ggml_vec_dot_q4_K_q8_K_vnni" in source:
 if marker not in source:
     raise SystemExit(f"cannot find upstream insertion point: {marker}")
 
-include = "#include <immintrin.h>\n"
+include = "#if defined(__x86_64__) || defined(__i386__)\n#include <immintrin.h>\n#endif\n"
 if include not in source:
     anchor = '#include <stdio.h>  // for GGML_ASSERT\n'
     if anchor not in source:
