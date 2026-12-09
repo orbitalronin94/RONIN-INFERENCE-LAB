@@ -241,7 +241,7 @@ bool recurrent_layer_step_f32(const Qwen35Model& model, std::size_t layer_index,
               << " recurrence_ms=" << recurrence_ms
               << " ssm_norm_gate_ms=" << ssm_norm_gate_ms
               << " ssm_projection_ms=" << ssm_projection_ms
-              << " ffn_ms=" << ffn_ms << '\\n';
+              << " ffn_ms=" << ffn_ms << '\n';
     if (error) error->clear();
     return true;
 }
