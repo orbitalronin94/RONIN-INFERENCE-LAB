@@ -269,3 +269,22 @@ On the VNNI-capable replicas in run **48334863711**, the selected VNNI per-row p
 ### Existing fused Q4_K arithmetic and no-dequantization property
 
 The current Q4_K × Q8_K block dot already avoids a temporary FP32/INT8 weight matrix. It extracts Q4 nibbles from the packed bytes in registers, applies per-group scales during integer accumulation, accumulates the minimum correction separately in an integer accumulator, and applies the global floating-point scales once when producing the final block result. Q8_K activations are consumed directly. This is the kernel-level fused scale/minimum path; a model-layer bias is not part of this block-dot interface and cannot honestly be claimed as fused until an output-projection operator exists.
+
+### Same-host comparison against the optimized upstream GGML Q4_K kernel (2026-12-09)
+
+The first direct upstream comparison exposed a large gap: on a 4096×4096 Q4_K × Q8_K projection, the original RoninCPU block-dot row path was about 2.2–2.9× slower than the pinned GGML AVX2 kernel. The upstream implementation keeps SIMD accumulators live across the full K row and reduces only once; RoninCPU initially reduced after every 256-value block.
+
+A full-row AVX2 implementation closed part of that gap. The next iteration removed a second avoidable cost: RoninCPU's FP16 conversion called `std::ldexp` twice per block, whereas GGML uses a fast conversion path. A table-based FP16 conversion candidate was added and measured on three independent 4-vCPU GitHub runners. All three happened to expose the same AMD EPYC 7763 CPU (32 MiB L3, AVX2, no AVX-512 VNNI); this is three runner replicas, not three CPU families.
+
+| Replica | GGML x86 median | RoninCPU fused row v2 | RoninCPU fused row v3, FP16 table | v3 vs GGML |
+|---|---:|---:|---:|---:|
+| 1 | 0.5355 ms | 1.2015 ms | **0.8281 ms** | 1.546× slower |
+| 2 | 0.5335 ms | 1.2047 ms | **0.8287 ms** | 1.553× slower |
+| 3 | 0.5394 ms | 1.1995 ms | **0.8286 ms** | 1.536× slower |
+| Mean | 0.5361 ms | 1.2019 ms | **0.8285 ms** | 1.545× slower |
+
+The FP16-table candidate reduced the fused-row v2 median by **30.9–31.2%** on all three replicas, with identical output checksums and parity against GGML's generic arithmetic oracle. It is also about 49% faster than the original RoninCPU block-dot row path in this test. This is a substantial kernel improvement, but **GGML still wins by about 1.54×**. No model-level or tokens/s claim follows from this synthetic projection.
+
+The table conversion was subsequently moved from a function-local static into global immutable storage with an inline accessor, to remove per-call static-initialization guard overhead. An exhaustive 65,536-value FP16 parity check was added. That revised implementation is awaiting its own three-runner comparison; the numbers above refer to the earlier measured table candidate and must not be attributed to the newer version until its workflow finishes.
+
+The fused-row work remains an experimental branch/PR, not a production operator. Next high-value work is to copy the upstream scale-shuffle strategy more closely, test a four-row full-K fused kernel that shares Q8_K activation loads, and benchmark real GGUF layer tensors. Preserve the pinned GGML kernel as the reference and do not promote a candidate merely because it beats RoninCPU's previous version.
