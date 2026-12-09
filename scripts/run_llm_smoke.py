@@ -142,7 +142,7 @@ def main():
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
-    bench_cmd = [args.llama_bench, "-m", str(model), "-p", "512", "-n", "128",
+    bench_cmd = [args.llama_bench, "-m", str(model), "-ngl", "0", "-p", "512", "-n", "128",
                  "-t", str(args.threads), "-r", "3", "-o", "json"]
     code, bench_output, bench_seconds = run(bench_cmd, timeout=3600)
     (out / "llama-bench.raw.txt").write_text(bench_output, encoding="utf-8")
@@ -169,7 +169,7 @@ def main():
             "ni pasos privados; ofrece solo una justificación breve y verificable. No inventes datos.\n\n"
             + row["prompt"]
         )
-        cmd = [args.llama_cli, "-m", str(model), "-p", prompt,
+        cmd = [args.llama_cli, "-m", str(model), "-ngl", "0", "-p", prompt,
                "-n", str(args.max_new_tokens), "-c", str(args.context_size),
                "-t", str(args.threads),
                "--temp", "0", "--seed", "424242",
