@@ -271,38 +271,55 @@ bool benchmark_tensor(const ronin::gguf::TensorView& view,
     std::vector<double> upstream_samples, v7_samples, v8_samples;
     upstream_samples.reserve(kRepetitions);
     v7_samples.reserve(kRepetitions);
+    v8_samples.reserve(kRepetitions);
     for (int rep = 0; rep < kRepetitions; ++rep) {
-        const bool upstream_first = (rep % 2) == 0;
-        for (int order = 0; order < 2; ++order) {
-            const bool do_upstream = order == 0 ? upstream_first : !upstream_first;
+        const int first = rep % 3;
+        for (int order = 0; order < 3; ++order) {
+            const int variant = (first + order) % 3;
             const auto start = std::chrono::steady_clock::now();
-            if (do_upstream)
+            if (variant == 0)
                 run_upstream(original, activations.data(), rows, blocks, k, upstream);
-            else
+            else if (variant == 1)
                 run_v7(prepared.data(), activations.data(), rows, blocks, candidate);
+            else
+                run_v8(original, scale_cache.data(), activations.data(), rows, blocks, candidate_v8);
             const double ms = elapsed_ms(start);
-            (do_upstream ? upstream_samples : v7_samples).push_back(ms);
+            if (variant == 0) upstream_samples.push_back(ms);
+            else if (variant == 1) v7_samples.push_back(ms);
+            else v8_samples.push_back(ms);
         }
     }
 
     const double up_med = percentile(upstream_samples, 0.5);
     const double v7_med = percentile(v7_samples, 0.5);
+    const double v8_med = percentile(v8_samples, 0.5);
     const double up_p90 = percentile(upstream_samples, 0.9);
     const double v7_p90 = percentile(v7_samples, 0.9);
-    const double ratio = up_med / v7_med;
-    const double sidecar_bytes = prepared.size() * sizeof(BlockQ4KPrepared);
-    const double sidecar_over_source = sidecar_bytes / static_cast<double>(view.bytes);
-    const double break_even = ratio > 1.0
+    const double v8_p90 = percentile(v8_samples, 0.9);
+    const double v7_ratio = up_med / v7_med;
+    const double v8_ratio = up_med / v8_med;
+    const double full_sidecar_bytes = prepared.size() * sizeof(BlockQ4KPrepared);
+    const double scale_sidecar_bytes = scale_cache.size() * sizeof(BlockQ4KScaleCache);
+    const double full_sidecar_over_source = full_sidecar_bytes / static_cast<double>(view.bytes);
+    const double scale_sidecar_over_source = scale_sidecar_bytes / static_cast<double>(view.bytes);
+    const double v7_break_even = v7_ratio > 1.0
         ? prepare_ms / (up_med - v7_med) : 0.0;
+    const double v8_break_even = v8_ratio > 1.0
+        ? scale_prepare_ms / (up_med - v8_med) : 0.0;
 
     std::cout << '"' << info.name << '"' << ','
               << rows << ',' << k << ',' << blocks << ',' << view.bytes << ','
-              << sidecar_bytes << ',' << sidecar_over_source << ',' << std::fixed << std::setprecision(6)
-              << prepare_ms << ',' << up_med << ',' << v7_med << ','
-              << ratio << ',' << up_p90 << ',' << v7_p90 << ','
+              << full_sidecar_bytes << ',' << full_sidecar_over_source << ','
+              << scale_sidecar_bytes << ',' << scale_sidecar_over_source << ','
+              << std::fixed << std::setprecision(6)
+              << prepare_ms << ',' << scale_prepare_ms << ','
+              << up_med << ',' << v7_med << ',' << v8_med << ','
+              << v7_ratio << ',' << v8_ratio << ','
+              << up_p90 << ',' << v7_p90 << ',' << v8_p90 << ','
               << max_abs << ',' << max_rel << ',' << rms_rel << ',' << p99_abs << ','
-              << checksum(upstream) << ',' << checksum(candidate) << ','
-              << break_even << ',' << kRepetitions << "\n";
+              << v8_max_abs << ',' << v8_max_rel << ',' << v8_rms_rel << ',' << v8_p99_abs << ','
+              << checksum(upstream) << ',' << checksum(candidate) << ',' << checksum(candidate_v8) << ','
+              << v7_break_even << ',' << v8_break_even << ',' << kRepetitions << "\\n";
     return true;
 }
 } // namespace
