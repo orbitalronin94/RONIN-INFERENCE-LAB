@@ -92,8 +92,15 @@ jobs:
         with:
           name: ronin-llama-runtime-${{ github.run_id }}
           path: .runtime/bin
+      - name: Restore executable permissions on downloaded runtime
+        run: |
+          chmod +x .runtime/bin/llama-cli .runtime/bin/llama-bench
+          test -x .runtime/bin/llama-cli
+          test -x .runtime/bin/llama-bench
       - name: Record engine version
-        run: .runtime/bin/llama-cli --version | tee artifacts/llm-smoke/engine-version.txt
+        run: |
+          set -o pipefail
+          .runtime/bin/llama-cli --version | tee artifacts/llm-smoke/engine-version.txt
 
       - name: Download pinned matrix model and record SHA-256
         env:
