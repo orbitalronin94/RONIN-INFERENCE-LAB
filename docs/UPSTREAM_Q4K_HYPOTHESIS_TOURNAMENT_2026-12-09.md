@@ -119,6 +119,28 @@ The scale-only V8 kernel stores only the 16 unpacked scale/min bytes per Q4_K bl
 
 The independent 10,000-random-block reference test passed for both V7 and V8 on all three runners in [run 48421841811](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48421841811). This is correctness-only evidence for V8; no V8 real-tensor or speed result exists yet. The next benchmark compares upstream, full-copy V7 and scale-only V8 on the same real Q4_K tensors with interleaved timing.
 
+## V8 scale-only real-GGUF A/B: nine wins, lower memory
+
+The three-runner comparison [run 48422329821](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48422329821) measured upstream, full-copy V7 and scale-only V8 on the same three real Qwen3.5 Q4_K tensors. V8 passed parity and beat upstream in **all nine** tensor/runner comparisons. It stores only the 16 unpacked scale/min bytes per block and reuses the original Q4_K data.
+
+| Runner | Tensor | V7 speedup | V8 speedup | V8 prep | V8 sidecar |
+|---|---|---:|---:|---:|---:|
+| EPYC 9V74 | `blk.20.ffn_down` | 1.148× | **1.121×** | 0.95 ms | 1,474,560 B |
+| EPYC 9V74 | `blk.23.ffn_up` | 1.059× | **1.052×** | 0.93 ms | 1,474,560 B |
+| EPYC 9V74 | `blk.23.ffn_gate` | 1.054× | **1.043×** | 0.85 ms | 1,474,560 B |
+| EPYC 7763 (1) | `blk.20.ffn_down` | 0.940× | **1.095×** | 0.99 ms | 1,474,560 B |
+| EPYC 7763 (1) | `blk.23.ffn_up` | 0.957× | **1.095×** | 0.86 ms | 1,474,560 B |
+| EPYC 7763 (1) | `blk.23.ffn_gate` | 0.961× | **1.074×** | 0.99 ms | 1,474,560 B |
+| EPYC 7763 (2) | `blk.20.ffn_down` | 0.899× | **1.042×** | 1.11 ms | 1,474,560 B |
+| EPYC 7763 (2) | `blk.23.ffn_up` | 0.951× | **1.077×** | 0.81 ms | 1,474,560 B |
+| EPYC 7763 (2) | `blk.23.ffn_gate` | 0.917× | **1.062×** | 0.99 ms | 1,474,560 B |
+
+V8 median speedup across all nine comparisons: **1.074×**; range **1.042×–1.121×**. Maximum absolute error was about 1e-6–2e-6 and checksums matched. Preparation ranged from 0.81 to 1.11 ms; estimated break-even ranged from about 12 to 33 calls.
+
+The V8 sidecar is 1,474,560 bytes per 13,271,040-byte source tensor (11.11%), versus 13,639,680 bytes for the full-copy V7 sidecar. V7 is faster on EPYC 9V74 but loses on EPYC 7763; V8 is consistently faster on both CPU families and uses 9.25× less sidecar memory. **V8 is now the preferred integration candidate.**
+
+This remains a real-weight projection benchmark with deterministic synthetic Q8_K activations. It is not yet a full-model result. Next: integrate V8 behind the existing GGML Q4_K operation boundary, preserve upstream as default/fallback, and run paired complete-model prefill/decode, TTFT, p50/p95 and peak-RSS A/B.
+
 ## Memory accounting correction and next optimization
 
 The table above reports the **full sidecar allocation**, not a net difference. For each real tensor the original mapped bytes are 13,271,040 and the prepared sidecar is 13,639,680 bytes. The earlier 368,640-byte value was only the difference between these sizes and understated incremental memory by a factor of about 37. The same correction applies to the synthetic +262,144-byte figure: the sidecar is 9,699,328 bytes, not 262,144 bytes.
