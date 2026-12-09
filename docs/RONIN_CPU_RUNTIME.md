@@ -32,7 +32,7 @@
 
 **R1 — Multi-block/multi-row GEMV:** L1/L2/LLC/512 MiB working-set matrix completed on three runners (run 48304689059); same-host comparison against upstream llama.cpp kernels, sanitizers and real model-layer tests remain pending.
 
-**R2 — GGUF and tensor layer:** GGUF v2/v3 metadata and tensor-descriptor reader merged (PR #25), with bounded metadata arrays, alignment and known tensor storage-size checks. Tensor payload mmap/reading, full layout validation and tensor operators remain pending.
+**R2 — GGUF and tensor layer:** GGUF v2/v3 metadata/tensor-descriptor reader (PR #25) and read-only mmap/zero-copy tensor views (PR #26) are integrated, with bounds, alignment and known storage-size checks. Tensor operators, tokenizer/chat template, attention/KV cache and an architecture-specific forward pass remain pending.
 
 **R3 — Minimal model execution:** select one architecture; implement embeddings, normalization, positional encoding, attention, KV cache, MLP and output projection; compare intermediate tensors and final logits.
 
@@ -82,7 +82,7 @@ Only describe RoninCPU as faster than a baseline after end-to-end comparisons sh
 
 **R1 — GEMV multibloque/multifila:** matriz de working sets L1/L2/LLC/512 MiB completada en tres runners (run 48304689059); faltan comparación en el mismo host contra kernels upstream de llama.cpp, sanitizers y pruebas con capas reales.
 
-**R2 — GGUF y capa tensorial:** lector GGUF v2/v3 de metadatos y descriptores de tensores integrado (PR #25), con límites de arrays, alineación y tamaños de almacenamiento conocidos. Sigue pendiente mapear/leer payloads de pesos, validar todos los layouts y construir operadores tensoriales.
+**R2 — GGUF y capa tensorial:** lector GGUF v2/v3 de metadatos/descriptores (PR #25) y vistas mmap de solo lectura/sin copia (PR #26) integrados, con límites, alineación y tamaños conocidos. Siguen pendientes los operadores, tokenizer/chat template, atención/KV cache y el forward pass de una arquitectura.
 
 **R3 — Ejecución mínima de modelos:** elegir una arquitectura; implementar embeddings, normalización, codificación posicional, atención, KV cache, MLP y proyección de salida; comparar tensores intermedios y logits finales.
 
