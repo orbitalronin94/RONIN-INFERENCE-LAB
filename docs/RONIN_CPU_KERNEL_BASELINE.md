@@ -10,9 +10,9 @@
 | Scalar reference | 27.6936 | 36.11 million |
 | AVX2 | 8.03014 | 124.53 million |
 
-**Kernel speedup:** 3.45× for this microbenchmark.
+**Preliminary ratio:** 3.45×. This first run did not explicitly disable compiler auto-vectorization in the scalar reference, so it is retained as a smoke measurement only and is not accepted as a fair scalar-vs-AVX2 speedup. A controlled remeasurement now compiles with `-fno-tree-vectorize` for both paths.
 
-This validates the first SIMD prototype and its numerical parity check. It does **not** establish a 3.45× model-inference speedup: the benchmark isolates one synthetic Q4_0 block and does not include GGUF unpacking, transformer operators, memory traffic across full layers, KV cache, scheduling or tokenization.
+This validates that the prototype compiles, executes and passes its numerical parity check. The controlled scalar-vs-AVX2 measurement is pending. It does **not** establish a 3.45× model-inference speedup: the benchmark isolates one synthetic Q4_0 block and does not include GGUF unpacking, transformer operators, memory traffic across full layers, KV cache, scheduling or tokenization.
 
 Next gates:
 1. Add Q4_K block support and compare against a scalar reference.
