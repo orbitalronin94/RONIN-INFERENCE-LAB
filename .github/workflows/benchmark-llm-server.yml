@@ -1,8 +1,6 @@
 name: CPU full-model benchmark (persistent llama-server)
 
 on:
-  push:
-    branches: [run/qwen35-baseline-speedonly]
   workflow_dispatch:
     inputs:
       threads:
