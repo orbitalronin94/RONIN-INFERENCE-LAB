@@ -46,9 +46,7 @@ static float fp16_to_fp32(std::uint16_t h) {
                                  exponent - 15);
 }
 
-static float fp16_to_fp32_table(std::uint16_t h) {
-    // Match GGML's hot-path lookup strategy: avoid two libm ldexp calls per block.
-    static const std::array<float, 65536> table = [] {
+static const std::array<float, 65536> kFp16ToFp32Table = [] {
         std::array<float, 65536> values{};
         for (std::uint32_t i = 0; i < values.size(); ++i) {
             const std::uint32_t sign = (i & 0x8000u) << 16;
@@ -76,7 +74,9 @@ static float fp16_to_fp32_table(std::uint16_t h) {
         }
         return values;
     }();
-    return table[h];
+
+static inline float fp16_to_fp32_table(std::uint16_t h) {
+    return kFp16ToFp32Table[h];
 }
 
 static inline void get_scale_min_k4(int j, const std::uint8_t* q,
