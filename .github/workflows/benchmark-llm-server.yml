@@ -39,7 +39,7 @@ permissions:
 
 concurrency:
   group: ronin-full-model-server-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   full-model-benchmark:
@@ -95,7 +95,7 @@ jobs:
       - name: Run each complete model on the same host, loading it once
         env:
           RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
-          MODEL_FILTER: ${{ github.event.inputs.model || 'all' }}
+          MODEL_FILTER: ${{ github.event_name == 'pull_request' && 'qwen3.5-4b-instruct' || github.event.inputs.model || 'all' }}
           RONIN_ENGINE_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
         shell: bash
         run: |
