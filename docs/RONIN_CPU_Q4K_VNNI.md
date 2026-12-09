@@ -53,12 +53,12 @@ Speedup is individual-call latency divided by shared-kernel latency; values abov
 The 16- and 64-row workloads were faster in all three replicas for all five working sets. The four-row case had two small regressions on the Intel runner at 8 MiB and 512 MiB. The 64 MiB set fits inside the 480 MiB Intel L3 but exceeds the 32 MiB AMD L3; 512 MiB exceeds all observed L3 sizes. Actual 512 MiB data sets were 540–545 MB.
 
 The 16/64-row cases are not dedicated 16/64-row kernels: they repeatedly invoke the existing four-row shared-activation primitive over larger output-row groups. The result supports evaluating batched use of the four-row primitive, not claiming separate 16/64-row implementations. This is kernel evidence only, not tokens/s or end-to-end inference. Keep the kernel experimental pending sanitizers, more CPU families and a same-host llama.cpp comparison.
-### Next gates
+### Next gates for the current V7 candidate
 
-1. Add sanitizers, edge-case fixtures and independent repetitions of the GGML oracle.
-2. Same-host comparison against pinned llama.cpp Q4_K × Q8_K.
-3. Minimal GGUF/operator integration and logits parity.
-4. End-to-end prefill/decode tokens/s, TTFT, total latency and peak RSS.
+1. Run `.github/workflows/benchmark-q4k-real-tensor.yml` on three runners: real Qwen3.5 Q4_K weight tensors, identical deterministic Q8_K activations, parity and interleaved A/B.
+2. If the real-weight projection gate wins, prove a bounded per-tensor cache with safe model-unload invalidation, ASan/UBSan, non-AVX2 fallback and explicit memory cap.
+3. Only then create an isolated llama.cpp patch and run paired complete-model prefill/decode, tokens/s, TTFT, p50/p95, load/cold-start and peak RSS.
+4. Merge nothing unless the complete model is faster net of preparation, cache and memory costs. If any gate loses or is inconclusive, delete the candidate and keep upstream unchanged.
 
 ---
 
