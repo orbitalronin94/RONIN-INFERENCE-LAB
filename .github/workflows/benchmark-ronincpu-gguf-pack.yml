@@ -99,6 +99,12 @@ jobs:
           set -euo pipefail
           "$RUNNER_TEMP/ronincpu-gguf-pack" "../models/$MODEL_FILE" | tee artifacts/q4k-gguf-pack-real-model.csv
 
+      - name: Measure representative Q4_K projection tensor
+        working-directory: source
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/ronincpu-gguf-pack" "../models/$MODEL_FILE" projection | tee artifacts/q4k-gguf-pack-real-projection.csv
+
       - uses: actions/upload-artifact@v4
         with:
           name: ronincpu-gguf-pack-${{ matrix.replica }}
