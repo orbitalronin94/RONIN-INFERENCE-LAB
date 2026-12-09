@@ -136,3 +136,6 @@ Speedup is individual-call latency divided by shared-kernel latency; values abov
 The 16- and 64-row workloads were faster in all three replicas for all five working sets. The four-row case had small regressions on the Intel Xeon 6973P-C at 8 MiB and 512 MiB. The largest observed gains were with 16/64 rows at 512 MiB. These are kernel microbenchmarks, not model tokens/s.
 
 Cache classification depends on the CPU: 64 MiB fits inside the 480 MiB L3 of the Intel Xeon 6973P-C but exceeds the 32 MiB L3 of the AMD hosts; 512 MiB exceeds all observed L3 sizes. An earlier single-host Xeon 8573C run (260 MiB L3) showed regressions on a 64 MiB LLC-resident set. This discrepancy is why the kernel remains experimental: the results vary by CPU SKU and row count. The benchmark workflow is merged, but no universal speedup or production dispatch policy is claimed.
+
+
+Implementation detail: the 16- and 64-row cases are not dedicated 16/64-row kernels; they repeatedly invoke the existing four-row shared-activation kernel over larger output-row groups. The measured gain therefore supports evaluating batched use of the 4-row primitive, not claiming a separate 16/64-row implementation.
