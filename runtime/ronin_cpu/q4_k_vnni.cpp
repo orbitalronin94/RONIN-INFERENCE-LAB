@@ -431,6 +431,18 @@ static void dot_q4k_q8k_vnni_4row(const BlockQ4K* weights,
 }
 #endif
 
+// Scalar multi-row fallback. The selected four-row kernel is a distinct
+// dispatch point from the per-row dot product: the fastest ISA for one row
+// is not necessarily the fastest activation-reuse kernel.
+static void dot_q4k_q8k_scalar_4row(const BlockQ4K* weights,
+                                   const BlockQ8K& activations,
+                                   float* outputs) {
+    for (int row = 0; row < 4; ++row)
+        outputs[row] = dot_q4k_q8k_scalar(weights[row], activations);
+}
+
+using Q4K4RowFn = void (*)(const BlockQ4K*, const BlockQ8K&, float*);
+
 // Per-kernel runtime dispatch. The selector is deliberately independent of
 // CPUID so its fallback ordering can be unit-tested without executing SIMD.
 struct CpuFeatures {
@@ -461,6 +473,28 @@ static Q4KDotFn select_q4k_dot(CpuFeatures features) {
     (void) features;
 #endif
     return dot_q4k_q8k_scalar;
+}
+
+// Shape-specific dispatch: current multi-row measurements favor AVX2's
+// shared-activation kernel over VNNI on the tested Intel hosts and slightly
+// on EPYC 9V45. Keep the VNNI four-row implementation available for A/B,
+// but do not assume the widest ISA is the best four-row kernel.
+static Q4K4RowFn select_q4k_4row(CpuFeatures features) {
+#if defined(RONIN_X86_TARGETS)
+    if (features.avx2) return dot_q4k_q8k_avx2_4row;
+#else
+    (void) features;
+#endif
+    return dot_q4k_q8k_scalar_4row;
+}
+
+static const char* selected_q4k_4row_backend(CpuFeatures features) {
+#if defined(RONIN_X86_TARGETS)
+    if (features.avx2) return "avx2_shared4";
+#else
+    (void) features;
+#endif
+    return "scalar4";
 }
 
 static const char* selected_q4k_backend(CpuFeatures features) {
