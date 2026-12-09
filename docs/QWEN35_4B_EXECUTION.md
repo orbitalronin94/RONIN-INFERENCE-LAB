@@ -205,3 +205,28 @@ Runner timings for one recurrent-layer token step (including its FFN), three rep
 These are single-layer, same-runtime scalar-vs-automatic comparisons, not llama.cpp comparisons and not whole-model tokens/s. The benchmark includes state reset; the separate two-token test verifies persistent state across consecutive steps.
 
 **Remaining major execution block:** the eight full-attention layers (Q+gate projection, Q/K RMSNorm, partial MRoPE, GQA, KV cache, output gate and projection). After that: compose the 32-layer hybrid graph, add tokenizer/logits/sampling, then run the 50-question holdout against llama.cpp.
+
+
+## Milestone: first real recurrent decoder block
+
+The new `qwen35_recurrent_layer.{h,cpp}` now executes a complete one-token recurrent decoder block for layers 0–2, 4–6, etc., using the pinned Q4_K_M GGUF and its mapped tensor views:
+
+1. attention RMSNorm;
+2. QKV, Z, alpha and beta projections;
+3. causal depthwise convolution with persistent 3-token history and SiLU;
+4. Q/K L2 normalization and 16-to-32 key-head repeat;
+5. per-value-head decay `ssm_a * softplus(alpha + ssm_dt)` and sigmoid beta;
+6. Gated DeltaNet state decay, delta correction and output;
+7. per-head RMSNorm gated by SiLU(Z);
+8. SSM output projection and attention residual;
+9. post-attention RMSNorm, SwiGLU FFN and FFN residual.
+
+The smoke test advances **two consecutive tokens** through the same recurrent state and checks both output and the complete convolution/recurrent states against the scalar path. The timed test then compares automatic AVX2/FMA dispatch with scalar execution on identical real weights.
+
+**Actions 48380529304 — PASS**, AMD EPYC 7763, 4 vCPU:
+- recurrent block automatic median: **22.9880 ms/token**;
+- scalar median: **59.3257 ms/token**;
+- scalar / automatic: **2.5807×**;
+- 3 timed repetitions, plus two-token stateful parity.
+
+This is a real single recurrent block, not full-model generation and not yet a comparison against llama.cpp's intermediate tensors. Scalar/SIMD parity proves both dispatch paths agree; the next correctness gate is layer-by-layer numerical comparison with an upstream reference. The result is a useful first decode-step component, but it must not be extrapolated to end-to-end tokens/s.
