@@ -294,6 +294,42 @@ void measure(const char* name, double pack_ms, Fn fn) {
               << ',' << (p90_ms * 1e6 / output_blocks)
               << ',' << std::setprecision(3) << checksum << '\n';
 }
+template <typename Run>
+void measure_interleaved_q4k(const std::array<const char*, 3>& names,
+                             double pack_ms, Run run_variant) {
+    std::array<std::array<double, kRepetitions>, 3> samples{};
+    std::array<double, 3> checksums{};
+    for (int variant = 0; variant < 3; ++variant) {
+        (void) run_variant(variant); // warmup each path
+    }
+    // Rotate execution order every repetition so one variant does not always
+    // benefit from the same thermal/frequency position.
+    for (int rep = 0; rep < kRepetitions; ++rep) {
+        for (int offset = 0; offset < 3; ++offset) {
+            const int variant = (rep + offset) % 3;
+            const auto start = std::chrono::steady_clock::now();
+            const auto output = run_variant(variant);
+            const auto stop = std::chrono::steady_clock::now();
+            samples[variant][rep] =
+                std::chrono::duration<double, std::milli>(stop - start).count();
+            checksums[variant] = std::accumulate(output.begin(), output.end(), 0.0);
+        }
+    }
+    for (int variant = 0; variant < 3; ++variant) {
+        auto sorted = samples[variant];
+        std::sort(sorted.begin(), sorted.end());
+        const double median_ms = sorted[kRepetitions / 2];
+        const double p90_ms = sorted[(9 * kRepetitions + 9) / 10 - 1];
+        const double blocks = static_cast<double>(kRows) * kBlocks;
+        std::cout << "interleaved_" << names[variant] << ','
+                  << std::fixed << std::setprecision(4) << pack_ms << ','
+                  << median_ms << ',' << p90_ms << ','
+                  << (median_ms * 1e6 / blocks) << ','
+                  << (p90_ms * 1e6 / blocks) << ','
+                  << std::setprecision(3) << checksums[variant] << '\\n';
+    }
+}
+
 } // namespace
 
 int main() {
@@ -362,6 +398,14 @@ int main() {
     std::cout << "variant,pack_ms,median_ms,p90_ms,median_ns_per_output_block,p90_ns_per_output_block,checksum\n";
     measure("llama_cpp_pinned_ggml_generic", 0.0, [&] { return run_ggml_generic(p); });
     measure("llama_cpp_pinned_ggml_x86", 0.0, [&] { return run_ggml_upstream(p); });
+    std::cout << "interleaved_variant,pack_ms,median_ms,p90_ms,median_ns_per_output_block,p90_ns_per_output_block,checksum\\n";
+    measure_interleaved_q4k(
+        {"ggml_x86", "ronin_v3_fp16_table", "ronin_v5_scale_shuffle"}, 0.0,
+        [&](int variant) -> std::vector<float> {
+            if (variant == 0) return run_ggml_upstream(p);
+            if (variant == 1) return run_ronin_avx2_fused_row_v3_table(p);
+            return run_ronin_avx2_fused_row_v5_shuffle(p);
+        });
     measure("ronincpu_avx2_row_major_block_dot", 0.0, [&] { return run_ronin_row_major(p); });
     measure("ronincpu_avx2_row_major_fused_full_row_v1", 0.0, [&] { return run_ronin_avx2_fused_row_major(p); });
     measure("ronincpu_avx2_row_major_fused_full_row_v2", 0.0, [&] { return run_ronin_avx2_fused_row_v2(p); });
