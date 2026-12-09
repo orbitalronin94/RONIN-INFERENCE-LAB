@@ -1,10 +1,14 @@
 #include "qwen35_model.h"
 #include "qwen35_q4k_projection.h"
 
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
+#include <iomanip>
 #include <iostream>
-#include <vector>
 #include <string>
+#include <vector>
 
 int main(int argc, char** argv) {
     if (argc != 2) {
@@ -36,21 +40,63 @@ int main(int argc, char** argv) {
     const std::size_t projection_rows = static_cast<std::size_t>(first_ffn->dimensions[1]);
     std::vector<float> projection_input(projection_k);
     std::vector<float> projection_output(projection_rows);
+    std::vector<float> projection_reference(projection_rows);
     for (std::size_t i = 0; i < projection_k; ++i)
         projection_input[i] = std::sin(static_cast<float>(i) * 0.001f);
-    if (!ronin::qwen35::q4k_gemv_f32(
-            *first_ffn, projection_input.data(), projection_output.data(), false, &error)) {
+
+    auto run_projection = [&](bool force_scalar, std::vector<float>& destination,
+                              double& elapsed_ms) {
+        const auto start = std::chrono::steady_clock::now();
+        const bool ok = ronin::qwen35::q4k_gemv_f32(
+            *first_ffn, projection_input.data(), destination.data(),
+            force_scalar, &error);
+        elapsed_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+        return ok;
+    };
+
+    double warmup_ms = 0.0;
+    if (!run_projection(false, projection_output, warmup_ms) ||
+        !run_projection(true, projection_reference, warmup_ms)) {
         std::cerr << "real Q4_K projection failed: " << error << '\n';
         return 13;
     }
-    double projection_checksum = 0.0;
-    for (std::size_t i = 0; i < projection_output.size(); ++i) {
-        if (!std::isfinite(projection_output[i])) {
-            std::cerr << "real Q4_K projection returned non-finite output\n";
-            return 14;
+
+    constexpr std::size_t repetitions = 7;
+    std::array<double, repetitions> automatic_samples{};
+    std::array<double, repetitions> scalar_samples{};
+    for (std::size_t rep = 0; rep < repetitions; ++rep) {
+        if (!run_projection(false, projection_output, automatic_samples[rep]) ||
+            !run_projection(true, projection_reference, scalar_samples[rep])) {
+            std::cerr << "real Q4_K projection failed: " << error << '\n';
+            return 13;
         }
-        projection_checksum += projection_output[i] * (1.0 + (i % 13) * 0.001);
+        for (std::size_t row = 0; row < projection_rows; ++row) {
+            if (!std::isfinite(projection_output[row]) ||
+                !std::isfinite(projection_reference[row])) {
+                std::cerr << "real Q4_K projection returned non-finite output\n";
+                return 14;
+            }
+            const double tolerance = 5e-3 *
+                std::max(1.0, std::fabs(static_cast<double>(projection_reference[row])));
+            if (std::fabs(static_cast<double>(projection_output[row]) -
+                          projection_reference[row]) > tolerance) {
+                std::cerr << "real Q4_K scalar/automatic parity failed at row "
+                          << row << '\n';
+                return 15;
+            }
+        }
     }
+    std::sort(automatic_samples.begin(), automatic_samples.end());
+    std::sort(scalar_samples.begin(), scalar_samples.end());
+    const double automatic_median = automatic_samples[repetitions / 2];
+    const double scalar_median = scalar_samples[repetitions / 2];
+    const double speedup = automatic_median > 0.0
+        ? scalar_median / automatic_median : 0.0;
+
+    double projection_checksum = 0.0;
+    for (std::size_t i = 0; i < projection_output.size(); ++i)
+        projection_checksum += projection_output[i] * (1.0 + (i % 13) * 0.001);
 
     std::cout << "model_architecture=qwen35\n"
               << "model_tensor_registry=" << model.tensor_count() << '\n'
@@ -59,10 +105,16 @@ int main(int argc, char** argv) {
               << "first_ffn_down_bytes=" << first_ffn->bytes << '\n'
               << "last_ffn_down_bytes=" << last_ffn->bytes << '\n'
               << "output_norm_bytes=" << output_norm->bytes << '\n'
-              << "qwen35_zero_copy_model_load=PASS\n";
-    std::cout << "real_q4k_projection_rows=" << projection_rows << '\n'
+              << "qwen35_zero_copy_model_load=PASS\n"
+              << "real_q4k_projection_rows=" << projection_rows << '\n'
               << "real_q4k_projection_k=" << projection_k << '\n'
               << "real_q4k_projection_checksum=" << projection_checksum << '\n'
+              << std::fixed << std::setprecision(4)
+              << "real_q4k_auto_median_ms=" << automatic_median << '\n'
+              << "real_q4k_scalar_median_ms=" << scalar_median << '\n'
+              << "real_q4k_scalar_over_auto_speedup=" << speedup << '\n'
+              << "real_q4k_repetitions=" << repetitions << '\n'
+              << "real_q4k_scalar_auto_parity=PASS\n"
               << "real_q4k_projection=PASS\n";
     return 0;
 }
