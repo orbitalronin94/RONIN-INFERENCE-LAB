@@ -31,17 +31,30 @@ static_assert(sizeof(BlockQ4K) == 144, "GGML Q4_K block layout mismatch");
 static_assert(sizeof(BlockQ8K) == 292, "GGML Q8_K block layout mismatch");
 
 float fp16_to_fp32(std::uint16_t h) noexcept {
-    const int sign = (h >> 15) & 1;
-    const int exponent = (h >> 10) & 0x1f;
-    const int mantissa = h & 0x3ff;
-    const float polarity = sign ? -1.0f : 1.0f;
-    if (exponent == 0)
-        return polarity * std::ldexp(static_cast<float>(mantissa), -24);
-    if (exponent == 31)
-        return mantissa ? std::numeric_limits<float>::quiet_NaN()
-                        : polarity * std::numeric_limits<float>::infinity();
-    return polarity * std::ldexp(1.0f + static_cast<float>(mantissa) / 1024.0f,
-                                 exponent - 15);
+    const std::uint32_t sign = (static_cast<std::uint32_t>(h) & 0x8000u) << 16;
+    std::uint32_t exponent = (h >> 10) & 0x1fu;
+    std::uint32_t mantissa = h & 0x03ffu;
+    std::uint32_t bits = sign;
+    if (exponent == 0) {
+        if (mantissa != 0) {
+            int unbiased = -14;
+            while ((mantissa & 0x0400u) == 0) {
+                mantissa <<= 1;
+                --unbiased;
+            }
+            mantissa &= 0x03ffu;
+            bits |= static_cast<std::uint32_t>(unbiased + 127) << 23;
+            bits |= mantissa << 13;
+        }
+    } else if (exponent == 31) {
+        bits |= 0x7f800000u | (mantissa << 13);
+    } else {
+        bits |= (exponent - 15u + 127u) << 23;
+        bits |= mantissa << 13;
+    }
+    float result = 0.0f;
+    std::memcpy(&result, &bits, sizeof(result));
+    return result;
 }
 
 void get_scale_min_k4(int j, const std::uint8_t* q,
