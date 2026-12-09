@@ -192,7 +192,7 @@ jobs:
             export RONIN_MODEL_REVISION="$MODEL_REVISION"
             export RONIN_MODEL_QUANT="Q4_K_M"
             export RONIN_MODEL_LICENSE="apache-2.0"
-            python scripts/run_llm_server_benchmark.py \
+            if python scripts/run_llm_server_benchmark.py \
               --model "$model" \
               --llama-server "${servers[$engine]}/llama-server" \
               --llama-bench "${servers[$engine]}/llama-bench" \
@@ -206,8 +206,14 @@ jobs:
               --bench-repetitions 2 \
               --startup-timeout 900 \
               --request-timeout 600 \
-              --output "$out"
+              --output "$out"; then
+              echo "$engine: completed" | tee -a artifacts/two-engine/engine-status.txt
+            else
+              echo "$engine: failed (see per-engine logs)" | tee -a artifacts/two-engine/engine-status.txt
+              failed=1
+            fi
           done
+          exit "$failed"
 
       - name: Build apples-to-apples comparison
         if: always()
