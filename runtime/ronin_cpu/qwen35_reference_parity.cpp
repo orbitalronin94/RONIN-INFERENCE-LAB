@@ -384,6 +384,22 @@ int main(int argc, char** argv) {
         }
         return true;
     };
+    // One-token stage profile to identify where the end-to-end time is spent.
+    ronin::qwen35::Qwen35Session profile_session;
+    std::vector<float> profile_logits;
+    setenv("RONIN_PROFILE", "1", 1);
+    const bool profile_ok = profile_session.forward_token(
+        ronin_model, static_cast<std::uint32_t>(replay_tokens.front()),
+        profile_logits, 128, false, &error);
+    unsetenv("RONIN_PROFILE");
+    if (!profile_ok) {
+        std::cerr << "Ronin one-token profile failed: " << error << '\\n';
+        llama_free(bench_context);
+        llama_free(reference_context);
+        llama_model_free(reference_model);
+        llama_backend_free();
+        return 20;
+    }
     bench_session.reset();
     llama_memory_clear(llama_get_memory(bench_context), true);
     if (!run_ronin_replay() || !run_llama_replay()) {
