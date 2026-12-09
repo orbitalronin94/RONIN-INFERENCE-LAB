@@ -66,7 +66,7 @@ def main() -> int:
         "runner": {
             "os": platform.platform(),
             "architecture": platform.machine(),
-            "cpu": platform.processor() or os.getenv("RONIN_CPU_MODEL", ""),
+            "cpu": os.getenv("RONIN_CPU_MODEL") or platform.processor(),
             "cpu_model": os.getenv("RONIN_CPU_MODEL"),
             "cpu_isa_hash": os.getenv("RONIN_CPU_ISA_HASH"),
             "logical_cpus": os.cpu_count(),
