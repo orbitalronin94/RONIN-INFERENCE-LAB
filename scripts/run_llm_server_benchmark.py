@@ -184,6 +184,17 @@ def run_bench(bench, model, threads, output):
         (output / "llama-bench.warning.txt").write_text(warning + "\n", encoding="utf-8")
     return rows, time.perf_counter() - started
 
+def build_server_command(server, model, port, threads, context_size):
+    """Disable template thinking and keep any residual reasoning separate."""
+    return [
+        str(server), "-m", str(model),
+        "--host", "127.0.0.1", "--port", str(port),
+        "-t", str(threads), "-tb", str(threads),
+        "--ctx-size", str(context_size), "--parallel", "1",
+        "--alias", "ronin-local", "--metrics",
+        "--reasoning", "off", "--reasoning-format", "deepseek",
+    ]
+
 def rate_from_timings(timings, rate_key, count_key, ms_key):
     if not isinstance(timings, dict):
         return None
