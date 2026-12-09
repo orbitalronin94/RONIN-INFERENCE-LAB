@@ -181,7 +181,7 @@ jobs:
                 failed=1
                 continue
               fi
-              sha256sum "$model_path" | tee "$model_checksum"
+              (cd models && sha256sum "$model_file" > "$model_file.sha256")
             fi
             cp "$model_checksum" "$out/model.sha256"
             if python scripts/run_llm_server_benchmark.py \
