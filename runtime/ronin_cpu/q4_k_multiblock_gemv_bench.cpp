@@ -82,16 +82,21 @@ static bool close_vectors(const std::vector<float>& a, const std::vector<float>&
 }
 
 template <typename Fn>
-static double measure_ns_per_output(Fn fn, int outputs, float& checksum) {
+static double measure_ns_per_output(Fn fn, int outputs, float& checksum, int& passes_out) {
+    constexpr int min_measured_output_blocks = 65536;
+    passes_out = std::max(1, (min_measured_output_blocks + outputs - 1) / outputs);
     (void) fn(); // one warmup pass
     std::array<double, 3> samples{};
     checksum = 0.0f;
     for (int rep = 0; rep < 3; ++rep) {
         const auto start = std::chrono::steady_clock::now();
-        const auto result = fn();
+        for (int pass = 0; pass < passes_out; ++pass) {
+            const auto result = fn();
+            for (float v : result) checksum += v;
+        }
         const auto stop = std::chrono::steady_clock::now();
-        samples[rep] = std::chrono::duration<double, std::nano>(stop - start).count() / outputs;
-        for (float v : result) checksum += v;
+        samples[rep] = std::chrono::duration<double, std::nano>(stop - start).count() /
+                       (static_cast<double>(outputs) * passes_out);
     }
     std::sort(samples.begin(), samples.end());
     return samples[1];
@@ -129,7 +134,7 @@ int main() {
     std::mt19937 rng(20261209);
     volatile float sink = 0.0f;
 
-    std::cout << "tier,target_bytes,actual_dataset_bytes,rows,K,blocks_per_row,banks,"
+    std::cout << "tier,target_bytes,actual_dataset_bytes,rows,K,blocks_per_row,banks,passes,"
                  "individual_ns_per_output_block,shared_ns_per_output_block,"
                  "shared_speedup,individual_checksum,shared_checksum\n";
 
@@ -162,12 +167,18 @@ int main() {
             const int output_blocks = rows * blocks * bank_count;
             float individual_checksum = 0.0f;
             float shared_checksum = 0.0f;
+            int individual_passes = 0;
+            int shared_passes = 0;
             const double individual_ns = measure_ns_per_output(
                 [&] { return run_individual_avx2(banks, rows, blocks); },
-                output_blocks, individual_checksum);
+                output_blocks, individual_checksum, individual_passes);
             const double shared_ns = measure_ns_per_output(
                 [&] { return run_shared_avx2(banks, rows, blocks); },
-                output_blocks, shared_checksum);
+                output_blocks, shared_checksum, shared_passes);
+            if (individual_passes != shared_passes) {
+                std::cerr << "internal measurement pass mismatch\n";
+                return 4;
+            }
             const double speedup = individual_ns / shared_ns;
             std::cout << ws.tier << "," << ws.target_bytes << "," << dataset_bytes
                       << "," << rows << "," << ws.k << "," << blocks << ","
