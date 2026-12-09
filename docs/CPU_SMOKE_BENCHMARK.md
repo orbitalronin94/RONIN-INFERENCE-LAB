@@ -41,7 +41,7 @@ The official `llama-bench` tool separates prompt-processing (pp) and text-genera
 
 ## Quality policy
 
-The tournament runs each pinned model serially on one runner (Qwen3.5 4B, Granite 4.2 3B, LFM2 2.6B, MiniCPM5 15B) and stores sanitized responses alongside evaluator references/rubrics for offline scoring. llama.cpp auto-detects the model's chat template and -cnv applies conversation mode. The references are **not** included in model prompts. No automatic correctness score is claimed yet; do not rank or promote a model until calibrated blind/human scoring.
+The tournament runs each pinned model serially on one runner (Qwen3.5 4B, Granite 4.2 3B, LFM2 2.6B, MiniCPM5 15B) and stores sanitized responses alongside evaluator references/rubrics for offline scoring. llama.cpp loads the model's embedded chat template by default; -st runs exactly one noninteractive conversation turn. The references are **not** included in model prompts. No automatic correctness score is claimed yet; do not rank or promote a model until calibrated blind/human scoring.
 
 Next CP-01 increments:
 1. Complete all four model runs and inspect compatibility, memory and output validity; keep dense and MoE scorecards separate.
@@ -60,7 +60,7 @@ The runtime built successfully and llama-bench completed three repetitions for p
 | Granite 4.2 3B Q4_K_M | 49.35 | 14.88 | 3.65 GiB |
 | LFM2 2.6B Q4_K_M | 66.21 | 20.09 | 2.69 GiB |
 
-All three llama-bench runs produced low-variance three-repeat results. The conversational holdout did not run: the harness passed the long --conversation flag, which this pinned CLI rejected (invalid argument: --conversation). Therefore all 150 prompt attempts failed before inference; this is a harness/CLI flag mismatch, not evidence that the models are incompatible. The workflow now uses the documented short flag -cnv, single-turn mode -st, captures stdout separately from diagnostics, disables inherited stdin, and caps the generation context at 2048. The rerun must confirm this correction before any quality evaluation.
+All three llama-bench runs produced low-variance three-repeat results. The conversational holdout did not run: the harness passed the long --conversation flag, which this pinned CLI rejected (invalid argument: --conversation). Therefore all 150 prompt attempts failed before inference; this is a harness/CLI flag mismatch, not evidence that the models are incompatible. The workflow now omits the removed conversation-mode flag, uses the documented single-turn mode -st with the model's embedded chat template, captures stdout separately from diagnostics, disables inherited stdin, and caps the generation context at 2048. The rerun must confirm this correction before any quality evaluation.
 
 The observed baseline suggests a useful speed/memory ladder, but no model is promoted: LFM2 uses a different hybrid architecture, and no response-quality data exists yet.
 
