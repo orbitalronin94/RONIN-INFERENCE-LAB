@@ -108,3 +108,18 @@ qwen35_zero_copy_model_load=PASS
 ```
 
 This is a genuine GGUF loader and tensor registry, not a forward pass. It proves that the complete quantized model is addressable through zero-copy views. Next implementation gate: Q4_K x Q8_K projection execution against this registry, followed by one complete hybrid block with numerical parity checks.
+
+
+## Milestone: first real Q4_K projection (2026-12-09)
+
+Added `qwen35_q4k_projection.{h,cpp}`: a GGUF Q4_K `[K,N]` by F32-vector projection. It quantizes the activation vector to Q8_K once, then computes each row with a full-row AVX2/FMA kernel where supported and a scalar reference/fallback otherwise. It reads the Q4_K blocks directly from the mmap TensorView; there is no per-weight repack or model-sized prepared copy.
+
+Validation in Actions **48377287887 — PASS**:
+
+- Strict-warning compilation of the model loader and projection kernel.
+- Synthetic Q4_K matrix test: scalar and runtime-dispatched SIMD outputs agree within the defined tolerance.
+- Real pinned model: `blk.0.ffn_down.weight`, shape `[9216, 2560]`, 13,271,040 bytes, executed from the model's zero-copy registry with deterministic synthetic activations; all 2,560 outputs are finite.
+- Real-model projection checksum: `-39.7158`.
+- Test artifact: `ronincpu-qwen35-4b-architecture-contract`, run 48377287887.
+
+This is the first actual model-weight matrix operation in RoninCPU. It is still one projection, not a complete FFN, attention/DeltaNet block, token prefill, or text generation. Next: benchmark this projection on the runner, add the other matrix storage formats present in the file (Q8_0 and F32), then assemble a complete FFN subgraph and compare layer outputs against a pinned reference.
