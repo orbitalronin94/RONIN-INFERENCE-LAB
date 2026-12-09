@@ -224,6 +224,16 @@ int main() {
     const double pack_ms = pack_block_major(p);
     if (pack_ms < 0.0) return 4;
 
+    std::cerr << "debug custom d=" << p.row_major[0].d
+              << " ggml d=" << p.ggml_row_major[0].d
+              << " custom dmin=" << p.row_major[0].dmin
+              << " ggml dmin=" << p.ggml_row_major[0].dmin
+              << " custom q8d=" << p.activations[0].d
+              << " ggml q8d=" << p.ggml_activations[0].d
+              << " custom q8[0]=" << static_cast<int>(p.activations[0].qs[0])
+              << " ggml q8[0]=" << static_cast<int>(p.ggml_activations[0].qs[0])
+              << " custom bs0=" << p.activations[0].bsums[0]
+              << " ggml bs0=" << p.ggml_activations[0].bsums[0] << '\\n';
     const auto ggml = run_ggml_upstream(p);
     const auto ggml_generic = run_ggml_generic(p);
     const auto ronin_scalar = run_ronin_scalar(p);
