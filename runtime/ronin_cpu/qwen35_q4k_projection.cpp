@@ -318,7 +318,7 @@ void dot_q4k_q8k_avx2_4row(const BlockQ4K* const* weights,
                             dmin * static_cast<float>(sum_min[row]);
         }
     }
-    for (int row = 0; row < 4; ++row) outputs[row] = results[row];
+    for (int row = 0; row < 4; ++row) *outputs[row] = results[row];
 }
 #endif
 
