@@ -27,7 +27,8 @@ void Qwen35Session::reset() {
 bool Qwen35Session::forward_token(const Qwen35Model& model, std::uint32_t token_id,
                                   std::vector<float>& logits,
                                   std::size_t max_context, bool force_scalar,
-                                  std::string* error) {
+                                  std::string* error,
+                                  std::vector<float>* final_hidden) {
     auto fail = [&](const std::string& message) {
         if (error) *error = message;
         return false;
@@ -79,6 +80,8 @@ bool Qwen35Session::forward_token(const Qwen35Model& model, std::uint32_t token_
                       reinterpret_cast<const float*>(output_norm->data),
                       normalized.data(), kHidden, kRmsEpsilon))
         return fail("Qwen3.5 final RMSNorm failed");
+
+    if (final_hidden) *final_hidden = normalized;
 
     logits.resize(kVocab);
     if (!linear_f32(*embeddings, normalized.data(), logits.data(),
