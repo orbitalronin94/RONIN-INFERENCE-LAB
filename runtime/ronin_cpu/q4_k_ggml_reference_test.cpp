@@ -165,6 +165,28 @@ int main() {
                 return 3;
             }
         }
+        if (vnni) {
+            std::array<BlockQ4K, 4> weights{};
+            std::array<float, 4> outputs{};
+            for (int row = 0; row < 4; ++row) {
+                weights[row] = q4;
+                for (auto& value : weights[row].scales)
+                    value = static_cast<std::uint8_t>(byte_dist(rng));
+                for (auto& value : weights[row].qs)
+                    value = static_cast<std::uint8_t>(byte_dist(rng));
+            }
+            dot_q4k_q8k_vnni_4row(weights.data(), q8, outputs.data());
+            for (int row = 0; row < 4; ++row) {
+                const float row_ref = ggml_reference_one(weights[row], q8);
+                const float row_tol = 2e-5f * std::max(1.0f, std::fabs(row_ref));
+                if (!std::isfinite(row_ref) ||
+                    std::fabs(row_ref - outputs[row]) > row_tol) {
+                    std::cerr << "GGML reference/VNNI-4row mismatch case="
+                              << c << " row=" << row << "\\n";
+                    return 8;
+                }
+            }
+        }
 #endif
     }
 
