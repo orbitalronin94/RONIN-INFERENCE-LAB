@@ -18,6 +18,9 @@ on:
 permissions:
   contents: read
 
+env:
+  LLAMA_CPP_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+
 concurrency:
   group: ronin-llm-smoke-${{ github.ref }}
   cancel-in-progress: true
@@ -47,18 +50,45 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Record runner hardware
+      - name: Record runner hardware and toolchain
+        id: toolchain
         run: |
           mkdir -p artifacts/llm-smoke
           bash scripts/collect_system_info.sh | tee artifacts/llm-smoke/system-info.txt
           lscpu | tee artifacts/llm-smoke/lscpu.txt
           free -h | tee artifacts/llm-smoke/memory.txt
+          compiler="$(c++ -dumpfullversion -dumpversion)"
+          cmake_version="$(cmake --version | head -n1 | tr ' ' '-')"
+          echo "compiler=$compiler" >> "$GITHUB_OUTPUT"
+          echo "cmake=$cmake_version" >> "$GITHUB_OUTPUT"
+          printf 'compiler=%s\ncmake=%s\n' "$compiler" "$cmake_version" > artifacts/llm-smoke/toolchain.txt
 
-      - name: Build pinned llama.cpp on the benchmark runner
+      - name: Restore frozen llama.cpp source and build
+        id: llama-build-cache
+        uses: actions/cache@v4
+        with:
+          path: .runtime/llama.cpp
+          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
+
+      - name: Fetch pinned llama.cpp only on cache miss
+        run: |
+          set -euo pipefail
+          if git -C .runtime/llama.cpp rev-parse HEAD >/dev/null 2>&1 && \
+             [[ "$(git -C .runtime/llama.cpp rev-parse HEAD)" == "$LLAMA_CPP_COMMIT" ]]; then
+            echo "Reusing exact frozen llama.cpp source/build tree."
+          else
+            rm -rf .runtime/llama.cpp
+            mkdir -p .runtime/llama.cpp
+            git -C .runtime/llama.cpp init
+            git -C .runtime/llama.cpp remote add origin https://github.com/ggml-org/llama.cpp.git
+            git -C .runtime/llama.cpp fetch --depth 1 origin "$LLAMA_CPP_COMMIT"
+            git -C .runtime/llama.cpp checkout --detach FETCH_HEAD
+          fi
+          printf 'llama_build_cache_hit=%s\n' '${{ steps.llama-build-cache.outputs.cache-hit }}' | tee artifacts/llm-smoke/preparation-cache.txt
+
+      - name: Build pinned llama.cpp incrementally
         run: |
           set -o pipefail
-          git clone https://github.com/ggml-org/llama.cpp.git .runtime/llama.cpp
-          git -C .runtime/llama.cpp checkout 756aea708a097e27c1aa437c4f1a2059c592ab8a
           cmake -S .runtime/llama.cpp -B .runtime/llama.cpp/build \
             -DCMAKE_BUILD_TYPE=Release \
             -DGGML_NATIVE=ON \
@@ -79,7 +109,7 @@ jobs:
       - name: Run all pinned models serially on the same CPU runner
         env:
           RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
-          RONIN_ENGINE_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+          RONIN_ENGINE_COMMIT: ${{ env.LLAMA_CPP_COMMIT }}
         shell: bash
         run: |
           set -uo pipefail
@@ -125,7 +155,7 @@ jobs:
               echo "$model_id: benchmark_failed" | tee -a "$status_file"
               failed=1
             fi
-            rm -f "$model_path"
+            # Keep each verified GGUF in this run's frozen model pool for later stages.
           done <<'MODELS'
           qwen3.5-4b-instruct|ggml-org/Qwen3.5-4B-GGUF|8d43d97|Qwen3.5-4B-Q4_K_M.gguf|apache-2.0
           granite-4.2-3b-instruct|ibm-granite/granite-4.2-3b-GGUF|c40945d|granite-4.2-3b-Q4_K_M.gguf|apache-2.0
@@ -136,6 +166,21 @@ jobs:
           cat "$status_file"
           exit "$failed"
 
+      - name: Write immutable preparation manifest
+        if: always()
+        env:
+          SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
+        run: |
+          python scripts/write_frozen_manifest.py \
+            --output artifacts/llm-smoke/frozen-manifest.json \
+            --source-revision "$SOURCE_REVISION" \
+            --engine-revision "$LLAMA_CPP_COMMIT" \
+            --threads "$RONIN_THREADS" \
+            --holdout benchmarks/text-holdout-50.jsonl \
+            --models-dir models \
+            --binary .runtime/llama.cpp/build/bin/llama-cli \
+            --compiler "$(c++ --version | head -n1)"
       - name: Upload benchmark evidence
         if: always()
         uses: actions/upload-artifact@v4
