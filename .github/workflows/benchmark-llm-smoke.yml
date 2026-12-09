@@ -1,4 +1,4 @@
-name: CPU LLM full-holdout benchmark
+name: CPU compact-model tournament
 
 on:
   workflow_dispatch:
@@ -28,6 +28,13 @@ concurrency:
 
 jobs:
   cpu-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        model:
+          - { id: qwen3.5-4b-instruct, repo: ggml-org/Qwen3.5-4B-GGUF, revision: 8d43d97, file: Qwen3.5-4B-Q4_K_M.gguf, license: apache-2.0 }
+          - { id: granite-4.2-3b-instruct, repo: ibm-granite/granite-4.2-3b-GGUF, revision: c40945d, file: granite-4.2-3b-Q4_K_M.gguf, license: apache-2.0 }
+          - { id: lfm2-2.6b-instruct, repo: LiquidAI/LFM2-2.6B-GGUF, revision: a759abd, file: LFM2-2.6B-Q4_K_M.gguf, license: lfm-open-license-v1.0 }
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -69,25 +76,30 @@ jobs:
           cmake --build .runtime/llama.cpp/build --config Release --target llama-cli llama-bench -j 4
           .runtime/llama.cpp/build/bin/llama-cli --version | tee artifacts/llm-smoke/engine-version.txt
 
-      - name: Download pinned Qwen3.5 4B Q4_K_M and record SHA-256
+      - name: Download pinned matrix model and record SHA-256
+        env:
+          MODEL_REPO: ${{ matrix.model.repo }}
+          MODEL_REVISION: ${{ matrix.model.revision }}
+          MODEL_FILE: ${{ matrix.model.file }}
         run: |
           mkdir -p models
           curl --fail --location --retry 4 --retry-delay 2 \
-            "https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/8d43d97/Qwen3.5-4B-Q4_K_M.gguf" \
-            --output models/Qwen3.5-4B-Q4_K_M.gguf
-          sha256sum models/Qwen3.5-4B-Q4_K_M.gguf | tee artifacts/llm-smoke/model.sha256
+            "https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/${MODEL_FILE}" \
+            --output "models/${MODEL_FILE}"
+          sha256sum "models/${MODEL_FILE}" | tee artifacts/llm-smoke/model.sha256
 
-      - name: Run throughput and holdout smoke
+      - name: Run throughput and holdout
         env:
           RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
           RONIN_ENGINE_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
-          RONIN_MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
-          RONIN_MODEL_REVISION: 8d43d97
+          RONIN_MODEL_REPO: ${{ matrix.model.repo }}
+          RONIN_MODEL_REVISION: ${{ matrix.model.revision }}
           RONIN_MODEL_QUANT: Q4_K_M
-          RONIN_MODEL_LICENSE: apache-2.0
+          RONIN_MODEL_LICENSE: ${{ matrix.model.license }}
+          MODEL_FILE: ${{ matrix.model.file }}
         run: |
           python scripts/run_llm_smoke.py \
-            --model models/Qwen3.5-4B-Q4_K_M.gguf \
+            --model "models/${MODEL_FILE}" \
             --llama-cli .runtime/llama.cpp/build/bin/llama-cli \
             --llama-bench .runtime/llama.cpp/build/bin/llama-bench \
             --holdout benchmarks/text-holdout-50.jsonl \
@@ -100,7 +112,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ronin-llm-smoke-${{ github.run_id }}
+          name: ronin-${{ matrix.model.id }}-${{ github.run_id }}
           path: artifacts/llm-smoke/
           if-no-files-found: warn
           retention-days: 30
