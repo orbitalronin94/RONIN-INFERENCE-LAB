@@ -89,6 +89,7 @@ jobs:
           grep -q -- '--ctx-size' artifacts/full-model/server-help.txt
           grep -q -- '--parallel' artifacts/full-model/server-help.txt
           grep -q -- '--metrics' artifacts/full-model/server-help.txt
+          grep -q -- '--alias' artifacts/full-model/server-help.txt
           .runtime/llama.cpp/build/bin/llama-bench --help >/dev/null
 
       - name: Run each complete model on the same host, loading it once
