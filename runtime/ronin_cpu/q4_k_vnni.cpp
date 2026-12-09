@@ -1,0 +1,225 @@
+// Experimental GGML-compatible Q4_K x Q8_K block dot product.
+// Scalar reference plus runtime-dispatched AVX-512 VNNI. Kernel microbenchmark only.
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <random>
+
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#define RONIN_X86_TARGETS 1
+#endif
+
+struct BlockQ4K {
+    std::uint16_t d;
+    std::uint16_t dmin;
+    std::array<std::uint8_t, 12> scales;
+    std::array<std::uint8_t, 128> qs;
+};
+
+struct BlockQ8K {
+    float d;
+    std::array<std::int8_t, 256> qs;
+    std::array<std::int16_t, 16> bsums;
+};
+
+static_assert(sizeof(BlockQ4K) == 144, "Q4_K block layout mismatch");
+static_assert(sizeof(BlockQ8K) == 292, "Q8_K block layout mismatch");
+
+static float fp16_to_fp32(std::uint16_t h) {
+    const int sign = (h >> 15) & 1;
+    const int exponent = (h >> 10) & 0x1f;
+    const int mantissa = h & 0x3ff;
+    const float polarity = sign ? -1.0f : 1.0f;
+    if (exponent == 0) {
+        return polarity * std::ldexp(static_cast<float>(mantissa), -24);
+    }
+    if (exponent == 31) {
+        return mantissa ? NAN : polarity * INFINITY;
+    }
+    return polarity * std::ldexp(1.0f + static_cast<float>(mantissa) / 1024.0f,
+                                 exponent - 15);
+}
+
+static inline void get_scale_min_k4(int j, const std::uint8_t* q,
+                                    std::uint8_t* d, std::uint8_t* m) {
+    if (j < 4) {
+        *d = q[j] & 63;
+        *m = q[j + 4] & 63;
+    } else {
+        *d = (q[j + 4] & 0x0f) | ((q[j - 4] >> 6) << 4);
+        *m = (q[j + 4] >> 4) | ((q[j] >> 6) << 4);
+    }
+}
+
+static float dot_q4k_q8k_scalar(const BlockQ4K& x, const BlockQ8K& y) {
+    const float d = y.d * fp16_to_fp32(x.d);
+    const float dmin = -y.d * fp16_to_fp32(x.dmin);
+    std::int64_t sum_scaled = 0;
+    std::int64_t sum_min = 0;
+
+    for (int group = 0; group < 8; ++group) {
+        std::uint8_t scale, min;
+        get_scale_min_k4(group, x.scales.data(), &scale, &min);
+        const int packed_group = (group / 2) * 32;
+        const int activation_group = group * 32;
+        std::int32_t dot = 0;
+
+        for (int i = 0; i < 32; ++i) {
+            const std::uint8_t packed = x.qs[packed_group + i];
+            const int q4 = (group & 1) ? (packed >> 4) : (packed & 0x0f);
+            dot += q4 * static_cast<int>(y.qs[activation_group + i]);
+        }
+
+        const int q8_sum = static_cast<int>(y.bsums[group * 2]) +
+                           static_cast<int>(y.bsums[group * 2 + 1]);
+        sum_scaled += static_cast<std::int64_t>(scale) * dot;
+        sum_min += static_cast<std::int64_t>(min) * q8_sum;
+    }
+
+    return d * static_cast<float>(sum_scaled) +
+           dmin * static_cast<float>(sum_min);
+}
+
+#if defined(RONIN_X86_TARGETS)
+__attribute__((target("avx512f,avx512bw,avx512dq,avx512vnni")))
+static float dot_q4k_q8k_vnni(const BlockQ4K& x, const BlockQ8K& y) {
+    const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
+    __m512i scaled_dot = _mm512_setzero_si512();
+    std::int64_t sum_min = 0;
+
+    for (int pair = 0; pair < 4; ++pair) {
+        std::uint8_t scale0, min0, scale1, min1;
+        get_scale_min_k4(pair * 2, x.scales.data(), &scale0, &min0);
+        get_scale_min_k4(pair * 2 + 1, x.scales.data(), &scale1, &min1);
+
+        const __m256i packed = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(x.qs.data() + pair * 32));
+        const __m256i q4_low = _mm256_and_si256(packed, nibble_mask);
+        const __m256i q4_high = _mm256_and_si256(
+            _mm256_srli_epi16(packed, 4), nibble_mask);
+
+        const std::int8_t* q8 = y.qs.data() + pair * 64;
+        const __m256i q8_low = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(q8));
+        const __m256i q8_high = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(q8 + 32));
+
+        __m512i q4_u8 = _mm512_castsi256_si512(q4_low);
+        q4_u8 = _mm512_inserti64x4(q4_u8, q4_high, 1);
+        __m512i q8_s8 = _mm512_castsi256_si512(q8_low);
+        q8_s8 = _mm512_inserti64x4(q8_s8, q8_high, 1);
+
+        const __m512i pair_dot = _mm512_dpbusd_epi32(
+            _mm512_setzero_si512(), q4_u8, q8_s8);
+        const __m512i scale_vector = _mm512_setr_epi32(
+            scale0, scale0, scale0, scale0, scale0, scale0, scale0, scale0,
+            scale1, scale1, scale1, scale1, scale1, scale1, scale1, scale1);
+        scaled_dot = _mm512_add_epi32(
+            scaled_dot, _mm512_mullo_epi32(pair_dot, scale_vector));
+
+        const int group0 = pair * 2;
+        const int group1 = group0 + 1;
+        const int q8_sum0 = static_cast<int>(y.bsums[group0 * 2]) +
+                            static_cast<int>(y.bsums[group0 * 2 + 1]);
+        const int q8_sum1 = static_cast<int>(y.bsums[group1 * 2]) +
+                            static_cast<int>(y.bsums[group1 * 2 + 1]);
+        sum_min += static_cast<std::int64_t>(min0) * q8_sum0;
+        sum_min += static_cast<std::int64_t>(min1) * q8_sum1;
+    }
+
+    const std::int32_t sum_scaled = _mm512_reduce_add_epi32(scaled_dot);
+    const float d = y.d * fp16_to_fp32(x.d);
+    const float dmin = -y.d * fp16_to_fp32(x.dmin);
+    return d * static_cast<float>(sum_scaled) +
+           dmin * static_cast<float>(sum_min);
+}
+#endif
+
+int main(int argc, char** argv) {
+    const int iterations = argc > 1 ? std::max(1000, std::atoi(argv[1])) : 200000;
+    constexpr int kCases = 32;
+    std::mt19937 rng(424242);
+    std::uniform_int_distribution<int> byte_dist(0, 255);
+    std::uniform_int_distribution<int> activation_dist(-127, 127);
+
+    std::array<BlockQ4K, kCases> q4{};
+    std::array<BlockQ8K, kCases> q8{};
+
+    for (int c = 0; c < kCases; ++c) {
+        q4[c].d = 0x2c00;
+        q4[c].dmin = 0x2800;
+        for (auto& v : q4[c].scales) v = static_cast<std::uint8_t>(byte_dist(rng));
+        for (auto& v : q4[c].qs) v = static_cast<std::uint8_t>(byte_dist(rng));
+
+        q8[c].d = 0.015625f;
+        for (auto& v : q8[c].qs) v = static_cast<std::int8_t>(activation_dist(rng));
+        for (int group = 0; group < 16; ++group) {
+            int sum = 0;
+            for (int i = 0; i < 16; ++i) sum += q8[c].qs[group * 16 + i];
+            q8[c].bsums[group] = static_cast<std::int16_t>(sum);
+        }
+    }
+
+    bool has_vnni = false;
+#if defined(RONIN_X86_TARGETS)
+    __builtin_cpu_init();
+    has_vnni = __builtin_cpu_supports("avx512f") &&
+               __builtin_cpu_supports("avx512bw") &&
+               __builtin_cpu_supports("avx512dq") &&
+               __builtin_cpu_supports("avx512vnni");
+    if (has_vnni) {
+        for (int c = 0; c < kCases; ++c) {
+            const float ref = dot_q4k_q8k_scalar(q4[c], q8[c]);
+            const float got = dot_q4k_q8k_vnni(q4[c], q8[c]);
+            if (std::fabs(ref - got) > 1e-3f * std::max(1.0f, std::fabs(ref))) {
+                std::cerr << "Q4_K VNNI parity failure at case " << c
+                          << ": scalar=" << ref << " vnni=" << got << "\n";
+                return 2;
+            }
+        }
+    }
+#endif
+
+    volatile float sink = 0.0f;
+    auto bench = [&](auto kernel, const char* name) {
+        for (int i = 0; i < kCases; ++i) (void) kernel(q4[i], q8[i]);
+        std::array<double, 3> samples{};
+        float checksum = 0.0f;
+        for (int rep = 0; rep < 3; ++rep) {
+            const auto start = std::chrono::steady_clock::now();
+            float sum = 0.0f;
+            for (int i = 0; i < iterations; ++i) {
+                const int idx = (i * 13 + rep) & (kCases - 1);
+                sum += kernel(q4[idx], q8[idx]);
+            }
+            const auto stop = std::chrono::steady_clock::now();
+            samples[rep] = std::chrono::duration<double, std::nano>(stop - start).count() / iterations;
+            checksum += sum;
+        }
+        std::sort(samples.begin(), samples.end());
+        sink = checksum;
+        std::cout << name << ",iterations=" << iterations
+                  << ",repetitions=3,median_ns_per_block=" << samples[1]
+                  << ",p90_ns_per_block=" << samples[2]
+                  << ",median_blocks_per_second=" << (1e9 / samples[1])
+                  << ",checksum=" << checksum << "\n";
+    };
+
+    bench(dot_q4k_q8k_scalar, "q4k_q8k_scalar");
+#if defined(RONIN_X86_TARGETS)
+    if (has_vnni) {
+        bench(dot_q4k_q8k_vnni, "q4k_q8k_avx512_vnni");
+    } else {
+        std::cout << "q4k_q8k_avx512_vnni,unavailable=1\n";
+    }
+#else
+    std::cout << "q4k_q8k_avx512_vnni,unavailable=1\n";
+#endif
+    (void) sink;
+    return 0;
+}
