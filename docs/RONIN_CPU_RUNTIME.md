@@ -54,6 +54,6 @@ No claim that RoninCPU is faster until end-to-end decode tokens/s and TTFT impro
 
 ## First implementation
 
-The first hosted-runner measurement is recorded in [`RONIN_CPU_KERNEL_BASELINE.md`](RONIN_CPU_KERNEL_BASELINE.md): AVX2 reached 8.03 ns/block vs 27.69 ns/block scalar (3.45×) on a synthetic 32-value Q4_0 dot product, with matching checksums. This is kernel-only evidence, not an end-to-end inference speedup.
+The first hosted-runner smoke measurement is recorded in [`RONIN_CPU_KERNEL_BASELINE.md`](RONIN_CPU_KERNEL_BASELINE.md). Its preliminary 3.45× scalar/AVX2 ratio is not accepted as fair because compiler auto-vectorization was not explicitly disabled in the scalar reference; a controlled remeasurement is queued. This is kernel-only work, not an end-to-end inference speedup.
 
 `runtime/ronin_cpu/q4_0_gemv.cpp` is an isolated kernel experiment. It is not yet a GGUF loader, transformer runtime, or a replacement for llama.cpp.
