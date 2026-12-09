@@ -36,8 +36,8 @@ jobs:
         run: |
           set -euo pipefail
           curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/ronin.tar.gz"
-          mkdir -p "$RUNNER_TEMP/ronin-source"
-          tar -xzf "$RUNNER_TEMP/ronin.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/ronin-source"
+          mkdir -p "${RONIN_SOURCE}"
+          tar -xzf "$RUNNER_TEMP/ronin.tar.gz" --strip-components=1 -C "${RONIN_SOURCE}"
 
       - name: Restore pinned Qwen3.5-4B GGUF cache
         id: model-cache
@@ -64,8 +64,8 @@ jobs:
           curl --fail --location --retry 4 \
             "https://codeload.github.com/ggml-org/llama.cpp/tar.gz/$LLAMA_COMMIT" \
             --output "$RUNNER_TEMP/llama.tar.gz"
-          mkdir -p "$RUNNER_TEMP/llama-source"
-          tar -xzf "$RUNNER_TEMP/llama.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/llama-source"
+          mkdir -p "${LLAMA_SOURCE}"
+          tar -xzf "$RUNNER_TEMP/llama.tar.gz" --strip-components=1 -C "${LLAMA_SOURCE}"
           echo "llama_commit=$LLAMA_COMMIT" | tee artifacts/reference-pin.txt
 
       - name: Configure pinned llama.cpp plus Ronin comparison harness
@@ -74,25 +74,27 @@ jobs:
           cat > "$RUNNER_TEMP/CMakeLists.txt" <<'CMAKE'
           cmake_minimum_required(VERSION 3.14)
           project(RoninQwenReference LANGUAGES C CXX)
-          add_subdirectory("$RUNNER_TEMP/llama-source" llama.cpp)
+          add_subdirectory("${LLAMA_SOURCE}" llama.cpp)
           add_executable(qwen35-reference-parity
-            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_reference_parity.cpp"
-            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_session.cpp"
-            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_model.cpp"
-            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_q4k_projection.cpp"
-            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_linear.cpp"
-            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_ffn.cpp"
-            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_recurrent_layer.cpp"
-            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_attention_layer.cpp"
-            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_ops.cpp"
-            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/gguf_reader.cpp")
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_reference_parity.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_session.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_model.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_q4k_projection.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_linear.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_ffn.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_recurrent_layer.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_attention_layer.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/qwen35_ops.cpp"
+            "${RONIN_SOURCE}/runtime/ronin_cpu/gguf_reader.cpp")
           target_include_directories(qwen35-reference-parity PRIVATE
-            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu")
+            "${RONIN_SOURCE}/runtime/ronin_cpu")
           target_compile_features(qwen35-reference-parity PRIVATE cxx_std_17)
           target_compile_options(qwen35-reference-parity PRIVATE -O2 -Wno-deprecated-declarations)
           target_link_libraries(qwen35-reference-parity PRIVATE llama)
           CMAKE
           cmake -S "$RUNNER_TEMP" -B "$RUNNER_TEMP/ronin-build" \
+            -DLLAMA_SOURCE="$RUNNER_TEMP/llama-source" \
+            -DRONIN_SOURCE="$RUNNER_TEMP/ronin-source" \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=OFF \
             -DGGML_NATIVE=ON \
