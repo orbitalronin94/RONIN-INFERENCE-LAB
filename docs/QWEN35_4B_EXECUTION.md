@@ -250,3 +250,28 @@ The reference-aligned implementation passed the next real-GGUF smoke run, **Acti
 - three timed repetitions; two-token output and state parity passed.
 
 This replaces the pre-audit timing above. The difference is expected: the query scaling and grouped-head mapping were fixed to match the upstream Transformers recurrence. This remains a one-layer measurement, not full-model decode throughput.
+
+
+## Milestone: first real full-attention decoder block
+
+Added `qwen35_attention_layer.{h,cpp}` and extended the real-model smoke test to execute layer 3 (first full-attention layer) with a persistent KV cache:
+
+1. attention RMSNorm;
+2. fused per-head Q/G projection split (Qwen packing is `[Q_head | gate_head]` for each head);
+3. Q/K per-head RMSNorm;
+4. partial text RoPE over the first 64 of 256 head dimensions;
+5. GQA with 16 query heads and 4 KV heads, causal softmax and append-only KV cache;
+6. sigmoid query gate, output projection and attention residual;
+7. post-attention RMSNorm, SwiGLU FFN and FFN residual.
+
+**Actions 48381779135 — PASS**, AMD EPYC 7763 (4 vCPU):
+- full-attention block automatic median: **19.6947 ms/token**;
+- scalar median: **51.6858 ms/token**;
+- scalar / automatic: **2.6244×**;
+- 3 timed repetitions; two-token output parity and KV cache shape checks passed.
+
+The same run measured the corrected recurrent block at 22.8555 ms automatic vs 59.0264 ms scalar (2.5826×). These are independent single-block timings with synthetic hidden-state inputs and real mapped weights. They are not end-to-end generation or a 32-layer model benchmark.
+
+### Current correctness boundary
+
+The 24 recurrent and 8 full-attention block paths now have a real-GGUF execution smoke path. The current parity assertions compare scalar and automatic kernel dispatch, not independent upstream hidden-state tensors. Remaining work before calling the model executable: establish numerical parity against llama.cpp/Hugging Face at intermediate tensors; chain all 32 blocks with separate per-layer states; add token embedding, final norm and tied output head; load tokenizer/chat template; implement logits/sampling and run the 50-prompt holdout against llama.cpp.
