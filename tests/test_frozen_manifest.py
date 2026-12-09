@@ -20,7 +20,7 @@ class FrozenManifestTests(unittest.TestCase):
             models = root / "models"
             output = root / "artifacts" / "frozen-manifest.json"
             cache_record = root / "preparation-cache.txt"
-            cache_record.write_text("llama_build_cache_hit=false\\ncpu_model=test-cpu\\nisa_hash=abc123\\n", encoding="utf-8")
+            cache_record.write_text("llama_build_cache_hit=false\ncpu_model=test-cpu\nisa_hash=abc123\n", encoding="utf-8")
             models.mkdir()
             holdout.write_bytes(b'{"id":"p1"}\n')
             binary.write_bytes(b"binary")
