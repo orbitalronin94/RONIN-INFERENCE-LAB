@@ -12,12 +12,12 @@ The V7 prepared-scale AVX2 kernel beat the pinned upstream x86 Q4_K × Q8_K kern
 
 | Runner CPU | Upstream median | Ronin V7 median | Speedup |
 |---|---:|---:|---:|
-| AMD EPYC 9V74 | 0.4230 ms | 0.3837 ms | 1.102× |
+| AMD EPYC 9V74 | 0.4230 ms | 0.3940 ms | 1.074× |
 | AMD EPYC 7763 | 0.6108 ms | 0.5666 ms | 1.078× |
 | AMD EPYC 9V74 | 0.4221 ms | 0.3974 ms | 1.062× |
 
-- Median speedup across the three runner measurements: **1.078×**.
-- Range: **1.062×–1.102×**.
+- Median speedup across the three runner measurements: **1.074×**.
+- Range: **1.062×–1.078×**.
 - All three variants returned the same aggregate checksum: `-7200220.217`.
 - All three workflow jobs completed successfully, including parity and timing.
 
@@ -35,7 +35,7 @@ The prepared representation increases this test tensor from 9,437,184 to 9,699,3
 
 | Variant | Observation | Decision |
 |---|---|---|
-| V7 pre-unpacked scales | 1.062×–1.102× in interleaved A/B | **Keep for full-model validation** |
+| V7 pre-unpacked scales | 1.062×–1.078× in interleaved A/B | **Keep for full-model validation** |
 | V5 F16C scale shuffle | 1.078× on EPYC 7763, but 0.927×–0.936× on the two EPYC 9V74 runs | CPU-specific only; do not make default |
 | AVX-512 VNNI row kernel | About 2.5× slower than upstream x86 on both VNNI-capable runners | Reject this implementation |
 | 2-row shared-Q8 path | Materially slower than upstream on all three | Reject as current replacement |
@@ -63,9 +63,9 @@ No candidate is merged into the maintained llama.cpp fork unless paired complete
 
 ## Interpretation
 
-This is the first three-runner, same-host interleaved win for a Ronin Q4_K kernel directly against the pinned upstream GGML x86 implementation. The result is consistent but modest: approximately 6–10% faster warm projection latency.
+This is the first three-runner, same-host interleaved win for a Ronin Q4_K kernel directly against the pinned upstream GGML x86 implementation. The result is consistent but modest: approximately 5–8% faster warm projection latency.
 
-It is **not** evidence of a 6–10% whole-model speedup. The benchmark uses a synthetic projection and does not include GGUF loading, model graph scheduling, cache lifecycle, prefill/decode mix or end-to-end request latency. The V7 prepared representation also needs a lifetime-safe per-tensor cache/sidecar before integration.
+It is **not** evidence of a 5–8% whole-model speedup. The benchmark uses a synthetic projection and does not include GGUF loading, model graph scheduling, cache lifecycle, prefill/decode mix or end-to-end request latency. The V7 prepared representation also needs a lifetime-safe per-tensor cache/sidecar before integration.
 
 ## Full-model diagnostic attempt
 
