@@ -54,9 +54,11 @@ Before any candidate integration, require:
 If any gate loses, delete the candidate rather than retaining a slower runtime path.
 
 
-## Real Qwen3.5 weight parity blocker
+## Real Qwen3.5 weight harness initialization correction
 
-The first real-GGUF harness run [48415965972](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48415965972) built and compiled successfully on three runners, then failed V7 output parity on `blk.20.ffn_down.weight` with maximum absolute error **2.74774**. It stopped before timing. No real-weight speed claim is valid. The harness has since gained an upstream-generic cross-check and first-row/scale diagnostics; the independent reference test now includes V7 FP16 edge cases. Keep V7 blocked until parity passes. If it cannot be corrected without losing the speed gain, discard it and leave upstream unchanged.
+The first real-GGUF harness runs (including [48415965972](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48415965972) and [48419644209](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48419644209)) appeared to show a V7 parity failure on `blk.20.ffn_down.weight`. The diagnostic established that the harness had omitted `ggml_cpu_init()`. Upstream Q4_K kernels use CPU FP16 lookup tables initialized there; without it, upstream returned zero while V7/scalar returned 2.74774. Those runs are invalid and do not establish a V7 correctness failure.
+
+The harness now calls `ggml_cpu_init()` and compares upstream x86, upstream generic, independent scalar and V7 outputs. Corrected diagnostic [run 48420237579](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48420237579) is in progress. No real-weight parity or speed result exists yet. Do not integrate V7 until the corrected gate passes.
 
 ## Source and license notes
 
