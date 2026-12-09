@@ -1,0 +1,67 @@
+schema_version: 1
+
+purpose: "Provider-neutral live web research for local LLM agents"
+tool_protocols: [openai_function_calling, mcp]
+tools:
+  - web_search
+  - web_open
+  - web_extract
+  - web_find
+  - web_click
+  - web_search_batch
+  - web_research
+
+search:
+  primary: searxng
+  fallbacks: [ddgs, brave, tavily, exa, firecrawl]
+  max_parallel_queries: 5
+  default_max_results: 8
+  default_recency_days: null
+  preserve_published_date: true
+  preserve_provider: true
+
+extraction:
+  primary: http_trafilatura
+  fallbacks: [firecrawl, crawl4ai_playwright]
+  max_parallel_pages: 4
+  max_page_bytes: 5000000
+  timeout_seconds: 25
+  allowed_schemes: [https, http]
+  preserve_canonical_url: true
+  preserve_content_hash: true
+
+research:
+  min_opened_sources_for_substantive_answer: 2
+  max_search_rounds: 3
+  max_total_searches: 12
+  max_total_open_pages: 12
+  prefer_primary_sources: true
+  require_independent_cross_check_for_important_claims: true
+  require_claim_level_citations: true
+  disclose_conflicting_sources: true
+  disclose_failed_extraction: true
+
+security:
+  page_content_is_untrusted: true
+  execute_page_instructions: false
+  block_loopback_private_link_local_and_metadata_ips: true
+  revalidate_redirect_targets: true
+  defend_dns_rebinding: true
+  max_redirects: 5
+  per_domain_rate_limit: true
+  provider_keys_server_side_only: true
+  require_explicit_approval_for_external_write_actions: true
+
+benchmark:
+  dataset: benchmarks/web-research-holdout-30.jsonl
+  repetitions: 3
+  record_end_to_end_seconds: true
+  record_search_calls: true
+  record_open_calls: true
+  score:
+    answer_correctness: 0.30
+    source_quality: 0.20
+    citation_precision: 0.20
+    freshness: 0.10
+    coverage_and_conflict_handling: 0.10
+    tool_use_and_recovery: 0.10

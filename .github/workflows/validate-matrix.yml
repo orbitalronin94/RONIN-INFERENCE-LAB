@@ -1,0 +1,35 @@
+name: Holdout and matrix validation
+
+on:
+  push:
+    branches: [main, "experiment/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate holdouts
+        run: python scripts/validate_holdouts.py
+      - name: Validate YAML matrices
+        run: |
+          python -m pip install --disable-pip-version-check pyyaml
+          python - <<'PY'
+          import yaml
+          for p in ["configs/llm-matrix.yaml", "configs/image-matrix.yaml"]:
+              with open(p, encoding="utf-8") as f:
+                  data = yaml.safe_load(f)
+              assert data["schema_version"] == 1
+              assert data["engines"] if "engines" in data else data["runtimes"]
+              print(f"OK: {p}")
+          PY
+      - name: Capture runner hardware
+        run: bash scripts/collect_system_info.sh
