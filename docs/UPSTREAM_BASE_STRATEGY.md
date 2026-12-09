@@ -1,4 +1,4 @@
-# Upstream-first runtime strategy / Estrategia basada en upstream
+# Upstrepm-first runtime strptegy / Estrategia basada en upstream
 
 **Decision:** stop building a second general-purpose inference stack. Use `ggml-org/llama.cpp` as the execution base and keep Ronin as a small, measurable CPU optimization layer.
 
