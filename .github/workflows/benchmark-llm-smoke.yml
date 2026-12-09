@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       threads:
-        description: CPU threads for the inference smoke
+        description: CPU threads for the inference tournament
         required: true
         default: "4"
         type: choice
@@ -27,54 +27,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-runtime:
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build git
-      - name: Build pinned llama.cpp CPU runtime once
-        run: |
-          git clone https://github.com/ggml-org/llama.cpp.git .runtime/llama.cpp
-          git -C .runtime/llama.cpp checkout 756aea708a097e27c1aa437c4f1a2059c592ab8a
-          cmake -S .runtime/llama.cpp -B .runtime/llama.cpp/build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DGGML_NATIVE=ON \
-            -DGGML_CUDA=OFF \
-            -DLLAMA_BUILD_TESTS=OFF \
-            -DLLAMA_BUILD_TOOLS=ON \
-            -DLLAMA_BUILD_EXAMPLES=ON
-          cmake --build .runtime/llama.cpp/build --config Release --target llama-cli llama-bench -j 4
-          .runtime/llama.cpp/build/bin/llama-cli --version
-      - name: Upload compiled runtime
-        uses: actions/upload-artifact@v4
-        with:
-          name: ronin-llama-runtime-${{ github.run_id }}
-          path: .runtime/llama.cpp/build/bin/
-          if-no-files-found: error
-          retention-days: 1
-
-  cpu-smoke:
-    needs: build-runtime
-    strategy:
-      fail-fast: false
-      matrix:
-        model:
-          - { id: qwen3.5-4b-instruct, repo: ggml-org/Qwen3.5-4B-GGUF, revision: 8d43d97, file: Qwen3.5-4B-Q4_K_M.gguf, license: apache-2.0 }
-          - { id: granite-4.2-3b-instruct, repo: ibm-granite/granite-4.2-3b-GGUF, revision: c40945d, file: granite-4.2-3b-Q4_K_M.gguf, license: apache-2.0 }
-          - { id: lfm2-2.6b-instruct, repo: LiquidAI/LFM2-2.6B-GGUF, revision: a759abd, file: LFM2-2.6B-Q4_K_M.gguf, license: lfm-open-license-v1.0 }
+  cpu-tournament:
+    # All candidates run serially on this one runner so CPU model, RAM,
+    # runtime build, thread count and host conditions remain constant.
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
-      - name: Download source archive (Git SHA-256 transport workaround)
+      - name: Download exact source revision
         env:
           SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/source.tar.gz"
           tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git
 
       - uses: actions/setup-python@v5
         with:
@@ -87,64 +57,87 @@ jobs:
           lscpu | tee artifacts/llm-smoke/lscpu.txt
           free -h | tee artifacts/llm-smoke/memory.txt
 
-      - name: Download compiled runtime
-        uses: actions/download-artifact@v4
-        with:
-          name: ronin-llama-runtime-${{ github.run_id }}
-          path: .runtime/bin
-      - name: Restore executable permissions on downloaded runtime
-        run: |
-          chmod +x .runtime/bin/llama-cli .runtime/bin/llama-bench
-          test -x .runtime/bin/llama-cli
-          test -x .runtime/bin/llama-bench
-          ldd .runtime/bin/llama-cli | tee artifacts/llm-smoke/llama-cli-ldd.txt
-          ldd .runtime/bin/llama-bench | tee artifacts/llm-smoke/llama-bench-ldd.txt
-          ! grep -q "not found" artifacts/llm-smoke/llama-cli-ldd.txt
-          ! grep -q "not found" artifacts/llm-smoke/llama-bench-ldd.txt
-          .runtime/bin/llama-cli --version
-          .runtime/bin/llama-bench --help >/dev/null
-      - name: Record engine version
+      - name: Build pinned llama.cpp on the benchmark runner
         run: |
           set -o pipefail
-          .runtime/bin/llama-cli --version | tee artifacts/llm-smoke/engine-version.txt
+          git clone https://github.com/ggml-org/llama.cpp.git .runtime/llama.cpp
+          git -C .runtime/llama.cpp checkout 756aea708a097e27c1aa437c4f1a2059c592ab8a
+          cmake -S .runtime/llama.cpp -B .runtime/llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=ON \
+            -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_EXAMPLES=ON
+          cmake --build .runtime/llama.cpp/build --config Release --target llama-cli llama-bench -j 4
+          test -x .runtime/llama.cpp/build/bin/llama-cli
+          test -x .runtime/llama.cpp/build/bin/llama-bench
+          .runtime/llama.cpp/build/bin/llama-cli --version | tee artifacts/llm-smoke/engine-version.txt
+          .runtime/llama.cpp/build/bin/llama-bench --help >/dev/null
 
-      - name: Download pinned matrix model and record SHA-256
-        env:
-          MODEL_REPO: ${{ matrix.model.repo }}
-          MODEL_REVISION: ${{ matrix.model.revision }}
-          MODEL_FILE: ${{ matrix.model.file }}
-        run: |
-          mkdir -p models
-          curl --fail --location --retry 4 --retry-delay 2 \
-            "https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/${MODEL_FILE}" \
-            --output "models/${MODEL_FILE}"
-          sha256sum "models/${MODEL_FILE}" | tee artifacts/llm-smoke/model.sha256
-
-      - name: Run throughput and holdout
+      - name: Run all pinned models serially on the same CPU runner
         env:
           RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
           RONIN_ENGINE_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
-          RONIN_MODEL_REPO: ${{ matrix.model.repo }}
-          RONIN_MODEL_REVISION: ${{ matrix.model.revision }}
-          RONIN_MODEL_QUANT: Q4_K_M
-          RONIN_MODEL_LICENSE: ${{ matrix.model.license }}
-          MODEL_FILE: ${{ matrix.model.file }}
+        shell: bash
         run: |
-          python scripts/run_llm_smoke.py \
-            --model "models/${MODEL_FILE}" \
-            --llama-cli .runtime/bin/llama-cli \
-            --llama-bench .runtime/bin/llama-bench \
-            --holdout benchmarks/text-holdout-50.jsonl \
-            --threads "$RONIN_THREADS" \
-            --max-items 0 \
-            --max-new-tokens 256 \
-            --output artifacts/llm-smoke
+          set -uo pipefail
+          mkdir -p models artifacts/llm-smoke
+          failed=0
+          status_file="artifacts/llm-smoke/tournament-status.txt"
+          : > "$status_file"
+
+          while IFS='|' read -r model_id model_repo model_revision model_file model_license; do
+            [[ -n "$model_id" ]] || continue
+            echo "===== $model_id ====="
+            out="artifacts/llm-smoke/$model_id"
+            mkdir -p "$out"
+            model_path="models/$model_file"
+
+            export RONIN_MODEL_REPO="$model_repo"
+            export RONIN_MODEL_REVISION="$model_revision"
+            export RONIN_MODEL_QUANT="Q4_K_M"
+            export RONIN_MODEL_LICENSE="$model_license"
+
+            if ! curl --fail --location --retry 4 --retry-delay 2 \
+              "https://huggingface.co/$model_repo/resolve/$model_revision/$model_file" \
+              --output "$model_path"; then
+              echo "$model_id: download_failed" | tee -a "$status_file"
+              failed=1
+              rm -f "$model_path"
+              continue
+            fi
+
+            sha256sum "$model_path" | tee "$out/model.sha256"
+            if python scripts/run_llm_smoke.py \
+              --model "$model_path" \
+              --llama-cli .runtime/llama.cpp/build/bin/llama-cli \
+              --llama-bench .runtime/llama.cpp/build/bin/llama-bench \
+              --holdout benchmarks/text-holdout-50.jsonl \
+              --threads "$RONIN_THREADS" \
+              --max-items 0 \
+              --max-new-tokens 256 \
+              --output "$out"; then
+              echo "$model_id: completed" | tee -a "$status_file"
+            else
+              echo "$model_id: benchmark_failed" | tee -a "$status_file"
+              failed=1
+            fi
+            rm -f "$model_path"
+          done <<'MODELS'
+          qwen3.5-4b-instruct|ggml-org/Qwen3.5-4B-GGUF|8d43d97|Qwen3.5-4B-Q4_K_M.gguf|apache-2.0
+          granite-4.2-3b-instruct|ibm-granite/granite-4.2-3b-GGUF|c40945d|granite-4.2-3b-Q4_K_M.gguf|apache-2.0
+          lfm2-2.6b-instruct|LiquidAI/LFM2-2.6B-GGUF|a759abd|LFM2-2.6B-Q4_K_M.gguf|lfm-open-license-v1.0
+          MODELS
+
+          cat "$status_file"
+          exit "$failed"
 
       - name: Upload benchmark evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ronin-${{ matrix.model.id }}-${{ github.run_id }}
+          name: ronin-cpu-tournament-${{ github.run_id }}
           path: artifacts/llm-smoke/
           if-no-files-found: warn
           retention-days: 30
