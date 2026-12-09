@@ -78,6 +78,20 @@ double elapsed_ms(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - start).count();
 }
+
+std::string cpu_model_name() {
+    std::ifstream cpuinfo("/proc/cpuinfo");
+    std::string line;
+    while (std::getline(cpuinfo, line)) {
+        const auto separator = line.find(':');
+        if (separator == std::string::npos) continue;
+        if (line.substr(0, separator).find("model name") == std::string::npos)
+            continue;
+        const auto first = line.find_first_not_of(" \t", separator + 1);
+        return first == std::string::npos ? "unknown" : line.substr(first);
+    }
+    return "unknown";
+}
 } // namespace
 
 int main() {
@@ -181,8 +195,8 @@ int main() {
     std::cout << "cpu,rows,K,source_bytes,packed_bytes,fixture_write_ms,parse_ms,mmap_open_ms,"
                  "direct_pack_median_ms,direct_pack_p90_ms,materialize_plus_pack_median_ms,"
                  "materialize_plus_pack_p90_ms,extra_source_vector_bytes,direct_peak_rss_kb,"
-                 "materialize_peak_rss_kb,repetitions,checksum\\n";
-    std::cout << "runner," << kRows << "," << kK << "," << view->bytes << ","
+                 "materialize_peak_rss_kb,repetitions,checksum\n";
+    std::cout << '"' << cpu_model_name() << '"' << "," << kRows << "," << kK << "," << view->bytes << ","
               << view->bytes << ","
               << std::fixed << std::setprecision(3) << fixture_write_ms << ","
               << parse_ms << "," << mmap_open_ms << ","
@@ -190,7 +204,7 @@ int main() {
               << materialize_samples[5] << "," << materialize_samples[9] << ","
               << view->bytes << "," << direct_usage.ru_maxrss << ","
               << materialized_usage.ru_maxrss << "," << kRepetitions << ","
-              << final_checksum << "\\n";
+              << final_checksum << "\n";
 
     std::filesystem::remove(path);
     return 0;
