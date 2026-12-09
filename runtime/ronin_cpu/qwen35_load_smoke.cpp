@@ -247,10 +247,22 @@ int main(int argc, char** argv) {
         return ok;
     };
     for (std::size_t rep = 0; rep < layer_repetitions; ++rep) {
-        if (!run_layer_once(false, layer_auto_state, layer_auto_samples[rep]) ||
-            !run_layer_once(true, layer_scalar_state, layer_scalar_samples[rep])) {
+        if (!run_layer_once(false, layer_auto_state, layer_auto_output, layer_auto_samples[rep]) ||
+            !run_layer_once(true, layer_scalar_state, layer_scalar_output, layer_scalar_samples[rep])) {
             std::cerr << "Qwen3.5 recurrent layer benchmark failed: " << error << '\n';
             return 23;
+        }
+        for (std::size_t row = 0; row < ffn_hidden; ++row) {
+            const double tolerance = 8e-3 *
+                std::max(1.0, std::fabs(static_cast<double>(layer_scalar_output[row])));
+            if (!std::isfinite(layer_auto_output[row]) ||
+                !std::isfinite(layer_scalar_output[row]) ||
+                std::fabs(static_cast<double>(layer_auto_output[row]) -
+                          layer_scalar_output[row]) > tolerance) {
+                std::cerr << "timed recurrent layer scalar/automatic parity failed at row "
+                          << row << '\n';
+                return 24;
+            }
         }
     }
     std::sort(layer_auto_samples.begin(), layer_auto_samples.end());
