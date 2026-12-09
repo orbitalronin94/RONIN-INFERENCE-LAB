@@ -413,6 +413,8 @@ bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
                               std::strcmp(requested_kernel, "avx2_4row") == 0;
     const bool request_avx2_4row = requested_kernel &&
                                    std::strcmp(requested_kernel, "avx2_4row") == 0;
+    const bool request_avx2_row = requested_kernel &&
+                                  std::strcmp(requested_kernel, "avx2") == 0;
     bool use_avx2 = false;
     bool use_vnni = false;
 #if defined(RONIN_Q4K_HAS_TARGETS)
@@ -434,7 +436,7 @@ bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
         const std::size_t first_row = static_cast<std::size_t>(group_index) * 4;
 #if defined(RONIN_Q4K_HAS_TARGETS)
         if (use_avx2 && first_row + 3 < rows &&
-            (request_avx2_4row || !use_vnni)) {
+            (request_avx2_4row || (!use_vnni && !request_avx2_row))) {
             const BlockQ4K* row_weights_4[] = {
                 row_weights + (first_row + 0) * blocks_per_row,
                 row_weights + (first_row + 1) * blocks_per_row,
