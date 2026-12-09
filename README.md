@@ -18,7 +18,7 @@ We are not trying to maintain a second general-purpose runtime. The engineering 
 - Upstream anchor: `756aea708a097e27c1aa437c4f1a2059c592ab8a` (2026-12-09).
 - First target: Qwen3.5-4B Q4_K_M.
 - Model pin: `ggml-org/Qwen3.5-4B-GGUF`, revision `8d43d97`, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
-- The pinned upstream branch import is prepared as a manual workflow; it has **not** yet been run.
+- The pinned upstream branch import is prepared as a manual workflow; it has **not** yet been run. Ronin uses SHA-256 Git object IDs, so the import rewrites upstream's SHA-1 history while preserving its commit graph and source tree.
 - No RoninCPU end-to-end speed win over upstream has been accepted. Do not treat kernel measurements as model-level results.
 
 ### Evidence we keep—without overclaiming
@@ -29,7 +29,8 @@ We are not trying to maintain a second general-purpose runtime. The engineering 
 | Four-row shared-activation microkernel | 12.5% lower median latency | Hot-cache microbenchmark only. |
 | Earlier same-host Q4_K projection vs upstream x86 | Ronin was 2.25–2.89× slower | A reason to reject the old block-dot route as a replacement. |
 | Prepared full-row GEMV on one real Qwen3.5 tensor | 1.046–1.138× vs upstream x86 in the recorded three-runner comparison | Single layer, synthetic Q8_K activations, with preparation and extra-memory cost; not full-model throughput. |
-| Pinned llama.cpp Qwen3.5-4B full-model baseline | 21.97 prompt tok/s; 9.40 decode tok/s in llama-bench | External baseline only; no paired Ronin end-to-end result yet. |
+| Pinned llama.cpp Qwen3.5-4B full-model baseline | 21.97 prompt tok/s; 9.40 decode tok/s in llama-bench | Historical external baseline only. |
+| Native Qwen3.5 decode tournament, best VNNI/4t | 3.06 tok/s vs llama.cpp 10.14 tok/s (0.302×) | Paired 72-token decode harness; native implementation loses badly and is rejected as the production path. This is not a test of the new upstream-integrated VNNI patch. |
 
 ### Rules
 
@@ -47,7 +48,9 @@ We are not trying to maintain a second general-purpose runtime. The engineering 
 - [Roadmap 3.0 — upstream-first](docs/ROADMAP.md)
 - [Upstream base strategy](docs/UPSTREAM_BASE_STRATEGY.md)
 - [Q4_K upstream kernel integration audit](docs/UPSTREAM_KERNEL_AUDIT_2026-12-09.md)
+- [Native Qwen3.5 tournament defeat and profile](docs/QWEN35_NATIVE_DECODE_TOURNAMENT_2026-12-09.md)
 - [Manual upstream branch bootstrap workflow](.github/workflows/bootstrap-upstream-base.yml)
+- [Paired upstream Q4_K VNNI experiment](.github/workflows/benchmark-upstream-q4k-vnni.yml)
 - [Archived native roadmap](docs/ROADMAP_NATIVE_ARCHIVE_2026-12-09.md)
 - [Archived native architecture](docs/ARCHITECTURE_NATIVE_ARCHIVE_2026-12-09.md)
 
@@ -70,7 +73,7 @@ No queremos mantener un segundo runtime generalista. El objetivo es que el motor
 - Referencia upstream: `756aea708a097e27c1aa437c4f1a2059c592ab8a` (2026-12-09).
 - Primer objetivo: Qwen3.5-4B Q4_K_M.
 - Pin del modelo: `ggml-org/Qwen3.5-4B-GGUF`, revisión `8d43d97`, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
-- La importación de upstream a una rama propia está preparada como workflow manual; **todavía no se ha ejecutado**.
+- La importación de upstream a una rama propia está preparada como workflow manual; **todavía no se ha ejecutado**. Ronin usa IDs Git SHA-256, por lo que la importación reescribe los IDs del historial SHA-1 de upstream conservando su grafo de commits y el árbol fuente.
 - Aún no hay una mejora end-to-end de RoninCPU aceptada frente a upstream. Los microbenchmarks no son resultados de modelo completo.
 
 ### Evidencia que conservamos, sin inflarla
@@ -81,7 +84,8 @@ No queremos mantener un segundo runtime generalista. El objetivo es que el motor
 | Microkernel de cuatro filas y activación compartida | 12,5% menos latencia mediana | Solo microbenchmark en caché caliente. |
 | Comparación anterior Q4_K contra upstream x86 en el mismo host | Ronin fue 2,25–2,89× más lento | Motivo para descartar el antiguo camino block-dot como sustituto. |
 | GEMV full-row preparado en un tensor Qwen3.5 real | 1,046–1,138× frente a upstream x86 en la comparación registrada de tres runners | Una capa, activaciones Q8_K sintéticas y coste de preparación/memoria; no es throughput integral. |
-| Baseline de llama.cpp con Qwen3.5-4B completo | 21,97 tok/s de prompt; 9,40 tok/s de decode en llama-bench | Solo baseline externo; aún no hay resultado Ronin end-to-end pareado. |
+| Baseline de llama.cpp con Qwen3.5-4B completo | 21,97 tok/s de prompt; 9,40 tok/s de decode en llama-bench | Solo baseline externo histórico. |
+| Torneo de decode nativo Qwen3.5, mejor VNNI/4h | 3,06 tok/s frente a 10,14 tok/s de llama.cpp (0,302×) | Harness pareado de 72 tokens; la implementación nativa pierde claramente y se descarta como ruta de producción. No es una prueba del nuevo VNNI integrado en upstream. |
 
 ### Reglas
 
@@ -99,7 +103,9 @@ No queremos mantener un segundo runtime generalista. El objetivo es que el motor
 - [Roadmap 3.0 — upstream-first](docs/ROADMAP.md)
 - [Estrategia de base upstream](docs/UPSTREAM_BASE_STRATEGY.md)
 - [Auditoría de integración del kernel Q4_K](docs/UPSTREAM_KERNEL_AUDIT_2026-12-09.md)
+- [Derrota y perfil del torneo nativo Qwen3.5](docs/QWEN35_NATIVE_DECODE_TOURNAMENT_2026-12-09.md)
 - [Workflow manual para importar la base upstream](.github/workflows/bootstrap-upstream-base.yml)
+- [Experimento pareado VNNI Q4_K sobre upstream](.github/workflows/benchmark-upstream-q4k-vnni.yml)
 - [Roadmap nativo archivado](docs/ROADMAP_NATIVE_ARCHIVE_2026-12-09.md)
 - [Arquitectura nativa archivada](docs/ARCHITECTURE_NATIVE_ARCHIVE_2026-12-09.md)
 
