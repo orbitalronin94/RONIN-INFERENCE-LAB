@@ -403,6 +403,7 @@ bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
     std::vector<BlockQ8K> activations;
     quantize_q8k(input, k, activations);
     const auto* row_weights = reinterpret_cast<const BlockQ4K*>(weights.data);
+    // Benchmark-only override: auto, vnni, avx2, avx2_4row, or scalar.
     const char* requested_kernel = std::getenv("RONIN_Q4K_KERNEL");
     const bool request_auto = !requested_kernel ||
                               std::strcmp(requested_kernel, "auto") == 0;
