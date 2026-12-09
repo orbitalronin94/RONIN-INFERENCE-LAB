@@ -44,7 +44,7 @@ Build a native, quantization-aware CPU inference runtime for modern language mod
 - Exit: independent parity across randomized cases and stable benchmark harness.
 
 **R1 — Multi-block/multi-row GEMV**
-- One, four and sixteen output rows where appropriate.
+- Four, sixteen and sixty-four output rows, grouped through the validated four-row primitive.
 - Transformer-like projection dimensions.
 - Report ns/output, effective bandwidth, checksums and variance.
 - Compare with pinned llama.cpp on the same host.
