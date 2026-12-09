@@ -110,6 +110,7 @@ def stream_chat(base_url, messages, max_tokens, seed, timeout):
     content = []
     timings = None
     usage = None
+    finish_reason = None
     with urllib.request.urlopen(request, timeout=timeout) as response:
         while True:
             line = response.readline()
@@ -131,6 +132,8 @@ def stream_chat(base_url, messages, max_tokens, seed, timeout):
                 usage = chunk["usage"]
             choices = chunk.get("choices") or []
             for choice in choices:
+                if choice.get("finish_reason"):
+                    finish_reason = choice["finish_reason"]
                 delta = choice.get("delta") or {}
                 # Deliberately ignore reasoning_content and all non-content fields.
                 piece = delta.get("content")
@@ -146,6 +149,7 @@ def stream_chat(base_url, messages, max_tokens, seed, timeout):
         "wall_seconds": round(wall, 6),
         "timings": timings,
         "usage": usage,
+        "finish_reason": finish_reason,
     }
 
 
@@ -318,6 +322,7 @@ def main():
                         ),
                         "server_timings": timings,
                         "usage": generated["usage"],
+                        "finish_reason": generated["finish_reason"],
                         "evaluation_status": (
                             "awaiting_blind_or_human_scoring" if answer
                             else "invalid_empty_or_reasoning_only"
@@ -371,6 +376,7 @@ def main():
         "prompt_count": len(responses),
         "successful_prompts": successful,
         "failed_prompts": len(responses) - successful,
+        "length_truncated_prompts": sum(r.get("finish_reason") == "length" for r in responses),
         "peak_child_rss_mb": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 2),
         "server_startup_seconds": manifest.get("server_startup_seconds"),
         "llama_bench_wall_seconds": round(bench_seconds, 3),
