@@ -1,0 +1,99 @@
+name: RoninCPU Qwen3.5-4B GGUF architecture contract
+
+on:
+  pull_request:
+    paths:
+      - "runtime/ronin_cpu/qwen35_gguf_inspect.cpp"
+      - "runtime/ronin_cpu/gguf_reader.cpp"
+      - "runtime/ronin_cpu/gguf_reader.h"
+      - ".github/workflows/test-qwen35-4b-gguf.yml"
+  push:
+    branches: [main]
+    paths:
+      - "runtime/ronin_cpu/qwen35_gguf_inspect.cpp"
+      - "runtime/ronin_cpu/gguf_reader.cpp"
+      - "runtime/ronin_cpu/gguf_reader.h"
+      - ".github/workflows/test-qwen35-4b-gguf.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+
+concurrency:
+  group: ronin-qwen35-4b-gguf-contract-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Download exact source revision
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/ronin.tar.gz"
+          mkdir -p "$GITHUB_WORKSPACE/source"
+          tar -xzf "$RUNNER_TEMP/ronin.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE/source"
+
+      - name: Restore pinned Qwen3.5-4B GGUF cache
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: ${{ runner.os }}-ronin-model-${{ env.MODEL_REPO }}-${{ env.MODEL_REVISION }}-${{ env.MODEL_FILE }}
+
+      - name: Download and verify pinned Qwen3.5-4B
+        run: |
+          set -euo pipefail
+          mkdir -p models artifacts
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 4 --retry-delay 2 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+              --output "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+          stat -c 'model_bytes=%s' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+          printf 'model_repo=%s\nmodel_revision=%s\nmodel_file=%s\nmodel_sha256=%s\n' \
+            "$MODEL_REPO" "$MODEL_REVISION" "$MODEL_FILE" "$MODEL_SHA256" > artifacts/model-pins.txt
+
+      - name: Save pinned model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: ${{ runner.os }}-ronin-model-${{ env.MODEL_REPO }}-${{ env.MODEL_REVISION }}-${{ env.MODEL_FILE }}
+
+      - name: Compile Qwen3.5 GGUF inspector
+        run: |
+          set -euo pipefail
+          c++ -O2 -std=c++17 -Wall -Wextra -Werror \
+            -Isource/runtime/ronin_cpu \
+            source/runtime/ronin_cpu/qwen35_gguf_inspect.cpp \
+            source/runtime/ronin_cpu/gguf_reader.cpp \
+            -o "$RUNNER_TEMP/qwen35-gguf-inspect"
+
+      - name: Validate real Qwen3.5-4B architecture and tensor inventory
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/qwen35-gguf-inspect" "models/$MODEL_FILE" \
+            | tee artifacts/qwen35-4b-architecture.txt
+          grep -q '^layer_schedule=24:gated-delta-net,8:full-attention$' artifacts/qwen35-4b-architecture.txt
+          grep -q '^gated_deltanet_qkv_layers=24$' artifacts/qwen35-4b-architecture.txt
+          grep -q '^full_attention_q_layers=8$' artifacts/qwen35-4b-architecture.txt
+          grep -q '^qwen35_4b_gguf_contract=PASS$' artifacts/qwen35-4b-architecture.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ronincpu-qwen35-4b-architecture-contract
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30
