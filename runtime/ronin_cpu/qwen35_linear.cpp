@@ -151,7 +151,12 @@ bool q8_0_gemv(const gguf::TensorView& weights, const float* input,
 #else
     (void)force_scalar;
 #endif
-    for (std::size_t row = 0; row < rows; ++row) {
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(static)
+#endif
+    for (std::int64_t row_index = 0;
+         row_index < static_cast<std::int64_t>(rows); ++row_index) {
+        const std::size_t row = static_cast<std::size_t>(row_index);
         const BlockQ8_0* weight_blocks = row_weights + row * blocks_per_row;
         float sum = 0.0f;
         for (std::size_t block = 0; block < blocks_per_row; ++block) {
