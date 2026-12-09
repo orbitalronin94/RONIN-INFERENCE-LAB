@@ -89,8 +89,10 @@ Record commit and dirty state; CPU/ISA/core/RAM; OS/compiler/flags; selected dis
 - Q4_0 AVX2: 2.53× over the project's scalar microbenchmark on AMD EPYC 7763.
 - Q4_K × Q8_K: AVX2 6.62× and AVX-512 VNNI 6.89× over the project's scalar microbenchmark on Intel Xeon 6975P-C.
 - VNNI is only 1.04× faster than AVX2 in that Q4_K test.
-- These are hot-cache microbenchmarks. They do not prove canonical GGML parity, full GEMV performance or end-to-end model speed.
-- Next gates: canonical GGML parity, then multi-row streaming GEMV.
+- Independent canonical GGML arithmetic parity passed on 10,000 deterministic randomized valid block pairs (Actions run 48299588931).
+- A four-row shared-activation AVX2 hot-cache A/B measured 16.3757 ns/output block versus 18.7138 ns for four independent calls (12.5% lower median latency; same checksum; three measured repetitions).
+- These are hot-cache microbenchmarks. They do not prove streaming GEMV performance or end-to-end model speed.
+- Remaining gates: sanitizers and edge cases, multi-block/multi-row L1/L2/LLC and streaming measurements, same-host comparison against the pinned llama.cpp kernel, then minimal GGUF/operator integration and logits parity.
 
 ### Scope boundary
 
