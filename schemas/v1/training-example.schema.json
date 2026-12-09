@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RONIN curated training example v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "example_id",
+    "source_interaction_id",
+    "consent",
+    "task_type",
+    "input",
+    "target",
+    "privacy",
+    "quality",
+    "provenance",
+    "review_status"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "example_id": {
+      "type": "string"
+    },
+    "source_interaction_id": {
+      "type": "string"
+    },
+    "consent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "opted_in",
+        "receipt_id",
+        "policy_version"
+      ],
+      "properties": {
+        "opted_in": {
+          "const": true
+        },
+        "receipt_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "policy_version": {
+          "type": "string"
+        }
+      }
+    },
+    "task_type": {
+      "enum": [
+        "sft",
+        "preference",
+        "tool_use",
+        "retrieval"
+      ]
+    },
+    "input": {},
+    "target": {},
+    "rejected_target": {},
+    "tool_trace": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scan_status",
+        "redaction_status"
+      ],
+      "properties": {
+        "scan_status": {
+          "const": "passed"
+        },
+        "redaction_status": {
+          "enum": [
+            "not_needed",
+            "redacted"
+          ]
+        }
+      }
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "score",
+        "evaluator_version"
+      ],
+      "properties": {
+        "score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "evaluator_version": {
+          "type": "string"
+        },
+        "human_approved": {
+          "type": "boolean"
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model_revision",
+        "prompt_version",
+        "rights_status"
+      ],
+      "properties": {
+        "model_revision": {
+          "type": "string"
+        },
+        "prompt_version": {
+          "type": "string"
+        },
+        "rights_status": {
+          "enum": [
+            "owned",
+            "licensed",
+            "metadata_only",
+            "excluded"
+          ]
+        }
+      }
+    },
+    "review_status": {
+      "enum": [
+        "candidate",
+        "approved",
+        "rejected",
+        "quarantined"
+      ]
+    }
+  }
+}
