@@ -79,7 +79,7 @@ The exact GGUF metadata and tensor names are validated by `runtime/ronin_cpu/qwe
 - Real Qwen3.5-4B Q4_K layer benchmark exists for `blk.0.ffn_down.weight`; full-row prepared AVX2 has beaten pinned GGML x86 on three independent 4-vCPU runners with parity.
 - Direct row-major mmap preparation avoids the previous block-major intermediate and transpose. It retains a 13.64 MB prepared copy for this tensor.
 - Model-specific metadata/tensor contract inspector and real-file CI gate pass on the pinned 3,032,091,584-byte GGUF (Actions 48373274202): 426 tensors, 32 FFN blocks, 24 DeltaNet QKV layers and 8 full-attention Q layers; exact metadata contract and SHA-256 verified.
-- Scalar RMSNorm and SwiGLU operators now exist with numerical/argument tests; strict-warning CPU CI passed (Actions 48373562321). These are reference operators, not yet integrated into a model graph or compared against captured llama.cpp intermediates.
+- Scalar RMSNorm, SwiGLU, causal depthwise Conv1D state-step and one-token Gated DeltaNet recurrence now exist. Strict-warning CPU CI passed hand-computed numerical and argument tests (Actions 48373995516). The recurrence contract takes already-expanded per-value-head Q/K, L2-normalized Q/K, log-domain decay and sigmoid beta; its state is `[value_head][key_dim][value_dim]`. These are scalar reference operators, not yet integrated into a model graph or compared against captured llama.cpp intermediates.
 - Tensor graph, DeltaNet, full-attention execution, tokenizer integration and RoninCPU end-to-end generation remain unimplemented.
 
 **No end-to-end speedup is claimed until RoninCPU actually loads this artifact, produces matching logits/tokens and completes the identical holdout.**
