@@ -1,0 +1,103 @@
+schema_version: 1
+hardware_target:
+  runner: ubuntu-latest
+  expected_vcpu: 4
+  expected_ram_gb: 16
+  gpu_required: false
+  memory_admission_ceiling_gb: 14.5
+  note: "Record actual hardware on every run."
+
+engines:
+  - id: llama.cpp
+    repo: https://github.com/ggml-org/llama.cpp
+    class: cpp
+    priority: baseline
+    formats: [GGUF]
+    build: "Release; GGML_NATIVE=ON; GGML_CUDA=OFF"
+  - id: ik_llama.cpp
+    repo: https://github.com/ik_llama/ik_llama.cpp
+    class: cpp-fork
+    priority: primary
+    formats: [GGUF]
+    build: "Release; CPU-only; record CMake flags"
+  - id: mistral.rs
+    repo: https://github.com/EricLBuehler/mistral.rs
+    class: rust
+    priority: primary
+    formats: [GGUF, UQFF, supported-native]
+    build: "Release; CPU-only; pin rust toolchain and commit"
+  - id: llama-rs
+    repo: https://github.com/utilityai/llama-rs
+    class: rust
+    priority: experimental
+    formats: [GGUF, ONNX]
+    build: "Release; CPU feature; pin revision"
+  - id: candle
+    repo: https://github.com/huggingface/candle
+    class: rust-framework
+    priority: exploratory
+    formats: [GGUF, safetensors, supported-native]
+    build: "Release; CPU backend; optional MKL as separate lane"
+  - id: openvino-genai
+    repo: https://github.com/openvinotoolkit/openvino.genai
+    class: runtime
+    priority: conditional
+    formats: [OpenVINO IR, supported ONNX]
+    build: "Pin version; exact CPU model support required"
+
+threads: [1, 2, 4]
+contexts: [2048, 4096, 8192]
+kv_cache: [f16, q8_0, q4_0]
+quantizations: [Q8_0, Q6_K, Q5_K_M, Q4_K_M, IQ4_XS, IQ3_S, Q2_K]
+repetitions: 3
+warmup_runs: 1
+max_new_tokens_quality: 512
+max_new_tokens_speed: 128
+temperature: 0
+seed: 424242
+
+models:
+  - id: qwen-small-control
+    repo: Qwen
+    tier: small
+    purpose: cross-engine-control
+    revision: pin-before-run
+    quantization: Q4_K_M
+    enabled: false
+  - id: llama-small-control
+    repo: meta-llama
+    tier: small
+    purpose: cross-engine-control
+    revision: pin-before-run
+    quantization: Q4_K_M
+    enabled: false
+    note: "Review gated access and license."
+  - id: mid-size-8b
+    repo: pin-after-discovery
+    tier: medium
+    purpose: quality-speed
+    revision: pin-before-run
+    quantization: Q4_K_M
+    enabled: false
+  - id: moe-15b
+    repo: pin-after-discovery
+    tier: medium
+    purpose: memory-efficiency
+    revision: pin-before-run
+    quantization: Q4_K_M
+    enabled: false
+  - id: large-20-30b
+    repo: pin-after-discovery
+    tier: large
+    purpose: upper-memory-boundary
+    revision: pin-before-run
+    quantization: IQ3_S
+    enabled: false
+    note: "Pass memory estimate and compatibility gate before download."
+
+admission:
+  require_immutable_revision: true
+  require_sha256: true
+  require_license_review: true
+  require_runtime_smoke: true
+  moe_active_parameters_do_not_estimate_resident_weights: true
