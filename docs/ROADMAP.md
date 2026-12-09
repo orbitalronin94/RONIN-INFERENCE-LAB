@@ -184,7 +184,7 @@ Track consent coverage, privacy rejection, duplicates, evaluator agreement, prov
 | 10 | CP-09 Student training | NOT STARTED | reproducible before/after improvement |
 | 11 | CP-10 Release hardening | NOT STARTED | release/security acceptance |
 
-**Immediate next work:** resolve the hosted-runner queue for the full CP-01 holdout; add blind evaluator and repeatability report; implement CP-02 provider adapters, URL/redirect/DNS protections and web holdout from `docs/WEB_RESEARCH_SPEC.md`; finish CP-00 PR checks; specify persistent control-plane deployment; implement CP-06 before collecting any training contributions.
+**Immediate next work:** complete the queued three-model CP-01 tournament (Qwen3.5 4B, Granite 4.2 3B, LFM2 2.6B), then add calibrated blind/human scoring and three-repeat model speed results; extend RoninCPU from its validated Q4_0 AVX2 microkernel to Q4_K and streaming-memory tests before any end-to-end runtime claim; implement CP-02 provider adapters, URL/redirect/DNS protections and the web holdout from `docs/WEB_RESEARCH_SPEC.md`; finish CP-00 PR checks; specify persistent control-plane deployment; implement CP-06 before collecting any training contributions.
 
 ## 8. Change control
 
