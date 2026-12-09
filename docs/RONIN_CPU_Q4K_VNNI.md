@@ -84,3 +84,6 @@ La prueba ampliada 48304689059 ejecutó 4/16/64 filas con conjuntos de 16 KiB, 2
 La variante compartida fue consistentemente más rápida para 16 y 64 filas en las tres réplicas; el speedup mediano/rango fue 1,026–1,228× para 16 filas y 1,008–1,150× para 64 filas según el tamaño de trabajo. Para 4 filas hubo dos pequeñas regresiones en el Intel 6973P-C (8 MiB y 512 MiB). El resultado de 64 MiB también cambia según la caché: cabe en los 480 MiB L3 del Intel, pero excede los 32 MiB L3 de los AMD.
 
 Esto no convierte al kernel en una optimización universal. Una medición anterior en Intel Xeon 8573C (L3 260 MiB) mostró pérdidas en un conjunto de 64 MiB. La decisión de dispatch debe esperar más réplicas Intel, sanitizers y una comparación de inferencia completa. El kernel de cuatro filas sigue siendo experimental; no se atribuye ninguna mejora de tokens/s.
+
+
+Implementation detail: the 16- and 64-row cases are not dedicated 16/64-row kernels; they repeatedly invoke the existing four-row shared-activation kernel over larger output-row groups. The measured gain therefore supports evaluating batched use of the 4-row primitive, not claiming a separate 16/64-row implementation.
