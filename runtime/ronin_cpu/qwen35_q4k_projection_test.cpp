@@ -59,14 +59,14 @@ int main() {
     float* batch_outputs[] = {batched_a.data(), batched_b.data()};
     if (!ronin::qwen35::q4k_gemv_multi_f32(
             batch_weights, batch_outputs, 2, input.data(), false, &error)) {
-        std::cerr << "Batched Q4_K GEMV failed: " << error << '\\n';
+        std::cerr << "Batched Q4_K GEMV failed: " << error << '\n';
         return 7;
     }
     for (std::size_t i = 0; i < rows; ++i) {
         const double tolerance = 5e-3 * std::max(1.0, std::fabs(static_cast<double>(output[i])));
         if (std::fabs(static_cast<double>(batched_a[i]) - output[i]) > tolerance ||
             std::fabs(static_cast<double>(batched_b[i]) - output[i]) > tolerance) {
-            std::cerr << "Batched Q4_K GEMV parity failed at row " << i << '\\n';
+            std::cerr << "Batched Q4_K GEMV parity failed at row " << i << '\n';
             return 8;
         }
     }
