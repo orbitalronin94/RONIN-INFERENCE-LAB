@@ -18,6 +18,8 @@ Reimplementing GGUF, tokenizer/BPE, chat templates, sampling, graph scheduling, 
 
 The pinned commit is a reproducibility anchor, not a permanent claim that it is the fastest upstream revision. Later upgrades require a separate baseline run.
 
+The manual-only workflow `.github/workflows/bootstrap-upstream-base.yml` imports the complete upstream history into a new `ronin-upstream-base` branch at this exact commit. The workflow is prepared but must be run manually in GitHub Actions; the branch is not claimed to exist until its post-push verification passes.
+
 ## Keep from llama.cpp
 
 Use upstream for:
