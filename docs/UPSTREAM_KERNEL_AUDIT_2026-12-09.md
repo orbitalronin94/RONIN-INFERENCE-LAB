@@ -74,3 +74,7 @@ The manual A/B matrix [run 48412012881](https://github.com/orbitalronin94/RONIN-
 This elevates V7 to the first integration candidate, but it remains a synthetic projection result. It does not validate GGUF tensor lifetime, preparation cost across all model projections, model graph scheduling, logits or full-model tokens/s. Keep upstream as the default until the complete Qwen3.5 A/B passes.
 
 Full raw results and runner metadata: [UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md).
+
+## Third synthetic repeat and random-block correctness check
+
+[Run 48417847204](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48417847204) added an independent 10,000-random-block reference test and passed it on all three runners. The synthetic projection A/B again favored V7: EPYC 7763 1.073×, EPYC 7763 1.069× and EPYC 9V74 1.095× (median 1.073×). All checksums matched. This confirms only the synthetic workload. It does not override the real-GGUF parity blocker above.
