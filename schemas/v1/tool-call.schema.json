@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RONIN tool call v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "call_id",
+    "tool_name",
+    "tool_version",
+    "arguments",
+    "started_at_utc",
+    "status"
+  ],
+  "properties": {
+    "call_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tool_name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,63}$"
+    },
+    "tool_version": {
+      "type": "string"
+    },
+    "arguments": {
+      "type": "object"
+    },
+    "started_at_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finished_at_utc": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "status": {
+      "enum": [
+        "succeeded",
+        "failed",
+        "rejected",
+        "timed_out"
+      ]
+    },
+    "result": {},
+    "error_code": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}
