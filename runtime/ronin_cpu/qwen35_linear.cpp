@@ -1,0 +1,188 @@
+#include "qwen35_linear.h"
+
+#include "qwen35_q4k_projection.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#define RONIN_QWEN35_LINEAR_X86 1
+#endif
+
+namespace ronin::qwen35 {
+namespace {
+
+struct BlockQ8_0 {
+    std::uint16_t d;
+    std::int8_t qs[32];
+};
+static_assert(sizeof(BlockQ8_0) == 34, "GGML Q8_0 block layout mismatch");
+
+float fp16_to_fp32(std::uint16_t h) noexcept {
+    const int sign = (h >> 15) & 1;
+    const int exponent = (h >> 10) & 0x1f;
+    const int mantissa = h & 0x3ff;
+    const float polarity = sign ? -1.0f : 1.0f;
+    if (exponent == 0)
+        return polarity * std::ldexp(static_cast<float>(mantissa), -24);
+    if (exponent == 31)
+        return mantissa ? std::numeric_limits<float>::quiet_NaN()
+                        : polarity * std::numeric_limits<float>::infinity();
+    return polarity * std::ldexp(1.0f + static_cast<float>(mantissa) / 1024.0f,
+                                 exponent - 15);
+}
+
+bool q8_0_gemv(const gguf::TensorView& weights, const float* input,
+               float* output, bool force_scalar, std::string* error) {
+    auto fail = [&](const char* message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (!input || !output || !weights.data) return fail("null Q8_0 GEMV argument");
+    if (weights.dimensions.size() != 2) return fail("Q8_0 GEMV requires a 2-D [K,N] tensor");
+    const std::uint64_t k64 = weights.dimensions[0];
+    const std::uint64_t rows64 = weights.dimensions[1];
+    if (k64 == 0 || rows64 == 0 || k64 % 32 != 0)
+        return fail("Q8_0 GEMV K must be nonzero and divisible by 32");
+    if (k64 > std::numeric_limits<std::size_t>::max() ||
+        rows64 > std::numeric_limits<std::size_t>::max())
+        return fail("Q8_0 GEMV dimensions exceed addressable size");
+    const std::size_t k = static_cast<std::size_t>(k64);
+    const std::size_t rows = static_cast<std::size_t>(rows64);
+    const std::size_t blocks_per_row = k / 32;
+    if (rows > std::numeric_limits<std::size_t>::max() / blocks_per_row)
+        return fail("Q8_0 GEMV block count overflows");
+    const std::size_t block_count = rows * blocks_per_row;
+    if (block_count > std::numeric_limits<std::size_t>::max() / sizeof(BlockQ8_0) ||
+        weights.bytes != block_count * sizeof(BlockQ8_0))
+        return fail("Q8_0 GEMV payload size does not match tensor dimensions");
+
+    const auto* row_weights = reinterpret_cast<const BlockQ8_0*>(weights.data);
+    bool use_avx2 = false;
+#if defined(RONIN_QWEN35_LINEAR_X86)
+    __builtin_cpu_init();
+    use_avx2 = !force_scalar && __builtin_cpu_supports("avx2") &&
+               __builtin_cpu_supports("fma");
+#else
+    (void)force_scalar;
+#endif
+    for (std::size_t row = 0; row < rows; ++row) {
+        const BlockQ8_0* blocks = row_weights + row * blocks_per_row;
+#if defined(RONIN_QWEN35_LINEAR_X86)
+        if (use_avx2) {
+            __m256 accumulator = _mm256_setzero_ps();
+            for (std::size_t block = 0; block < blocks_per_row; ++block) {
+                const float scale = fp16_to_fp32(blocks[block].d);
+                const __m256 scale_vector = _mm256_set1_ps(scale);
+                for (int chunk = 0; chunk < 4; ++chunk) {
+                    const __m128i q8 = _mm_loadl_epi64(
+                        reinterpret_cast<const __m128i*>(blocks[block].qs + chunk * 8));
+                    const __m256i q8_i32 = _mm256_cvtepi8_epi32(q8);
+                    const __m256 q8_f32 = _mm256_cvtepi32_ps(q8_i32);
+                    const __m256 scaled_q8 = _mm256_mul_ps(q8_f32, scale_vector);
+                    const __m256 x = _mm256_loadu_ps(input + block * 32 + chunk * 8);
+                    accumulator = _mm256_fmadd_ps(scaled_q8, x, accumulator);
+                }
+            }
+            alignas(32) float lanes[8];
+            _mm256_store_ps(lanes, accumulator);
+            float sum = 0.0f;
+            for (float lane : lanes) sum += lane;
+            output[row] = sum;
+            continue;
+        }
+#endif
+        float sum = 0.0f;
+        for (std::size_t block = 0; block < blocks_per_row; ++block) {
+            const float scale = fp16_to_fp32(blocks[block].d);
+            const float* x = input + block * 32;
+            for (std::size_t i = 0; i < 32; ++i)
+                sum += scale * static_cast<float>(blocks[block].qs[i]) * x[i];
+        }
+        output[row] = sum;
+    }
+    if (error) error->clear();
+    return true;
+}
+
+bool f32_gemv(const gguf::TensorView& weights, const float* input,
+              float* output, bool force_scalar, std::string* error) {
+    auto fail = [&](const char* message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (!input || !output || !weights.data) return fail("null F32 GEMV argument");
+    if (weights.dimensions.size() != 2) return fail("F32 GEMV requires a 2-D [K,N] tensor");
+    const std::uint64_t k64 = weights.dimensions[0];
+    const std::uint64_t rows64 = weights.dimensions[1];
+    if (k64 == 0 || rows64 == 0 ||
+        k64 > std::numeric_limits<std::size_t>::max() ||
+        rows64 > std::numeric_limits<std::size_t>::max())
+        return fail("F32 GEMV dimensions are invalid or exceed addressable size");
+    const std::size_t k = static_cast<std::size_t>(k64);
+    const std::size_t rows = static_cast<std::size_t>(rows64);
+    if (rows > std::numeric_limits<std::size_t>::max() / k ||
+        weights.bytes != rows * k * sizeof(float))
+        return fail("F32 GEMV payload size does not match tensor dimensions");
+
+    const auto* row_weights = reinterpret_cast<const float*>(weights.data);
+    bool use_avx2 = false;
+#if defined(RONIN_QWEN35_LINEAR_X86)
+    __builtin_cpu_init();
+    use_avx2 = !force_scalar && __builtin_cpu_supports("avx2") &&
+               __builtin_cpu_supports("fma");
+#else
+    (void)force_scalar;
+#endif
+    for (std::size_t row = 0; row < rows; ++row) {
+        const float* w = row_weights + row * k;
+#if defined(RONIN_QWEN35_LINEAR_X86)
+        if (use_avx2) {
+            __m256 accumulator = _mm256_setzero_ps();
+            std::size_t i = 0;
+            for (; i + 8 <= k; i += 8) {
+                const __m256 a = _mm256_loadu_ps(w + i);
+                const __m256 b = _mm256_loadu_ps(input + i);
+                accumulator = _mm256_fmadd_ps(a, b, accumulator);
+            }
+            alignas(32) float lanes[8];
+            _mm256_store_ps(lanes, accumulator);
+            float sum = 0.0f;
+            for (float lane : lanes) sum += lane;
+            for (; i < k; ++i) sum += w[i] * input[i];
+            output[row] = sum;
+            continue;
+        }
+#endif
+        float sum = 0.0f;
+        for (std::size_t i = 0; i < k; ++i) sum += w[i] * input[i];
+        output[row] = sum;
+    }
+    if (error) error->clear();
+    return true;
+}
+
+} // namespace
+
+bool linear_f32(const gguf::TensorView& weights, const float* input,
+                float* output, bool force_scalar, std::string* error) {
+    switch (weights.ggml_type) {
+        case 12:
+            return q4k_gemv_f32(weights, input, output, force_scalar, error);
+        case 8:
+            return q8_0_gemv(weights, input, output, force_scalar, error);
+        case 0:
+            return f32_gemv(weights, input, output, force_scalar, error);
+        default:
+            if (error) *error = "unsupported Qwen3.5 linear tensor GGML type " +
+                                std::to_string(weights.ggml_type);
+            return false;
+    }
+}
+
+} // namespace ronin::qwen35
