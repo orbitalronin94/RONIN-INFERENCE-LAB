@@ -28,7 +28,7 @@ The Q4_K × Q8_K scalar, AVX2 and VNNI paths now pass an independent arithmetic 
 
 ### Multi-row GEMV working-set evidence — 2026-12-09
 
-A three-runner matrix (Actions [48304407580](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304407580)) tested 4/16/64 output rows across 16 KiB, 256 KiB, 8 MiB, 64 MiB and 512 MiB data sets. All 45 cases passed scalar/AVX2/shared-activation parity with matching checksums. On the 512 MiB set (540–545 MB actual), shared activation was 1.023–1.215× faster across all nine host/row combinations. Results were mixed at 64 MiB and noisy for tiny L1 cases, so this is not a universal kernel win. The hosts had 32 MiB (two AMD EPYC runners) and 480 MiB (Intel Xeon 6975P-C) L3 caches. This is still a kernel benchmark, not full-model inference.
+A three-replica matrix (Actions [48304689059](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304689059)) tested 4/16/64 rows across 16 KiB, 256 KiB, 8 MiB, 64 MiB and 512 MiB. All 45 cases passed scalar/AVX2/shared-activation parity with matching checksums on two AMD EPYC 9V74 runners (32 MiB L3) and one Intel Xeon 6973P-C (480 MiB L3). Shared activation improved every 16/64-row case; 4-row had two small Intel regressions at 8 MiB and 512 MiB. The 16/64-row cases repeatedly invoke the four-row primitive; they are not separate kernels. This is promising kernel-level evidence, not a universal win or full-model inference result.
 
 See [Q4_K benchmark report](docs/RONIN_CPU_Q4K_VNNI.md) and [frozen benchmark preparation](docs/FROZEN-PREPARATION.md).
 
@@ -85,7 +85,7 @@ Son mediciones de microkernels con datos en caché frente a la referencia escala
 
 ### Evidencia GEMV multifila con working sets — 2026-12-09
 
-Una matriz de tres runners (Actions [48304407580](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304407580)) probó 4/16/64 filas con conjuntos de 16 KiB, 256 KiB, 8 MiB, 64 MiB y 512 MiB. Los 45 casos pasaron paridad escalar/AVX2/activaciones compartidas con checksums coincidentes. En 512 MiB (540–545 MB reales), compartir activaciones fue 1,023–1,215× más rápido en las nueve combinaciones de host/filas. Los resultados fueron mixtos en 64 MiB y ruidosos en los casos L1 pequeños: no es una victoria universal. Los hosts tenían cachés L3 de 32 MiB (dos runners AMD EPYC) y 480 MiB (Intel Xeon 6975P-C). Sigue siendo un benchmark de kernel, no de inferencia integral.
+Una matriz de tres réplicas (Actions [48304689059](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304689059)) probó 4/16/64 filas con 16 KiB, 256 KiB, 8 MiB, 64 MiB y 512 MiB. Los 45 casos pasaron paridad escalar/AVX2/activaciones compartidas y checksums en dos AMD EPYC 9V74 (L3 32 MiB) y un Intel Xeon 6973P-C (L3 480 MiB). La ruta compartida mejoró todos los casos de 16/64 filas; 4 filas tuvo dos pequeñas regresiones Intel a 8 MiB y 512 MiB. Los casos 16/64 reutilizan el primitivo de cuatro filas; no son kernels separados. Es evidencia prometedora de kernel, no una victoria universal ni inferencia integral.
 
 Consulta el [informe Q4_K](docs/RONIN_CPU_Q4K_VNNI.md) y la [preparación congelada de benchmarks](docs/FROZEN-PREPARATION.md).
 
