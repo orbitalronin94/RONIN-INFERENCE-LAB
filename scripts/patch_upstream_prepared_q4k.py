@@ -24,6 +24,7 @@ def patch_cpu_header(text):
     insert = """#if defined(__x86_64__) || defined(__i386__)
     // Prepared Q4_K sidecar: 8 scales + 8 mins per 256-value block.
     #define GGML_CPU_Q4K_PREPARED_META_BYTES_PER_BLOCK 16
+    GGML_BACKEND_API bool ggml_cpu_q4k_prepared_available(void);
     GGML_BACKEND_API bool ggml_cpu_prepare_q4k_meta(const struct ggml_tensor * src, void * dst, size_t dst_size);
 #endif
 
@@ -62,6 +63,14 @@ def patch_x86_quants(text):
     prepare_anchor = "#define UNUSED GGML_UNUSED\n"
     prepare = r"""
 #if defined(__x86_64__) || defined(__i386__)
+bool ggml_cpu_q4k_prepared_available(void) {
+#if defined(__AVX2__)
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool ggml_cpu_prepare_q4k_meta(const struct ggml_tensor * src, void * dst, size_t dst_size) {
     if (src == NULL || dst == NULL || src->type != GGML_TYPE_Q4_K || src->data == NULL ||
         src->ne[0] <= 0 || src->ne[1] <= 0 || src->ne[2] != 1 || src->ne[3] != 1 ||
@@ -234,8 +243,9 @@ def patch_model_loader(text):
     return true;"""
     insert = r"""    load_tensors_hadamard();
 
-#if defined(__AVX2__) && (defined(__x86_64__) || defined(__i386__))
-    if (n_gpu_layers == 0 && ggml_cpu_has_avx2() && ggml_cpu_has_fma() && ggml_cpu_has_f16c()) {
+#if defined(__x86_64__) || defined(__i386__)
+    if (n_gpu_layers == 0 && ggml_cpu_q4k_prepared_available() &&
+        ggml_cpu_has_avx2() && ggml_cpu_has_fma() && ggml_cpu_has_f16c()) {
         std::vector<ggml_tensor *> q4k_sources;
         q4k_sources.reserve(tensors_by_name.size());
         for (const auto & item : tensors_by_name) {
