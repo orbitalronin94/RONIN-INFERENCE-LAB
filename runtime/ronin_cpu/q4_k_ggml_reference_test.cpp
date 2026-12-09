@@ -133,12 +133,17 @@ int main() {
     }
 #endif
     if (select_q4k_4row(CpuFeatures{false, false}) != dot_q4k_q8k_scalar_4row ||
-        std::strcmp(selected_q4k_4row_backend(CpuFeatures{false, false}), "scalar4") != 0 ||
-        select_q4k_4row(CpuFeatures{true, false}) != dot_q4k_q8k_avx2_4row ||
-        select_q4k_4row(CpuFeatures{true, true}) != dot_q4k_q8k_avx2_4row) {
-        std::cerr << "shape-aware four-row dispatch selection failed\\n";
+        std::strcmp(selected_q4k_4row_backend(CpuFeatures{false, false}), "scalar4") != 0) {
+        std::cerr << "scalar four-row fallback selection failed\\n";
         return 13;
     }
+#if defined(RONIN_X86_TARGETS)
+    if (select_q4k_4row(CpuFeatures{true, false}) != dot_q4k_q8k_avx2_4row ||
+        select_q4k_4row(CpuFeatures{true, true}) != dot_q4k_q8k_avx2_4row) {
+        std::cerr << "AVX2 shared-four-row dispatch selection failed\\n";
+        return 15;
+    }
+#endif
     std::mt19937 rng(0x51A7E);
     std::uniform_int_distribution<int> byte_dist(0, 255);
     std::uniform_int_distribution<int> activation_dist(-127, 127);
@@ -204,6 +209,13 @@ int main() {
             if (std::fabs(ref - got) > tolerance) {
                 std::cerr << "GGML reference/AVX2 mismatch case=" << c << "\n";
                 return 2;
+            }
+        }
+        if (vnni) {
+            const float got = dot_q4k_q8k_vnni(q4, q8);
+            if (std::fabs(ref - got) > tolerance) {
+                std::cerr << "GGML reference/VNNI mismatch case=" << c << "\\n";
+                return 3;
             }
         }
         if (avx2 || vnni) {
