@@ -48,13 +48,14 @@ static double pack_block_major(Projection& p) {
         std::chrono::steady_clock::now() - start).count();
 }
 
-static std::vector<float> run_scalar_row_major(const Projection& p) {
+static std::vector<float> run_scalar_row_major(
+    const Projection& p, const std::array<BlockQ8K, kBlocks>& activations) {
     std::vector<float> out(kRows, 0.0f);
     for (int row = 0; row < kRows; ++row)
         for (int b = 0; b < kBlocks; ++b)
             out[row] += dot_q4k_q8k_scalar(
                 p.row_major[static_cast<std::size_t>(row) * kBlocks + b],
-                p.activations[b]);
+                activations[b]);
     return out;
 }
 
@@ -78,16 +79,20 @@ static std::vector<float> run_block_major_individual(const Projection& p) {
     return out;
 }
 
-static std::vector<float> run_block_major_shared(const Projection& p, int tile_rows) {
+static std::vector<float> run_block_major_shared(
+    const Projection& p, const std::array<BlockQ8K, kBlocks>& activations,
+    int tile_rows, bool skip_exact_zero_blocks) {
     std::vector<float> out(kRows, 0.0f);
     for (int b = 0; b < kBlocks; ++b) {
+        // Exact skip only: Q8_K d==0 makes the complete block contribution zero.
+        if (skip_exact_zero_blocks && activations[b].d == 0.0f) continue;
         for (int tile = 0; tile < kRows; tile += tile_rows) {
             const int tile_end = std::min(kRows, tile + tile_rows);
             for (int row = tile; row < tile_end; row += 4) {
                 float partial[4];
                 dot_q4k_q8k_avx2_4row(
                     p.block_major.data() + static_cast<std::size_t>(b) * kRows + row,
-                    p.activations[b], partial);
+                    activations[b], partial);
                 for (int lane = 0; lane < 4; ++lane) out[row + lane] += partial[lane];
             }
         }
@@ -140,7 +145,7 @@ int main() {
         std::cerr << "invalid Q4_K layout conversion dimensions\n";
         return 4;
     }
-    const auto scalar = run_scalar_row_major(p);
+    const auto scalar = run_scalar_row_major(p, p.activations);
     const auto row_major = run_row_major_avx2(p);
     const auto block_individual = run_block_major_individual(p);
     if (!same(scalar, row_major) || !same(scalar, block_individual)) {
@@ -148,7 +153,7 @@ int main() {
         return 2;
     }
     for (int tile : {64, 128, 256, 512, 1024, 4096}) {
-        if (!same(scalar, run_block_major_shared(p, tile))) {
+        if (!same(scalar, run_block_major_shared(p, p.activations, tile, false))) {
             std::cerr << "projection shared/tiled parity failure tile_rows=" << tile << "\n";
             return 2;
         }
@@ -165,5 +170,28 @@ int main() {
     for (int tile : {64, 128, 256, 512, 1024, 4096})
         measure("block_major_shared_4row", tile, pack_ms,
                 [&] { return run_block_major_shared(p, tile); });
+    // Sparse path is exact-only: d==0 is a mathematically zero Q8_K block.
+    for (int zero_percent : {0, 25, 50}) {
+        auto sparse_activations = p.activations;
+        const int zero_blocks = kBlocks * zero_percent / 100;
+        for (int b = 0; b < zero_blocks; ++b) {
+            sparse_activations[b].d = 0.0f;
+            sparse_activations[b].qs.fill(0);
+            sparse_activations[b].bsums.fill(0);
+        }
+        const auto sparse_scalar = run_scalar_row_major(p, sparse_activations);
+        const auto no_skip = run_block_major_shared(p, sparse_activations, 512, false);
+        const auto skip = run_block_major_shared(p, sparse_activations, 512, true);
+        if (!same(sparse_scalar, no_skip) || !same(sparse_scalar, skip)) {
+            std::cerr << "exact-zero sparse skip parity failure sparsity="
+                      << zero_percent << "%\\n";
+            return 5;
+        }
+        const std::string suffix = std::to_string(zero_percent) + "pct_zero";
+        measure(("sparse_no_skip_" + suffix).c_str(), 512, pack_ms,
+                [&] { return run_block_major_shared(p, sparse_activations, 512, false); });
+        measure(("sparse_exact_skip_" + suffix).c_str(), 512, pack_ms,
+                [&] { return run_block_major_shared(p, sparse_activations, 512, true); });
+    }
     return 0;
 }
