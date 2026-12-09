@@ -178,6 +178,21 @@ def run_bench(bench, model, threads, output):
     return rows, time.perf_counter() - started
 
 
+def build_server_command(server, model, port, threads, context_size):
+    """Build a reproducible server command with model thinking disabled.
+
+    The reasoning channel remains separate from user-facing content so the
+    holdout never stores hidden reasoning traces.
+    """
+    return [
+        str(server), "-m", str(model),
+        "--host", "127.0.0.1", "--port", str(port),
+        "-t", str(threads), "-tb", str(threads),
+        "--ctx-size", str(context_size), "--parallel", "1",
+        "--alias", "ronin-local", "--metrics",
+        "--reasoning", "off", "--reasoning-format", "deepseek",
+    ]
+
 def rate_from_timings(timings, rate_key, count_key, ms_key):
     if not isinstance(timings, dict):
         return None
@@ -256,6 +271,8 @@ def main():
         "temperature": 0,
         "seed": 424242,
         "model_loads_per_prompt": 0,
+        "reasoning_mode": "off",
+        "reasoning_format": "deepseek (separate, not persisted)",
     }
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
@@ -264,13 +281,9 @@ def main():
 
     port = choose_port()
     base_url = f"http://127.0.0.1:{port}"
-    server_command = [
-        args.llama_server, "-m", str(model),
-        "--host", "127.0.0.1", "--port", str(port),
-        "-t", str(args.threads), "-tb", str(args.threads),
-        "--ctx-size", str(args.context_size), "--parallel", "1",
-        "--alias", "ronin-local", "--metrics",
-    ]
+    server_command = build_server_command(
+        args.llama_server, model, port, args.threads, args.context_size
+    )
     (output / "server-command.json").write_text(json.dumps(server_command, indent=2) + "\n")
     server_log = output / "llama-server.log"
     responses = []
