@@ -227,6 +227,17 @@ int main(int argc, char** argv) {
                __builtin_cpu_supports("avx512bw") &&
                __builtin_cpu_supports("avx512dq") &&
                __builtin_cpu_supports("avx512vnni");
+    if (has_avx2) {
+        for (int c = 0; c < kCases; ++c) {
+            const float ref = dot_q4k_q8k_scalar(q4[c], q8[c]);
+            const float got = dot_q4k_q8k_avx2(q4[c], q8[c]);
+            if (std::fabs(ref - got) > 1e-3f * std::max(1.0f, std::fabs(ref))) {
+                std::cerr << "Q4_K AVX2 parity failure at case " << c
+                          << ": scalar=" << ref << " avx2=" << got << "\\n";
+                return 2;
+            }
+        }
+    }
     if (has_vnni) {
         for (int c = 0; c < kCases; ++c) {
             const float ref = dot_q4k_q8k_scalar(q4[c], q8[c]);
