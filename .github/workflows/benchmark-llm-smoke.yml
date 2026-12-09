@@ -1,4 +1,4 @@
-name: CPU LLM smoke benchmark
+name: CPU LLM full-holdout benchmark
 
 on:
   workflow_dispatch:
@@ -17,6 +17,7 @@ on:
       - "scripts/run_llm_smoke.py"
       - "benchmarks/text-holdout-50.jsonl"
       - "configs/llm-matrix.yaml"
+      - "docs/CPU_SMOKE_BENCHMARK.md"
 
 permissions:
   contents: read
@@ -28,7 +29,7 @@ concurrency:
 jobs:
   cpu-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 360
     steps:
       - name: Download source archive (Git SHA-256 transport workaround)
         env:
@@ -91,7 +92,7 @@ jobs:
             --llama-bench .runtime/llama.cpp/build/bin/llama-bench \
             --holdout benchmarks/text-holdout-50.jsonl \
             --threads "$RONIN_THREADS" \
-            --max-items 5 \
+            --max-items 0 \
             --max-new-tokens 96 \
             --output artifacts/llm-smoke
 
