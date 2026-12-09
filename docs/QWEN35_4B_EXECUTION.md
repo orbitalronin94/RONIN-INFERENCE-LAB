@@ -1,0 +1,84 @@
+# Qwen3.5-4B native execution target
+
+**Decision:** RoninCPU's first complete model target is the pinned Qwen3.5-4B Q4_K_M GGUF already used by the full-model llama.cpp baseline. We are not inserting a smaller Qwen3 model as a prerequisite.
+
+## Frozen artifact
+
+| Field | Value |
+|---|---|
+| Repository | `ggml-org/Qwen3.5-4B-GGUF` |
+| Revision | `8d43d97` |
+| File | `Qwen3.5-4B-Q4_K_M.gguf` |
+| SHA-256 | `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14` |
+| Format | GGUF v3, Q4_K_M mixed tensor types |
+| Language backbone | 32-layer Qwen3.5 hybrid decoder |
+| Initial scope | Text-only, batch 1, context 2,048, CPU |
+
+The same artifact has a persistent llama.cpp baseline in [LLAMA_SERVER_FULL_HOLDOUT.md](LLAMA_SERVER_FULL_HOLDOUT.md): AMD EPYC 7763, four logical CPUs, four threads, 50 prompts, median 18.90 prefill tok/s, 9.09 decode tok/s, 2.29 s TTFT and 11.46 GiB peak RSS. Those are reference numbers only; RoninCPU has not generated a token with this model yet.
+
+## Architecture contract
+
+Qwen3.5-4B is not a stack of 32 ordinary softmax-attention blocks. Its language backbone has a repeating 3:1 hybrid schedule:
+
+- 24 Gated DeltaNet / recurrent linear-attention blocks.
+- 8 gated full-attention blocks (every fourth layer).
+- SwiGLU feed-forward network in all 32 blocks.
+- Hidden width 2,560; FFN width 9,216; vocabulary 248,320.
+- Full attention: 16 query heads, 4 KV heads, head dimension 256.
+- Partial multimodal RoPE: 64 rotary dimensions, base 10,000,000.
+- RMSNorm epsilon 1e-6.
+- DeltaNet: convolution kernel 4; state/head dimension 128; 16 key groups; 32 value/time-step heads; inner width 4,096.
+- Token embedding and LM head are tied; when `output.weight` is absent, logits use the embedding matrix.
+- The GGUF target is text inference. Vision tower/projector and MTP are outside the first execution milestone.
+
+The exact GGUF metadata and tensor names are validated by `runtime/ronin_cpu/qwen35_gguf_inspect.cpp` and the `test-qwen35-4b-gguf.yml` workflow. The inspector is a loader-contract gate, not an inference engine.
+
+## Execution work, in dependency order
+
+### 1. GGUF model loader
+- Parse architecture metadata, tokenizer arrays/chat template and tensor descriptors.
+- Validate all required per-layer tensors and dimensions before allocating runtime state.
+- Map weight payloads read-only; preserve Q4_K/Q6_K/F32/F16/BF16 types and reject unsupported types explicitly.
+- Build a named tensor registry; never infer a tensor's meaning from its position in the file.
+- Reuse the prepared row-major Q4_K path only where the tensor layout and operator contract match. Keep other quant types on validated fallbacks.
+
+### 2. Shared operators
+- Embedding gather and tied output projection.
+- Quantized matrix-vector / matrix-matrix dispatch, with F32/F16/BF16 support for non-Q4_K tensors.
+- RMSNorm, SiLU/SwiGLU, elementwise gates, reductions and shape/stride checks.
+- Every operator gets scalar reference tests and pinned GGML parity before SIMD tuning.
+
+### 3. Gated DeltaNet recurrent block
+- Input projections for Q/K/V and gate, plus beta/alpha parameters.
+- Causal depthwise convolution with a four-token per-sequence history.
+- Per-head Q/K normalization and the gated delta-rule recurrent state update.
+- Output normalization/gating and output projection.
+- Persistent state is per sequence and per recurrent layer; reset, fork, cancellation and sequence reuse must be explicit.
+- Validate token-by-token state evolution and full-prefill versus cached decode.
+
+### 4. Gated full-attention block
+- Q/K/V projections and Q/K normalization.
+- Partial MRoPE, causal GQA attention and attention output gate.
+- KV cache only for the eight full-attention layers; correct positions, masks, sequence boundaries and cache reset.
+- Validate prefill and incremental decode against the pinned reference.
+
+### 5. Hybrid graph and logits
+- Compose the 32 blocks in the metadata-defined order, then final RMSNorm and tied embedding projection.
+- Compare each block output, recurrent state, attention output and final logits against llama.cpp.
+- Require greedy next-token agreement on deterministic prompts before throughput measurements.
+
+### 6. Runtime and full-model benchmark
+- Tokenizer and embedded chat template; deterministic sampling and stop-token handling.
+- Batch-1 CLI first, bounded context/memory and diagnostics.
+- Same 50-prompt holdout, same model SHA, same CPU/threads/context/output cap and same runner family as llama.cpp.
+- Three independent runs; report load time, TTFT, prefill/decode tok/s, p50/p90 request latency, peak RSS, failures and output-quality score.
+
+## Current implementation state
+
+- GGUF v2/v3 reader, read-only mmap TensorViews and Q4_K packing prototype exist.
+- Real Qwen3.5-4B Q4_K layer benchmark exists for `blk.0.ffn_down.weight`; full-row prepared AVX2 has beaten pinned GGML x86 on three independent 4-vCPU runners with parity.
+- Direct row-major mmap preparation avoids the previous block-major intermediate and transpose. It retains a 13.64 MB prepared copy for this tensor.
+- Model-specific metadata/tensor contract inspector and real-file CI gate are the first R3 implementation step.
+- Tensor graph, DeltaNet, full-attention execution, tokenizer integration and RoninCPU end-to-end generation remain unimplemented.
+
+**No end-to-end speedup is claimed until RoninCPU actually loads this artifact, produces matching logits/tokens and completes the identical holdout.**
