@@ -87,11 +87,36 @@ std::vector<float> run_ggml_upstream(const Projection& p) {
     return out;
 }
 
+std::vector<float> run_ggml_generic(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    const auto* activations = reinterpret_cast<const block_q8_K*>(p.activations.data());
+    for (int row = 0; row < kRows; ++row) {
+        const auto* weights = reinterpret_cast<const block_q4_K*>(
+            p.row_major.data() + static_cast<std::size_t>(row) * kBlocks);
+        ggml_vec_dot_q4_K_q8_K_generic(
+            kK, &out[row], sizeof(float), weights, sizeof(block_q4_K),
+            activations, sizeof(block_q8_K), 1);
+    }
+    return out;
+}
+
 std::vector<float> run_ronin_row_major(const Projection& p) {
     std::vector<float> out(kRows, 0.0f);
     for (int row = 0; row < kRows; ++row) {
         for (int b = 0; b < kBlocks; ++b) {
             out[row] += dot_q4k_q8k_avx2(
+                p.row_major[static_cast<std::size_t>(row) * kBlocks + b],
+                p.activations[b]);
+        }
+    }
+    return out;
+}
+
+std::vector<float> run_ronin_scalar(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int row = 0; row < kRows; ++row) {
+        for (int b = 0; b < kBlocks; ++b) {
+            out[row] += dot_q4k_q8k_scalar(
                 p.row_major[static_cast<std::size_t>(row) * kBlocks + b],
                 p.activations[b]);
         }
@@ -192,11 +217,18 @@ int main() {
     if (pack_ms < 0.0) return 4;
 
     const auto ggml = run_ggml_upstream(p);
+    const auto ggml_generic = run_ggml_generic(p);
+    const auto ronin_scalar = run_ronin_scalar(p);
     const auto ronin_row = run_ronin_row_major(p);
     const auto ronin_block = run_ronin_block_major_individual(p);
     const auto ronin_shared = run_ronin_block_major_shared4(p);
-    if (!same(ggml, ronin_row) || !same(ggml, ronin_block) || !same(ggml, ronin_shared)) {
-        std::cerr << "upstream GGML / RoninCPU projection parity failed\n";
+    const bool x86_ok = same("GGML x86 vs generic", ggml_generic, ggml);
+    const bool scalar_ok = same("Ronin scalar vs GGML generic", ggml_generic, ronin_scalar);
+    const bool row_ok = same("Ronin AVX2 row vs GGML generic", ggml_generic, ronin_row);
+    const bool block_ok = same("Ronin AVX2 block vs GGML generic", ggml_generic, ronin_block);
+    const bool shared_ok = same("Ronin AVX2 shared4 vs GGML generic", ggml_generic, ronin_shared);
+    if (!x86_ok || !scalar_ok || !row_ok || !block_ok || !shared_ok) {
+        std::cerr << "upstream GGML / RoninCPU projection parity failed\\n";
         return 2;
     }
 
@@ -204,6 +236,7 @@ int main() {
               << ",K=" << kK << ",blocks_per_row=" << kBlocks
               << ",repetitions=" << kRepetitions << ",pack_ms=" << pack_ms << '\n';
     std::cout << "variant,pack_ms,median_ms,p90_ms,median_ns_per_output_block,p90_ns_per_output_block,checksum\n";
+    measure("llama_cpp_pinned_ggml_generic", 0.0, [&] { return run_ggml_generic(p); });
     measure("llama_cpp_pinned_ggml_x86", 0.0, [&] { return run_ggml_upstream(p); });
     measure("ronincpu_avx2_row_major", 0.0, [&] { return run_ronin_row_major(p); });
     measure("ronincpu_avx2_block_major_individual", pack_ms, [&] { return run_ronin_block_major_individual(p); });
