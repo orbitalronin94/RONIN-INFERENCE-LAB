@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <chrono>
+#include <iostream>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -149,6 +151,7 @@ bool recurrent_layer_step_f32(const Qwen35Model& model, std::size_t layer_index,
     std::vector<float> attention_output(kHidden);
     std::vector<float> attention_residual(kHidden);
 
+    const auto projection_start = std::chrono::steady_clock::now();
     if (!rms_norm_f32(input, reinterpret_cast<const float*>(attn_norm->data),
                       normalized.data(), kHidden, kRmsEpsilon))
         return fail("recurrent layer attention RMSNorm failed");
@@ -158,6 +161,9 @@ bool recurrent_layer_step_f32(const Qwen35Model& model, std::size_t layer_index,
         !linear_f32(*beta_weights, normalized.data(), beta_logits.data(), force_scalar, error))
         return false;
 
+    const double projections_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - projection_start).count();
+    const auto recurrence_start = std::chrono::steady_clock::now();
     if (!causal_depthwise_conv1d_step_f32(
             qkv.data(), reinterpret_cast<const float*>(conv_weights->data),
             state.conv_history.data(), conv_output.data(), kQkvWidth,
@@ -200,6 +206,9 @@ bool recurrent_layer_step_f32(const Qwen35Model& model, std::size_t layer_index,
             kValueHeads, kKeyDim, kValueDim, 1.0f / std::sqrt(static_cast<float>(kKeyDim))))
         return fail("Gated DeltaNet recurrent state update failed");
 
+    const double recurrence_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - recurrence_start).count();
+    const auto ssm_output_start = std::chrono::steady_clock::now();
     const float* ssm_norm_weights = reinterpret_cast<const float*>(ssm_norm->data);
     for (std::size_t head = 0; head < kValueHeads; ++head) {
         const std::size_t offset = head * kValueDim;
@@ -210,15 +219,29 @@ bool recurrent_layer_step_f32(const Qwen35Model& model, std::size_t layer_index,
             gated_normalized[offset + i] *= silu(z[offset + i]);
     }
 
+    const double ssm_norm_gate_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - ssm_output_start).count();
+    const auto ssm_projection_start = std::chrono::steady_clock::now();
     if (!linear_f32(*ssm_out, gated_normalized.data(), attention_output.data(),
                     force_scalar, error))
         return false;
+    const double ssm_projection_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - ssm_projection_start).count();
     for (std::size_t i = 0; i < kHidden; ++i)
         attention_residual[i] = input[i] + attention_output[i];
 
+    const auto ffn_start = std::chrono::steady_clock::now();
     if (!ffn_block_f32(*post_norm, *ffn_gate, *ffn_up, *ffn_down,
                        attention_residual.data(), output, force_scalar, error))
         return false;
+    const double ffn_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - ffn_start).count();
+    std::cerr << "recurrent_profile layer=" << layer_index
+              << " projections_ms=" << projections_ms
+              << " recurrence_ms=" << recurrence_ms
+              << " ssm_norm_gate_ms=" << ssm_norm_gate_ms
+              << " ssm_projection_ms=" << ssm_projection_ms
+              << " ffn_ms=" << ffn_ms << '\\n';
     if (error) error->clear();
     return true;
 }
