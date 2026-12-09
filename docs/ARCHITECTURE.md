@@ -29,7 +29,8 @@ flowchart TB
 | Four-row shared-activation Q4_K kernel | Experimental | Hot-cache A/B measurement only; not yet a full multi-block tensor operator. |
 | CPU feature detection and dispatch | Partial | Runtime ISA checks exist in the kernel prototype. |
 | Multi-block/multi-row GEMV | In progress | Must be validated on cache-resident and streaming working sets. |
-| GGUF reader, tensor operators and execution graph | Not implemented | Required before full model execution. |
+| GGUF reader and mmap TensorViews | Prototype | GGUF v2/v3 metadata, tensor bounds, strict storage-type checks, overlap rejection and direct Q4_K mmap-to-block-major packing; not yet a full model loader. |
+| Tensor operators and execution graph | Not implemented | Required before full model execution. |
 | KV cache, tokenizer integration and runtime API | Not implemented | Required for a usable local inference runtime. |
 | End-to-end model parity and performance | Not implemented | Requires logits parity before speed comparisons are meaningful. |
 
@@ -58,7 +59,8 @@ RoninCPU se construye por capas. El diagrama separa la capa experimental de kern
 | Kernel Q4_K de cuatro filas con activaciones compartidas | Experimental | Medición A/B en caché caliente; todavía no es un operador tensorial multibloque completo. |
 | Detección CPU y dispatch | Parcial | El prototipo comprueba las capacidades ISA en tiempo de ejecución. |
 | GEMV multifila/multibloque | En curso | Debe validarse con conjuntos residentes en caché y de streaming. |
-| Lector GGUF, operadores tensoriales y grafo de ejecución | No implementado | Necesarios para ejecutar modelos completos. |
+| Lector GGUF y TensorViews mmap | Prototipo | Metadatos GGUF v2/v3, límites de tensores, tipos estrictos, rechazo de solapamientos y empaquetado directo Q4_K desde mmap a block-major; aún no es un cargador completo. |
+| Operadores tensoriales y grafo de ejecución | No implementado | Necesarios para ejecutar modelos completos. |
 | KV cache, tokenizer y API runtime | No implementado | Necesarios para una inferencia local utilizable. |
 | Paridad y rendimiento integral | No implementado | Se necesita paridad de logits antes de comparar velocidad. |
 
