@@ -133,6 +133,34 @@ jobs:
           "$RUNNER_TEMP/q4k-real-gguf-gemv" "models/$MODEL_FILE" "$TARGET_TENSOR" \
             | tee artifacts/q4k-real-gguf-gemv.csv
 
+      - name: Validate benchmark CSV and repetition count
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import csv
+          import math
+          from pathlib import Path
+
+          rows = list(csv.reader(Path("artifacts/q4k-real-gguf-gemv.csv").open(newline="")))
+          if len(rows) != 6:
+              raise SystemExit(f"expected 6 CSV rows, got {len(rows)}")
+          metadata_header, metadata = rows[0], rows[1]
+          if len(metadata_header) != len(metadata):
+              raise SystemExit("metadata header/value column count mismatch")
+          meta = dict(zip(metadata_header, metadata))
+          if int(meta["repetitions"]) != 21:
+              raise SystemExit(f"expected 21 timed repetitions, got {meta['repetitions']}")
+          expected = {"ggml_pinned_x86", "ronin_v5_f16c_shuffle", "ronin_v7_prepared_scale"}
+          variants = {row[0] for row in rows[3:]}
+          if variants != expected:
+              raise SystemExit(f"unexpected benchmark variants: {variants}")
+          for row in rows[3:]:
+              median, p90, checksum = map(float, row[1:4])
+              if not all(math.isfinite(x) for x in (median, p90, checksum)) or median <= 0 or p90 <= 0:
+                  raise SystemExit(f"invalid measurement row: {row}")
+          print("CSV schema, variants, finite timings and 21 repetitions: OK")
+          PY
+
       - uses: actions/upload-artifact@v4
         with:
           name: ronincpu-real-gguf-gemv-${{ matrix.replica }}
