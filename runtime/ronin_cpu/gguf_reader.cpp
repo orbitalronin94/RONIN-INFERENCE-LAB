@@ -161,6 +161,16 @@ bool align_up(std::uint64_t value, std::uint32_t alignment, std::uint64_t& resul
 bool read_array(BinaryReader& reader, std::uint32_t element_type, std::uint64_t count,
                 MetadataArray& output, const ReadOptions& options) {
     if (count > options.max_array_elements) return reader.fail("GGUF array exceeds configured element limit");
+    std::uint64_t min_element_bytes = 0;
+    switch (element_type) {
+        case 0: case 1: case 7: min_element_bytes = 1; break;
+        case 2: case 3: min_element_bytes = 2; break;
+        case 4: case 5: case 6: min_element_bytes = 4; break;
+        case 8: case 10: case 11: case 12: min_element_bytes = 8; break;
+        default: return reader.fail("unsupported GGUF array element type " + std::to_string(element_type));
+    }
+    if (count > reader.remaining() / min_element_bytes)
+        return reader.fail("truncated GGUF array payload");
 
     switch (element_type) {
         case 0: case 2: case 4: case 10: {
@@ -263,7 +273,7 @@ bool read_metadata_value(BinaryReader& reader, MetadataValue& output, const Read
     }
 }
 
-bool get_alignment(const File& file, std::uint32_t& alignment, std::string* error) {
+bool get_alignment(const File& file, std::uint32_t& alignment, std::string* error, std::uint32_t max_alignment) {
     const auto it = file.metadata.find("general.alignment");
     if (it == file.metadata.end()) {
         alignment = 32;
@@ -276,8 +286,8 @@ bool get_alignment(const File& file, std::uint32_t& alignment, std::string* erro
         if (error) *error = "general.alignment must be a positive integer";
         return false;
     }
-    if (value == 0 || value > (1U << 20) || (value & (value - 1)) != 0) {
-        if (error) *error = "general.alignment must be a power of two in [1, 1048576]";
+    if (value == 0 || value > max_alignment || (value & (value - 1)) != 0) {
+        if (error) *error = "general.alignment must be a power of two within the configured limit";
         return false;
     }
     alignment = static_cast<std::uint32_t>(value);
@@ -414,7 +424,7 @@ std::optional<File> read_file(const std::string& path, std::string* error, const
         file.tensors.push_back(std::move(tensor));
     }
 
-    if (!get_alignment(file, file.alignment, error)) return std::nullopt;
+    if (!get_alignment(file, file.alignment, error, options.max_alignment)) return std::nullopt;
     if (!align_up(reader.position(), file.alignment, file.data_offset) || file.data_offset > file.file_size) {
         if (error) *error = "invalid or overflowing GGUF tensor data offset";
         return std::nullopt;
