@@ -594,9 +594,6 @@ static float dot_q4k_q8k_avx2_row_v7_prepared(
     const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
     __m256 scaled_acc = _mm256_setzero_ps();
     __m128 min_acc = _mm_setzero_ps();
-    static constexpr std::uint32_t kmask1 = 0x3f3f3f3f;
-    static constexpr std::uint32_t kmask2 = 0x0f0f0f0f;
-    static constexpr std::uint32_t kmask3 = 0x03030303;
     static constexpr auto shuffle_masks = [] {
         std::array<std::array<std::uint8_t, 32>, 8> masks{};
         for (int pair = 0; pair < 8; ++pair) {
@@ -609,7 +606,7 @@ static float dot_q4k_q8k_avx2_row_v7_prepared(
     }();
 
     for (int block = 0; block < block_count; ++block) {
-        const BlockQ4K& x = weights[block];
+        const BlockQ4KPrepared& x = weights[block];
         const BlockQ8K& y = activations[block];
         const __m128i scale_min_bytes = _mm_loadu_si128(
             reinterpret_cast<const __m128i*>(x.scale_min.data()));
