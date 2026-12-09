@@ -99,6 +99,19 @@ jobs:
           objdump -d -Mintel --demangle "$RUNNER_TEMP/q4k-upstream-compare" > artifacts/q4k-upstream-compare.asm
           test -s artifacts/q4k-upstream-compare.asm
 
+      - name: Emit no-inline kernel assembly for instruction analysis
+        run: |
+          set -euo pipefail
+          c++ -O3 -std=c++17 -fno-tree-vectorize -fno-inline -S -masm=intel \
+            -I .runtime/llama.cpp/ggml/include \
+            -I .runtime/llama.cpp/ggml/src \
+            -I .runtime/llama.cpp/ggml/src/ggml-cpu \
+            source/runtime/ronin_cpu/q4k_ggml_upstream_compare.cpp \
+            -o artifacts/q4k-kernels-noinline.s
+          grep -nE 'dot_q4k_q8k_avx2_row_(v3_table|v5_shuffle|v6_f16c_broadcast)' \
+            artifacts/q4k-kernels-noinline.s > artifacts/kernel-asm-index.txt
+          test -s artifacts/kernel-asm-index.txt
+
       - name: Verify parity and measure identical Q4_K projections
         run: |
           set -euo pipefail
