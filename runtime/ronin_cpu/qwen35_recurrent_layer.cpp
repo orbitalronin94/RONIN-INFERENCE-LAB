@@ -167,10 +167,10 @@ bool recurrent_layer_step_f32(const Qwen35Model& model, std::size_t layer_index,
     // Conv channels are laid out as [Q:16x128][K:16x128][V:32x128].
     const std::size_t q_width = kKeyHeads * kKeyDim;
     const std::size_t v_offset = 2 * q_width;
-    // Qwen3.5 repeats each key head into two consecutive value heads.
-    // This is repeat_interleave semantics: [q0,q0,q1,q1,...], not tiling.
+    // GGML's Gated DeltaNet maps value head h to key head h % H_k.
+    // With 32 value heads and 16 key heads this tiles the key-head sequence twice.
     for (std::size_t value_head = 0; value_head < kValueHeads; ++value_head) {
-        const std::size_t key_head = value_head / (kValueHeads / kKeyHeads);
+        const std::size_t key_head = value_head % kKeyHeads;
         const float* q_head = conv_output.data() + key_head * kKeyDim;
         const float* k_head = conv_output.data() + q_width + key_head * kKeyDim;
         float q_normalized[kKeyDim];
