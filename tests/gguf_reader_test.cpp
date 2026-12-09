@@ -139,11 +139,36 @@ int main() {
     assert(!read_file(misaligned_path.string(), &error).has_value());
     assert(error.find("aligned") != std::string::npos);
 
+    // Alignment metadata must be a positive power of two.
+    std::vector<std::uint8_t> bad_alignment{'G','G','U','F'};
+    put_u32(bad_alignment, 3); put_u64(bad_alignment, 0); put_u64(bad_alignment, 1);
+    put_string(bad_alignment, "general.alignment"); put_u32(bad_alignment, 4); put_u32(bad_alignment, 3);
+    const auto bad_alignment_path = temp_path("bad-alignment");
+    write_file(bad_alignment_path, bad_alignment);
+    error.clear();
+    assert(!read_file(bad_alignment_path.string(), &error).has_value());
+    assert(error.find("power of two") != std::string::npos);
+
+    // Quantized dimensions must respect the GGML block size.
+    std::vector<std::uint8_t> bad_block{'G','G','U','F'};
+    put_u32(bad_block, 3); put_u64(bad_block, 1); put_u64(bad_block, 0);
+    put_string(bad_block, "bad_q4k"); put_u32(bad_block, 1); put_u64(bad_block, 255);
+    put_u32(bad_block, 12); put_u64(bad_block, 0);
+    while (bad_block.size() % 32) bad_block.push_back(0);
+    bad_block.resize(bad_block.size() + 144, 0);
+    const auto bad_block_path = temp_path("bad-block");
+    write_file(bad_block_path, bad_block);
+    error.clear();
+    assert(!read_file(bad_block_path.string(), &error).has_value());
+    assert(error.find("block size") != std::string::npos);
+
     std::filesystem::remove(valid_path);
     std::filesystem::remove(bad_magic_path);
     std::filesystem::remove(truncated_path);
     std::filesystem::remove(bad_version_path);
     std::filesystem::remove(misaligned_path);
+    std::filesystem::remove(bad_alignment_path);
+    std::filesystem::remove(bad_block_path);
 
     std::cout << "GGUF v2/v3 metadata and tensor descriptor tests: PASS\n";
     return 0;
