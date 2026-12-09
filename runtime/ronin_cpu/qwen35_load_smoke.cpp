@@ -1,6 +1,7 @@
 #include "qwen35_model.h"
 #include "qwen35_ffn.h"
 #include "qwen35_recurrent_layer.h"
+#include "qwen35_attention_layer.h"
 #include "qwen35_q4k_projection.h"
 
 #include <algorithm>
@@ -302,6 +303,95 @@ int main(int argc, char** argv) {
               << "real_qwen35_recurrent_layer_repetitions=" << layer_repetitions << '\n'
               << "real_qwen35_recurrent_layer_stateful_parity=PASS\n"
               << "real_qwen35_recurrent_layer=PASS\n";
+    ronin::qwen35::Qwen35AttentionState attention_auto_state;
+    ronin::qwen35::Qwen35AttentionState attention_scalar_state;
+    std::vector<float> attention_auto_output(ffn_hidden);
+    std::vector<float> attention_scalar_output(ffn_hidden);
+    for (std::size_t token = 0; token < 2; ++token) {
+        const float* token_input = sequence_inputs[token];
+        if (!ronin::qwen35::full_attention_layer_step_f32(
+                model, 3, attention_auto_state, token_input,
+                attention_auto_output.data(), 16, false, &error) ||
+            !ronin::qwen35::full_attention_layer_step_f32(
+                model, 3, attention_scalar_state, token_input,
+                attention_scalar_output.data(), 16, true, &error)) {
+            std::cerr << "real Qwen3.5 full-attention layer step failed: " << error << '\n';
+            return 30;
+        }
+        for (std::size_t i = 0; i < ffn_hidden; ++i) {
+            const double tolerance = 8e-3 *
+                std::max(1.0, std::fabs(static_cast<double>(attention_scalar_output[i])));
+            if (!std::isfinite(attention_auto_output[i]) ||
+                !std::isfinite(attention_scalar_output[i]) ||
+                std::fabs(static_cast<double>(attention_auto_output[i]) -
+                          attention_scalar_output[i]) > tolerance) {
+                std::cerr << "full-attention scalar/automatic parity failed at token "
+                          << token << " row " << i << '\n';
+                return 31;
+            }
+        }
+    }
+    if (attention_auto_state.token_count != 2 ||
+        attention_auto_state.keys.size() != 2 * 4 * 256 ||
+        attention_auto_state.values.size() != 2 * 4 * 256) {
+        std::cerr << "full-attention KV cache dimensions are invalid\n";
+        return 32;
+    }
+
+    constexpr std::size_t attention_repetitions = 3;
+    std::array<double, attention_repetitions> attention_auto_samples{};
+    std::array<double, attention_repetitions> attention_scalar_samples{};
+    auto run_attention_once = [&](bool force_scalar,
+                                  ronin::qwen35::Qwen35AttentionState& cache,
+                                  std::vector<float>& destination,
+                                  double& elapsed_ms) {
+        cache.reset();
+        const auto start = std::chrono::steady_clock::now();
+        const bool ok = ronin::qwen35::full_attention_layer_step_f32(
+            model, 3, cache, layer_input_0.data(), destination.data(),
+            16, force_scalar, &error);
+        elapsed_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+        return ok;
+    };
+    for (std::size_t rep = 0; rep < attention_repetitions; ++rep) {
+        if (!run_attention_once(false, attention_auto_state, attention_auto_output,
+                                attention_auto_samples[rep]) ||
+            !run_attention_once(true, attention_scalar_state, attention_scalar_output,
+                                attention_scalar_samples[rep])) {
+            std::cerr << "Qwen3.5 full-attention benchmark failed: " << error << '\n';
+            return 33;
+        }
+        for (std::size_t row = 0; row < ffn_hidden; ++row) {
+            const double tolerance = 8e-3 *
+                std::max(1.0, std::fabs(static_cast<double>(attention_scalar_output[row])));
+            if (!std::isfinite(attention_auto_output[row]) ||
+                !std::isfinite(attention_scalar_output[row]) ||
+                std::fabs(static_cast<double>(attention_auto_output[row]) -
+                          attention_scalar_output[row]) > tolerance) {
+                std::cerr << "timed full-attention parity failed at row " << row << '\n';
+                return 34;
+            }
+        }
+    }
+    std::sort(attention_auto_samples.begin(), attention_auto_samples.end());
+    std::sort(attention_scalar_samples.begin(), attention_scalar_samples.end());
+    const double attention_auto_median = attention_auto_samples[attention_repetitions / 2];
+    const double attention_scalar_median = attention_scalar_samples[attention_repetitions / 2];
+    const double attention_speedup = attention_auto_median > 0.0
+        ? attention_scalar_median / attention_auto_median : 0.0;
+    double attention_checksum = 0.0;
+    for (std::size_t i = 0; i < attention_auto_output.size(); ++i)
+        attention_checksum += attention_auto_output[i] * (1.0 + (i % 11) * 0.001);
+    std::cout << "real_qwen35_full_attention_checksum=" << attention_checksum << '\n'
+              << std::fixed << std::setprecision(4)
+              << "real_qwen35_full_attention_auto_median_ms=" << attention_auto_median << '\n'
+              << "real_qwen35_full_attention_scalar_median_ms=" << attention_scalar_median << '\n'
+              << "real_qwen35_full_attention_scalar_over_auto_speedup=" << attention_speedup << '\n'
+              << "real_qwen35_full_attention_repetitions=" << attention_repetitions << '\n'
+              << "real_qwen35_full_attention_kv_cache=PASS\n"
+              << "real_qwen35_full_attention=PASS\n";
+
     std::cout << "tensor_inventory_begin\n";
     for (const auto& descriptor : model.gguf_file().tensors) {
         std::cout << "tensor=" << descriptor.name
