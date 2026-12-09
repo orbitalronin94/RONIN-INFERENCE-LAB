@@ -3,6 +3,7 @@
 
 #include <cassert>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -191,6 +192,12 @@ int main() {
     assert(pack_q4k_tensor_view_block_major(
         *q4k_view, packed_blocks, &error));
     assert(packed_blocks.size() == 8);
+    std::vector<Q4KTestBlock> tiled_packed;
+    assert(pack_q4k_tensor_view_block_major(
+        *q4k_view, tiled_packed, &error, 2));
+    assert(tiled_packed.size() == packed_blocks.size());
+    assert(std::memcmp(tiled_packed.data(), packed_blocks.data(),
+                       packed_blocks.size() * sizeof(Q4KTestBlock)) == 0);
     // Source is [row][K-block], destination is [K-block][row].
     for (int block = 0; block < 2; ++block) {
         for (int row = 0; row < 4; ++row) {
