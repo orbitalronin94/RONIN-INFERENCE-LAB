@@ -75,6 +75,8 @@ def main():
         "python": sys.version,
         "cpu_count": os.cpu_count(),
         "threads": args.threads,
+        "engine": "llama.cpp",
+        "engine_revision": os.getenv("RONIN_ENGINE_COMMIT", "unknown"),
         "model_file": str(model),
         "model_bytes": model.stat().st_size,
         "model_sha256": sha256(model),
