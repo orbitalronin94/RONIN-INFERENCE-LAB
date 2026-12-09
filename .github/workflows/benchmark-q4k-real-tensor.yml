@@ -1,6 +1,8 @@
 name: Q4_K real-GGUF tensor A/B — V7 vs upstream
 
 on:
+  push:
+    branches: [run/q4k-real-tensor-v7-3runner-once]
   workflow_dispatch:
 
 permissions:
