@@ -38,6 +38,12 @@ on:
       - "runtime/ronin_cpu/qwen35_q4k_projection_test.cpp"
       - "runtime/ronin_cpu/qwen35_ffn.cpp"
       - "runtime/ronin_cpu/qwen35_ffn.h"
+      - "runtime/ronin_cpu/qwen35_recurrent_layer.cpp"
+      - "runtime/ronin_cpu/qwen35_recurrent_layer.h"
+      - "runtime/ronin_cpu/qwen35_attention_layer.cpp"
+      - "runtime/ronin_cpu/qwen35_attention_layer.h"
+      - "runtime/ronin_cpu/qwen35_session.cpp"
+      - "runtime/ronin_cpu/qwen35_session.h"
       - "runtime/ronin_cpu/qwen35_linear.cpp"
       - "runtime/ronin_cpu/qwen35_linear.h"
       - "runtime/ronin_cpu/qwen35_linear_test.cpp"
@@ -56,6 +62,8 @@ env:
   MODEL_REVISION: 8d43d97
   MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
   MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  OMP_NUM_THREADS: 4
+  MKL_NUM_THREADS: 4
 
 concurrency:
   group: ronin-qwen35-4b-gguf-contract-${{ github.ref }}
