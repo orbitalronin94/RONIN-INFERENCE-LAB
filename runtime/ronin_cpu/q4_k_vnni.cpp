@@ -287,6 +287,84 @@ static float dot_q4k_q8k_avx2_row_v2(
     return result;
 }
 
+// Full-row AVX-512 VNNI path. Each 512-bit dot handles two adjacent
+// 32-value Q4_K groups; lane scales are applied before accumulation.
+__attribute__((target("avx512f,avx512bw,avx512vl,avx512vnni,fma")))
+static float dot_q4k_q8k_vnni_row(
+    const BlockQ4K* weights, const BlockQ8K* activations, int block_count) {
+    const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
+    __m512 scaled_acc = _mm512_setzero_ps();
+    __m128 min_acc = _mm_setzero_ps();
+    static constexpr std::uint32_t kmask1 = 0x3f3f3f3f;
+    static constexpr std::uint32_t kmask2 = 0x0f0f0f0f;
+    static constexpr std::uint32_t kmask3 = 0x03030303;
+
+    for (int block = 0; block < block_count; ++block) {
+        const BlockQ4K& x = weights[block];
+        const BlockQ8K& y = activations[block];
+        std::uint32_t unpacked[4];
+        std::memcpy(unpacked, x.scales.data(), 12);
+        unpacked[3] = ((unpacked[2] >> 4) & kmask2) |
+                      (((unpacked[1] >> 6) & kmask3) << 4);
+        const std::uint32_t upper = unpacked[1] & kmask1;
+        unpacked[1] = (unpacked[2] & kmask2) |
+                      (((unpacked[0] >> 6) & kmask3) << 4);
+        unpacked[2] = upper;
+
+        const __m256i scales_and_mins = _mm256_cvtepu8_epi16(
+            _mm_set_epi32(unpacked[3], unpacked[2], unpacked[1], unpacked[0] & kmask1));
+        const std::uint8_t* scales =
+            reinterpret_cast<const std::uint8_t*>(&unpacked[0]);
+
+        const __m256i q8_sums_256 = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(y.bsums.data()));
+        const __m128i q8_sums = _mm_hadd_epi16(
+            _mm256_extracti128_si256(q8_sums_256, 0),
+            _mm256_extracti128_si256(q8_sums_256, 1));
+        const __m128i min_products = _mm_madd_epi16(
+            _mm256_extracti128_si256(scales_and_mins, 1), q8_sums);
+
+        const float d = y.d * fp16_to_fp32(x.d);
+        const float dmin = -y.d * fp16_to_fp32(x.dmin);
+        min_acc = _mm_fmadd_ps(
+            _mm_set1_ps(dmin), _mm_cvtepi32_ps(min_products), min_acc);
+
+        __m512i block_dot = _mm512_setzero_si512();
+        for (int pair = 0; pair < 4; ++pair) {
+            const __m256i packed = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(x.qs.data() + pair * 32));
+            const __m256i q4_low = _mm256_and_si256(packed, nibble_mask);
+            const __m256i q4_high = _mm256_and_si256(
+                _mm256_srli_epi16(packed, 4), nibble_mask);
+            __m512i q4_values = _mm512_castsi256_si512(q4_low);
+            q4_values = _mm512_inserti64x4(q4_values, q4_high, 1);
+            const __m512i q8_values = _mm512_loadu_si512(
+                reinterpret_cast<const void*>(y.qs.data() + pair * 64));
+
+            __m512i lane_scales = _mm512_set1_epi32(
+                static_cast<int>(scales[pair * 2 + 1]));
+            lane_scales = _mm512_mask_mov_epi32(
+                lane_scales, 0x00ff,
+                _mm512_set1_epi32(static_cast<int>(scales[pair * 2])));
+            const __m512i dot = _mm512_dpbusd_epi32(
+                _mm512_setzero_si512(), q4_values, q8_values);
+            block_dot = _mm512_add_epi32(
+                block_dot, _mm512_mullo_epi32(dot, lane_scales));
+        }
+        scaled_acc = _mm512_fmadd_ps(
+            _mm512_set1_ps(d), _mm512_cvtepi32_ps(block_dot), scaled_acc);
+    }
+
+    alignas(64) float scaled_lanes[16];
+    alignas(16) float min_lanes[4];
+    _mm512_store_ps(scaled_lanes, scaled_acc);
+    _mm_store_ps(min_lanes, min_acc);
+    float result = 0.0f;
+    for (float lane : scaled_lanes) result += lane;
+    for (float lane : min_lanes) result += lane;
+    return result;
+}
+
 __attribute__((target("avx2")))
 static float dot_q4k_q8k_avx2_unroll2(const BlockQ4K& x, const BlockQ8K& y) {
     const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
