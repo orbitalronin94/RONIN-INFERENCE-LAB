@@ -224,6 +224,25 @@ A dedicated three-runner benchmark **48338156065** measured the 9 MiB synthetic 
 
 The direct path avoids one extra 9,437,184-byte source-layout allocation and reduced measured peak RSS by about 9 MiB on every runner. GGUF parse took 0.026–0.037 ms and mmap open 0.010–0.011 ms. All direct and materialized outputs had the same full-payload checksum. Fixture writing is reported separately and is not included in pack timing. This is a synthetic loader-path measurement, not full-model load or decode performance.
 
+A second experiment now uses the pinned **real Qwen3.5-4B Q4_K_M** artifact rather than a synthetic fixture. Model identity: `ggml-org/Qwen3.5-4B-GGUF`, revision `8d43d97`, file size **3,032,091,584 bytes**, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`. Actions run **48340901696** passed on three 4-vCPU GitHub runners (two EPYC 9V45 replicas and one EPYC 9V74); each variant used 11 samples, median and nearest-rank p90. It packed the largest eligible Q4_K tensor and the largest eligible projection tensor, preserving full-payload checksums.
+
+| Real tensor | CPU replica | Direct mmap median / p90 | Materialize + pack median / p90 | Median speedup |
+|---|---|---:|---:|---:|
+| `token_embd.weight` · 357,580,800 B | EPYC 9V45 #1 | 128.854 / 135.751 ms | 273.560 / 316.205 ms | 2.12× |
+| same | EPYC 9V45 #2 | 147.334 / 159.612 ms | 310.885 / 318.507 ms | 2.11× |
+| same | EPYC 9V74 | 154.639 / 157.011 ms | 324.847 / 344.487 ms | 2.10× |
+| `blk.0.ffn_down.weight` · 13,271,040 B | EPYC 9V45 #1 | 1.022 / 1.212 ms | 9.988 / 10.125 ms | 9.77× |
+| same | EPYC 9V45 #2 | 1.300 / 1.348 ms | 11.724 / 11.949 ms | 9.02× |
+| same | EPYC 9V74 | 1.397 / 1.625 ms | 11.153 / 11.501 ms | 7.98× |
+
+The 358 MB embedding tensor saved approximately **341 MiB of peak RSS** (direct 726,316–726,480 KiB vs materialize+pack 1,075,392–1,075,644 KiB). The 13.3 MB projection tensor saved about **12.6 MiB**. The 9 MiB synthetic fixture in the same run showed 0.702–0.783 ms direct vs 8.050–8.491 ms materialize+pack (10.3–11.5×). All direct/materialized full-payload checksums matched. CSVs, model SHA, runner inventory and memory snapshots are retained in the three run artifacts.
+
+This is now real-model tensor evidence for the loader optimization. It is still **not** a full model-load benchmark, a transformer operator benchmark or a token-generation speedup. The benchmark allocates the destination packed tensor and compares the extra row-major materialization path; automatic load integration, lifetime/cache policy, aggregate model RSS and end-to-end inference remain open.
+
+### GGUF reader hardening (R2)
+
+The GGUF reader now rejects overlapping tensor payload ranges even when each tensor's range is individually in bounds, and reports unsupported GGML storage types explicitly rather than silently accepting a descriptor whose byte size cannot be validated. Regression fixtures cover overlapping payloads, unsupported types and dimension-to-byte-size overflow. The first overflow fixture exposed a test-order issue (the offset-bounds guard fired before the intended arithmetic guard); the fixture was corrected to keep one block in-bounds. The corrected full validation passed in Actions **48341113342**.
+
 ### Exact-zero Q8_K activation skipping and dispatch comparison (2026-12-09)
 
 The 4096×4096 projection benchmark now tests an exact-zero skip at the K-block loop: if a Q8_K activation block has `d == 0.0f`, the complete Q4_K × Q8_K contribution is mathematically zero and the four-row weight tile can be skipped. No thresholding or approximate pruning is used. Zero blocks are interleaved through the 16 K blocks (25% or 50%) to avoid a trivially contiguous branch pattern.
