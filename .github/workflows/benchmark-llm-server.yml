@@ -35,6 +35,7 @@ env:
   LLAMA_CPP_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
   MODEL_FILTER: ${{ github.event_name == 'pull_request' && 'qwen3.5-4b-instruct' || (github.event_name == 'push' && 'qwen3.5-4b-instruct') || github.event.inputs.model || 'all' }}
   MODEL_CACHE_REVISION: 8d43d97
+  LLAMA_BUILD_PROFILE: native-server-bench-v1
 
 concurrency:
   group: ronin-full-model-server-${{ github.ref }}
@@ -82,16 +83,20 @@ jobs:
           free -h | tee artifacts/full-model/memory.txt
           compiler="$(c++ -dumpfullversion -dumpversion)"
           cmake_version="$(cmake --version | head -n1 | tr ' ' '-')"
+          cpu_model="$(lscpu | awk -F: '/Model name:/ {sub(/^[[:space:]]+/, "", $2); print $2; exit}' | sed 's/[^A-Za-z0-9._-]/-/g')"
+          isa_hash="$(awk -F: '/^Flags:/ {print $2; exit}' /proc/cpuinfo | tr ' ' '\n' | sort -u | tr '\n' ' ' | sha256sum | cut -c1-12)"
           echo "compiler=$compiler" >> "$GITHUB_OUTPUT"
           echo "cmake=$cmake_version" >> "$GITHUB_OUTPUT"
-          printf 'compiler=%s\ncmake=%s\n' "$compiler" "$cmake_version" > artifacts/full-model/toolchain.txt
+          echo "cpu_model=$cpu_model" >> "$GITHUB_OUTPUT"
+          echo "isa_hash=$isa_hash" >> "$GITHUB_OUTPUT"
+          printf "compiler=%s\ncmake=%s\ncpu_model=%s\nisa_hash=%s\n" "$compiler" "$cmake_version" "$cpu_model" "$isa_hash" > artifacts/full-model/toolchain.txt
 
       - name: Restore frozen llama.cpp source and build
         id: llama-build-cache
         uses: actions/cache/restore@v4
         with:
           path: .runtime/llama.cpp
-          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
+          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ env.LLAMA_BUILD_PROFILE }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}-${{ steps.toolchain.outputs.cpu_model }}-${{ steps.toolchain.outputs.isa_hash }}
 
       - name: Fetch pinned llama.cpp only on cache miss
         run: |
