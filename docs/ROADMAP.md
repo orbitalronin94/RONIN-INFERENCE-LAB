@@ -241,3 +241,18 @@ Registrar commit y estado dirty; CPU/ISA/núcleos/RAM; SO/compilador/flags; ruta
 ### Límites del proyecto
 
 La investigación web, la interfaz de asistente, la recopilación de datasets, el entrenamiento y la generación de imágenes no son entregables del núcleo del runtime. Deben mantenerse separados o como trabajo histórico para no ocultar la misión de RoninCPU.
+
+
+## Cross-cutting engineering lesson: Anthropic's Python-to-Rust migration (2026-12-09)
+
+Anthropic's November 25, 2026 engineering write-up describes migrating its Messages API request path from Python to Rust. The reported gains (about 70% less CPU per request, over 80% less memory per request, and about 20% lower median time-to-first-token) apply to the API service surrounding model execution; they are **not** evidence that Rust makes the model's matrix kernels or token generation intrinsically faster.
+
+Adopt the transferable method, not the headline numbers:
+
+- Keep the hot quantized math in native kernels; evaluate Rust for a future control-plane/runtime layer (request parsing, tokenizer orchestration, scheduling, streaming, cancellation and memory ownership) only after R3/R4 provide stable interfaces.
+- Build a replayable parity harness before a language migration. Feed identical tokenized requests and identical captured model outputs to both implementations, then compare normalized intermediate events and final streamed responses.
+- Add shadow-mode comparisons and privacy-safe mismatch fingerprints. Do not log prompts or customer content to identify a divergence.
+- Turn every confirmed mismatch into a regression test and a migration rule; keep human review for semantic changes.
+- Measure CPU/request, allocations/RSS, TTFT and full request latency separately from model prefill/decode tokens/s. Never add the API-layer percentage to a kernel speedup.
+
+This is a future R4/R5 evaluation, not a reason to rewrite the current C++ kernel prototype now. The first gate is a stable end-to-end RoninCPU request path with a pinned llama.cpp reference and deterministic replay.
