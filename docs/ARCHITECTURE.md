@@ -1,84 +1,101 @@
 # RoninCPU architecture / Arquitectura de RoninCPU
 
-RoninCPU is being built in layers. The diagram distinguishes the implemented experimental kernel layer from components that remain planned.
+**Architecture decision, 2026-12-09:** upstream llama.cpp is the production execution base. Ronin is a compact patch set for CPU performance, not a second runtime.
 
 ## System view
 
 ```mermaid
 flowchart TB
-    A["Local CLI / API"] --> B["Runtime lifecycle and scheduler"]
-    B --> C["Execution graph"]
-    C --> D["Tensor operators"]
-    D --> E["Quantized kernel dispatch"]
-    E --> F["Scalar reference"]
-    E --> G["AVX2 kernels"]
-    E --> H["AVX-512 / VNNI kernels"]
-    C --> I["KV cache — 8 full-attention layers"]
-    C --> J["Tokenizer and chat template"]
-    C --> R["DeltaNet recurrent state — 24 linear-attention layers"]
-    C --> S["Qwen3.5 hybrid layer scheduler — 3:1"]
-    K["GGUF reader and mmap"] --> C
-    L["CPU feature detection"] --> E
-    M["Pinned llama.cpp baseline"] -. "same-host comparison" .-> E
-    N["Correctness oracle / GGML parity"] -. "independent validation" .-> E
+    A["CLI / Server / API — upstream"] --> B["Tokenizer, templates, sampling — upstream"]
+    B --> C["Model loader + GGUF + mmap — upstream"]
+    C --> D["Model architecture + execution graph — upstream"]
+    D --> E["Scheduler / KV cache / recurrent state — upstream"]
+    D --> F["GGML tensor operations"]
+    F --> G["Upstream CPU kernels — correctness control + fallback"]
+    F --> H["Ronin CPU patch — only after paired win"]
+    H --> I["Scalar oracle + parity tests"]
+    J["Pinned pristine upstream build"] -. "same-host A/B control" .-> H
+    K["Full-model holdout + latency + RSS"] --> J
+    K --> H
 ```
 
-## Current implementation boundary
+## Boundary of ownership
 
-| Component | State | Notes |
+| Subsystem | Production owner | Ronin policy |
 |---|---|---|
-| Q4_0 and Q4_K × Q8_K block kernels | Experimental | Scalar and SIMD paths; Q4_K arithmetic has passed an independent GGML oracle on 10,000 randomized valid block pairs. |
-| Four-row shared-activation Q4_K kernel | Experimental | Hot-cache A/B measurement only; not yet a full multi-block tensor operator. |
-| CPU feature detection and dispatch | Partial | Runtime ISA checks exist in the kernel prototype. |
-| Multi-block/multi-row GEMV | In progress | Must be validated on cache-resident and streaming working sets. |
-| GGUF reader and mmap TensorViews | Prototype | GGUF v2/v3 metadata, tensor bounds, strict storage-type checks, overlap rejection and direct Q4_K mmap preparation; Qwen3.5-4B model-contract inspector is being added. |
-| Qwen3.5-4B architecture contract | Initial gate | Pinned Q4_K_M metadata/tensor inventory; 24 Gated DeltaNet + 8 full-attention layers. Inspector validates the file, but does not execute it. |
-| DeltaNet recurrent operator/state | Not implemented | Causal convolution history, gated delta-rule state, per-sequence lifecycle. |
-| Gated full attention / partial MRoPE | Not implemented | GQA, Q/K normalization, partial multimodal RoPE and KV cache for eight layers. |
-| Tensor operators and execution graph | Not implemented | Required before full model execution. |
-| KV cache, tokenizer integration and runtime API | Not implemented | Required for a usable local inference runtime; Qwen3.5 also requires recurrent DeltaNet state. |
-| End-to-end model parity and performance | Not implemented | Requires logits parity before speed comparisons are meaningful. |
+| GGUF parsing, tensor registry, mmap | Upstream | Do not maintain a parallel loader. |
+| Tokenizer, BPE, chat templates | Upstream | Reuse exact upstream model metadata and tokenization. |
+| Architecture implementations / graph | Upstream | Keep model graph and operator semantics unchanged. |
+| Attention, GQA, DeltaNet state, KV cache | Upstream | Reuse upstream lifecycle and cache management. |
+| Scheduler, batching, sampling, stop rules | Upstream | Do not clone runtime orchestration. |
+| CLI, server, metrics and diagnostics | Upstream | Keep interface compatibility. |
+| Quantized CPU kernels / dispatch | Upstream baseline + Ronin candidate | Replace only a measured hot operation; retain upstream fallback. |
+| Benchmarking and correctness | Shared harness | Same build conditions, model, prompts, CPU and thread count. |
 
-## Data path
+## Ronin research that remains useful
 
-1. Read quantized weights and quantized activations in their native block layouts.
-2. Decode packed low-bit values and per-group scale/min metadata inside the kernel.
-3. Accumulate integer dot products with scalar or ISA-specific SIMD instructions.
-4. Apply block scales and minima and write output accumulators.
-5. For multi-row projections, reuse the activation block across multiple output rows to reduce repeated loads.
-6. First full-model target is Qwen3.5-4B: schedule 24 recurrent Gated DeltaNet blocks and 8 gated full-attention/GQA blocks; maintain recurrent state and KV cache as separate sequence-scoped memory systems.\n7. Compose the hybrid graph, tokenizer and tied output projection; validate intermediate tensors, recurrent state and logits against pinned llama.cpp.
+The native implementation is retained as a research and oracle track:
+- scalar/SIMD Q4_K × Q8_K kernels and randomized arithmetic oracle;
+- Q4_K full-row GEMV and activation reuse experiments;
+- direct-mmap weight preparation and prepared-weight layout experiments;
+- Qwen3.5-4B model inspection, zero-copy tensor registry and hybrid forward prototype.
 
-## Benchmark discipline
+These components are not automatically the production runtime. A candidate must be adapted to upstream's actual GGML operation boundary and beat the upstream kernel selected on the same host. Experimental code must not become a second loader, scheduler, graph engine or server.
 
-Kernel-only measurements are not model-inference measurements. Every comparison must record the CPU, ISA, compiler flags, dimensions, quantization, cache/streaming regime, repetitions, median, p90, variance, correctness oracle and checksums. Compare with llama.cpp on the same host before making any external performance claim.
+## First integration target
+
+**Qwen3.5-4B Q4_K_M**, pinned to:
+- repository: `ggml-org/Qwen3.5-4B-GGUF`;
+- revision: `8d43d97`;
+- file: `Qwen3.5-4B-Q4_K_M.gguf`;
+- SHA-256: `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
+
+Starting upstream control commit:
+`756aea708a097e27c1aa437c4f1a2059c592ab8a`.
+
+First candidate: real-weight Q4_K full-row GEMV. Inspect upstream's current dispatch and CPU kernel for the precise shape and ISA. Integrate one patch at the GGML CPU operation boundary. Keep upstream's implementation as the default fallback.
+
+## Performance contract
+
+A candidate is accepted only when all of the following are satisfied:
+1. Pristine upstream and patched builds come from the same upstream SHA and toolchain.
+2. Same model bytes, prompt order, context, sampling, output limit and thread count.
+3. Tensor/logit or generated-token correctness is demonstrated at an explicit tolerance.
+4. Cold preparation cost, warm latency, extra allocations and peak RSS are included.
+5. The 50-prompt full-model holdout completes on both variants.
+6. Prefill/decode tok/s, TTFT, p50/p95 latency and peak RSS are reported.
+7. At least five interleaved repetitions are measured after warmup; repeat on three runners before making a general CPU claim.
+
+Microkernel speedups are diagnostic, not release criteria. A faster kernel that does not make full-model inference faster is rejected.
+
+## License and upstream hygiene
+
+The selected upstream revision is MIT-licensed. Preserve the ggml authors' copyright and MIT license text for all copied upstream files. Preserve Ronin notices for Ronin-authored code and track other dependencies and model-weight licenses separately. Maintain a source-revision map for every imported or modified upstream file.
+
+---
 
 ## Castellano
 
-RoninCPU se construye por capas. El diagrama separa la capa experimental de kernels ya existente de los componentes que siguen pendientes.
+**Decisión de arquitectura, 2026-12-09:** llama.cpp upstream será la base de ejecución de producción. Ronin será un conjunto compacto de parches CPU, no un segundo runtime.
 
-### Límite actual de implementación
+### Qué pertenece a upstream
 
-| Componente | Estado | Notas |
-|---|---|---|
-| Kernels Q4_0 y Q4_K × Q8_K | Experimental | Rutas escalar y SIMD; la aritmética Q4_K pasó una prueba independiente GGML con 10.000 pares de bloques válidos aleatorios. |
-| Kernel Q4_K de cuatro filas con activaciones compartidas | Experimental | Medición A/B en caché caliente; todavía no es un operador tensorial multibloque completo. |
-| Detección CPU y dispatch | Parcial | El prototipo comprueba las capacidades ISA en tiempo de ejecución. |
-| GEMV multifila/multibloque | En curso | Debe validarse con conjuntos residentes en caché y de streaming. |
-| Lector GGUF y TensorViews mmap | Prototipo | Metadatos GGUF v2/v3, límites de tensores, tipos estrictos, rechazo de solapamientos y preparación Q4_K directa desde mmap; se añade un inspector de contrato Qwen3.5-4B. |
-| Contrato de arquitectura Qwen3.5-4B | Gate inicial | Metadatos y tensores del Q4_K_M fijado; 24 capas Gated DeltaNet + 8 de atención completa. El inspector valida el archivo, no lo ejecuta. |
-| Operador/estado recurrente DeltaNet | No implementado | Historial de convolución causal, estado gated delta-rule y ciclo de vida por secuencia. |
-| Atención completa gated / MRoPE parcial | No implementado | GQA, normalización Q/K, RoPE multimodal parcial y KV cache en ocho capas. |
-| Operadores tensoriales y grafo de ejecución | No implementado | Necesarios para ejecutar modelos completos. |
-| KV cache, estado recurrente, tokenizer y API runtime | No implementado | Necesarios para una inferencia local utilizable; Qwen3.5 exige además estado DeltaNet. |
-| Paridad y rendimiento integral | No implementado | Se necesita paridad de logits antes de comparar velocidad. |
+GGUF y mmap, tokenizer/BPE, plantillas de chat, arquitecturas, grafo GGML, atención/GQA/DeltaNet, KV cache y estado recurrente, scheduler, batching, sampling, CLI/servidor, métricas y diagnóstico. No duplicamos esos subsistemas.
 
-### Flujo de datos
+### Qué conserva Ronin
 
-1. Leer pesos cuantizados y activaciones cuantizadas en sus layouts nativos.
-2. Decodificar valores empaquetados y metadatos de escala/mínimo dentro del kernel.
-3. Acumular productos enteros mediante instrucciones escalares o SIMD específicas de la ISA.
-4. Aplicar escalas y mínimos y escribir los acumuladores de salida.
-5. En proyecciones multifila, reutilizar el bloque de activaciones entre varias filas para reducir lecturas repetidas.
-6. Cuando existan operadores tensoriales, componer estos kernels en un grafo de ejecución y validar tensores intermedios y logits frente a una referencia fijada.
+Los kernels Q4_K × Q8_K y sus oráculos, GEMV full-row, reutilización de activaciones, preparación directa desde mmap y el prototipo nativo Qwen3.5 permanecen como investigación y posibles candidatos. No pasan al camino de producción hasta que superen a la operación upstream real, no a una referencia escalar propia.
 
-Las mediciones de kernel no equivalen a mediciones de inferencia integral. Toda comparación debe registrar CPU, ISA, flags, dimensiones, cuantización, régimen de caché/streaming, repeticiones, mediana, p90, varianza, oráculo de corrección y checksums.
+### Primera integración
+
+Qwen3.5-4B Q4_K_M, revisión `8d43d97`, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`, sobre upstream `756aea708a097e27c1aa437c4f1a2059c592ab8a`.
+
+El primer candidato será GEMV Q4_K full-row con pesos reales. Se inspeccionará el dispatch GGML seleccionado por upstream para esa forma e ISA y se integrará un solo parche en esa frontera. El kernel upstream seguirá disponible como fallback.
+
+### Regla de rendimiento
+
+Una mejora solo se acepta si compila desde el mismo upstream, mantiene corrección dentro de tolerancias explícitas, pasa el holdout de 50 prompts y mejora inferencia integral. Se registran preparación en frío, rendimiento caliente, prefill/decode, TTFT, p50/p95 y RSS máximo. Microbenchmarks aislados no son criterio de lanzamiento.
+
+### Licencias
+
+La revisión seleccionada de upstream es MIT. Se conservan los avisos de copyright y licencia MIT de ggml en los archivos copiados, los avisos de Ronin en código propio y las licencias independientes de dependencias y pesos. Cada archivo importado o modificado debe señalar su revisión de origen.
