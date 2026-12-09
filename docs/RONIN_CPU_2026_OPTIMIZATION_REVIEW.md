@@ -394,4 +394,12 @@ Run **48364504030** repeated the same 31-repetition, three-warmup, rotated inter
 
 All six v7 runs beat the same-run pinned GGML x86 median; the independent interleaved medians show the same direction. Every implementation retained checksum `-7200220.217` and exact parity against the generic GGML oracle. The measured one-time prepared-scale conversion was 3.81–5.22 ms. Using the per-run GGML-minus-v7 savings, the derived fixture break-even is now approximately **75–188 repeated projections**. This range is sensitive to runner CPU and is not a production cache policy.
 
-This is now repeatable cross-vendor evidence for the prepared metadata representation on the tested CPUs, not a universal x86 guarantee. It still uses synthetic weights and a single 4096×4096 shape. Keep v7 experimental until a real GGUF layer is run with real Q4_K weights, representative Q8_K activations, the same pinned GGML oracle, and full preparation/RSS/reuse accounting.
+This is repeatable cross-vendor evidence for the prepared metadata representation on the tested CPUs, not a universal x86 guarantee. It still uses synthetic weights and a single 4096×4096 shape.
+
+### Real GGUF layer gate (2026-12-09; PR #31)
+
+The next experiment now uses the pinned Qwen3.5-4B Q4_K_M artifact (repository revision `8d43d97`, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`) and the real `blk.0.ffn_down.weight` tensor. The GGML reference reads the original row-major tensor directly from a read-only mmap view; the Ronin path directly packs that view into block-major storage and prepares v7 scale/min metadata. This isolates a real-weight layer GEMV without claiming full-model execution.
+
+Important limitation: activations are deterministic synthetic values quantized to Q8_K with the pinned GGML routine, not activations captured from a forward pass. The harness requires output parity against the generic GGML oracle before timing and records direct-pack cost, scale-preparation cost, repeated GEMV latency and peak RSS.
+
+The first three-runner attempt (Actions **48366531684**) downloaded and SHA-256-verified the model on all runners but failed during harness compilation due to a duplicate `count` declaration. It produced no valid timing artifacts. PR #31 fixes the duplicate declaration and corrects cold-cost accounting to use the first pack and first preparation measurements rather than a pack median. **The real-layer performance gate remains pending until that corrected revision completes.**
