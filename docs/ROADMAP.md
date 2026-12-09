@@ -61,6 +61,18 @@ The old Ronin GGUF reader, model registry and Qwen3.5 session remain useful as i
 
 ### Milestones and acceptance gates
 
+### Eight-hour execution envelope
+
+The current work block has an **8-hour hard budget**. Order of work:
+1. Freeze and finish the pinned pristine Qwen3.5 baseline.
+2. Run the three-runner real-GGUF Q4_K/V7 projection A/B.
+3. If (and only if) the real-weight gate wins, prove prepared-cache lifetime, invalidation, memory bounds and fallback safety.
+4. Run paired full-model upstream-versus-candidate A/B with preparation and cold-start charged.
+5. Combine only candidates that have already won individually; re-run the full-model gate.
+6. Run correctness/sanitizer checks, publish raw results and either merge a speed winner or remove the losing candidate.
+
+The budget is not a reason to skip a gate or force a merge. If a candidate does not produce a repeatable net speed increase within the block, leave llama.cpp unchanged and report the blocker.
+
 ### Non-negotiable speed-only rule
 
 A code change to the maintained llama.cpp runtime is allowed only when it increases measured speed. Profiling, tests, baseline work, upstream synchronization and documentation may proceed without runtime changes. A candidate that only wins a microbenchmark is not mergeable; full-model paired A/B must show a net speed gain after charging setup, packing, preparation, memory and cold-start. A statistically inconclusive result is not a win. Only individually winning candidates may be combined, and every combination must pass the same full-model gate.
