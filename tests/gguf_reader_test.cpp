@@ -107,6 +107,9 @@ static std::vector<std::uint8_t> overflowing_shape_fixture() {
     put_u64(b, std::numeric_limits<std::uint64_t>::max());
     put_u32(b, 12); put_u64(b, 0);
     while (b.size() % 32) b.push_back(0);
+    // Keep the first block in-bounds so the checked size multiplication is
+    // the failure under test, rather than the earlier offset-bounds guard.
+    b.resize(b.size() + 144, 0);
     return b;
 }
 
