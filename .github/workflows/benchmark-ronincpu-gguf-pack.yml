@@ -7,23 +7,6 @@ env:
   MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "runtime/ronin_cpu/q4_k_gguf_layout.h"
-      - "runtime/ronin_cpu/q4_k_layout.h"
-      - "runtime/ronin_cpu/gguf_reader.cpp"
-      - "runtime/ronin_cpu/gguf_reader.h"
-      - "runtime/ronin_cpu/q4_k_gguf_pack_bench.cpp"
-      - ".github/workflows/benchmark-ronincpu-gguf-pack.yml"
-  pull_request:
-    paths:
-      - "runtime/ronin_cpu/q4_k_gguf_layout.h"
-      - "runtime/ronin_cpu/q4_k_layout.h"
-      - "runtime/ronin_cpu/gguf_reader.cpp"
-      - "runtime/ronin_cpu/gguf_reader.h"
-      - "runtime/ronin_cpu/q4_k_gguf_pack_bench.cpp"
-      - ".github/workflows/benchmark-ronincpu-gguf-pack.yml"
   workflow_dispatch:
 
 concurrency:

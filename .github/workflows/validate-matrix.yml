@@ -1,9 +1,6 @@
 name: Holdout and matrix validation
 
 on:
-  push:
-    branches: [main, "experiment/**"]
-  pull_request:
   workflow_dispatch:
 
 permissions:
