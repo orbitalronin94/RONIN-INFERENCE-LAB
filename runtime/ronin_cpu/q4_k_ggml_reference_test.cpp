@@ -1,0 +1,118 @@
+// Independent Q4_K x Q8_K arithmetic oracle adapted from
+// ggml-org/llama.cpp, ggml/src/ggml-cpu/quants.c:
+// ggml_vec_dot_q4_K_q8_K_generic (MIT). Keep this deliberately separate
+// from RoninCPU's get_scale_min_k4 helper so bit-layout bugs are detectable.
+#define main ronin_embedded_microbench_main
+#include "q4_k_vnni.cpp"
+#undef main
+
+#include <cstring>
+#include <limits>
+
+static float ggml_reference_one(const BlockQ4K& x, const BlockQ8K& y) {
+    constexpr std::uint32_t kmask1 = 0x3f3f3f3f;
+    constexpr std::uint32_t kmask2 = 0x0f0f0f0f;
+    constexpr std::uint32_t kmask3 = 0x03030303;
+    std::uint32_t utmp[4] = {};
+    std::memcpy(utmp, x.scales.data(), 12);
+    utmp[3] = ((utmp[2] >> 4) & kmask2) | (((utmp[1] >> 6) & kmask3) << 4);
+    const std::uint32_t uaux = utmp[1] & kmask1;
+    utmp[1] = (utmp[2] & kmask2) | (((utmp[0] >> 6) & kmask3) << 4);
+    utmp[2] = uaux;
+    utmp[0] &= kmask1;
+
+    const auto* scales = reinterpret_cast<const std::uint8_t*>(&utmp[0]);
+    const auto* mins = reinterpret_cast<const std::uint8_t*>(&utmp[2]);
+
+    std::array<std::uint8_t, 256> unpacked{};
+    for (int chunk = 0; chunk < 4; ++chunk) {
+        const auto* packed = x.qs.data() + chunk * 32;
+        auto* dst = unpacked.data() + chunk * 64;
+        for (int i = 0; i < 32; ++i) {
+            dst[i] = packed[i] & 0x0f;
+            dst[i + 32] = packed[i] >> 4;
+        }
+    }
+
+    std::int64_t min_sum = 0;
+    for (int i = 0; i < 16; ++i)
+        min_sum += static_cast<std::int64_t>(y.bsums[i]) * mins[i / 2];
+
+    std::int64_t scaled_sum = 0;
+    for (int group = 0; group < 8; ++group) {
+        std::int64_t dot = 0;
+        for (int i = 0; i < 32; ++i)
+            dot += static_cast<std::int64_t>(y.qs[group * 32 + i]) *
+                   unpacked[group * 32 + i];
+        scaled_sum += static_cast<std::int64_t>(scales[group]) * dot;
+    }
+
+    const float d = fp16_to_fp32(x.d) * y.d;
+    const float dmin = fp16_to_fp32(x.dmin) * y.d;
+    return d * static_cast<float>(scaled_sum) -
+           dmin * static_cast<float>(min_sum);
+}
+
+int main() {
+    std::mt19937 rng(0x51A7E);
+    std::uniform_int_distribution<int> byte_dist(0, 255);
+    std::uniform_int_distribution<int> activation_dist(-127, 127);
+    std::uniform_int_distribution<int> half_dist(0x1800, 0x3c00);
+    constexpr int cases = 10000;
+
+    bool avx2 = false;
+    bool vnni = false;
+#if defined(RONIN_X86_TARGETS)
+    __builtin_cpu_init();
+    avx2 = __builtin_cpu_supports("avx2");
+    vnni = __builtin_cpu_supports("avx512f") &&
+           __builtin_cpu_supports("avx512bw") &&
+           __builtin_cpu_supports("avx512dq") &&
+           __builtin_cpu_supports("avx512vnni");
+#endif
+
+    for (int c = 0; c < cases; ++c) {
+        BlockQ4K q4{};
+        BlockQ8K q8{};
+        q4.d = static_cast<std::uint16_t>(half_dist(rng));
+        q4.dmin = static_cast<std::uint16_t>(half_dist(rng));
+        for (auto& v : q4.scales) v = static_cast<std::uint8_t>(byte_dist(rng));
+        for (auto& v : q4.qs) v = static_cast<std::uint8_t>(byte_dist(rng));
+        q8.d = std::uniform_real_distribution<float>(0.0001f, 0.25f)(rng);
+        for (auto& v : q8.qs) v = static_cast<std::int8_t>(activation_dist(rng));
+        for (int g = 0; g < 16; ++g) {
+            int sum = 0;
+            for (int i = 0; i < 16; ++i) sum += q8.qs[g * 16 + i];
+            q8.bsums[g] = static_cast<std::int16_t>(sum);
+        }
+
+        const float ref = ggml_reference_one(q4, q8);
+        const float scalar = dot_q4k_q8k_scalar(q4, q8);
+        const float tolerance = 2e-5f * std::max(1.0f, std::fabs(ref));
+        if (!std::isfinite(ref) || std::fabs(ref - scalar) > tolerance) {
+            std::cerr << "GGML reference/scalar mismatch case=" << c
+                      << " ref=" << ref << " scalar=" << scalar << "\n";
+            return 1;
+        }
+#if defined(RONIN_X86_TARGETS)
+        if (avx2) {
+            const float got = dot_q4k_q8k_avx2(q4, q8);
+            if (std::fabs(ref - got) > tolerance) {
+                std::cerr << "GGML reference/AVX2 mismatch case=" << c << "\n";
+                return 2;
+            }
+        }
+        if (vnni) {
+            const float got = dot_q4k_q8k_vnni(q4, q8);
+            if (std::fabs(ref - got) > tolerance) {
+                std::cerr << "GGML reference/VNNI mismatch case=" << c << "\n";
+                return 3;
+            }
+        }
+#endif
+    }
+
+    std::cout << "GGML Q4_K x Q8_K independent reference parity: PASS ("
+              << cases << " randomized blocks)\n";
+    return 0;
+}
