@@ -393,7 +393,7 @@ std::optional<TensorView> map_tensor(
         if (error) *error = "mapped tensor payload is outside GGUF file bounds";
         return std::nullopt;
     }
-    return TensorView{mapping.data() + absolute, *bytes, tensor.ggml_type, &tensor.dimensions};
+    return TensorView{mapping.data() + absolute, *bytes, tensor.ggml_type, tensor.dimensions};
 }
 
 std::optional<std::uint64_t> tensor_storage_bytes(const TensorInfo& tensor, std::string* error) {
