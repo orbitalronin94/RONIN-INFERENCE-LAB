@@ -160,7 +160,7 @@ def main():
         cmd = [args.llama_cli, "-m", str(model), "-p", prompt,
                "-n", str(args.max_new_tokens), "-t", str(args.threads),
                "--temp", "0", "--seed", "424242",
-               "--no-display-prompt", "--simple-io"]
+               "--no-display-prompt", "--simple-io", "--conversation", "--single-turn"]
         cmd.extend(["--reasoning", "off", "--reasoning-budget", "0"])
         code, raw, elapsed = run(cmd, timeout=900)
         safe_raw = sanitize_model_output(raw)
