@@ -165,33 +165,24 @@ def run_bench(bench, model, threads, output):
     )
     (output / "llama-bench.raw.txt").write_text(completed.stdout, encoding="utf-8")
     (output / "llama-bench.exit-code.txt").write_text(str(completed.returncode) + "\n")
-    if completed.returncode:
-        raise RuntimeError(f"llama-bench failed ({completed.returncode}); see raw artifact")
     rows = []
     try:
-        start, end = completed.stdout.find("["), completed.stdout.rfind("]")
-        if start >= 0 and end > start:
-            rows = json.loads(completed.stdout[start:end + 1])
+        start_json, end_json = completed.stdout.find("["), completed.stdout.rfind("]")
+        if start_json >= 0 and end_json > start_json:
+            parsed = json.loads(completed.stdout[start_json:end_json + 1])
+            if isinstance(parsed, list):
+                rows = parsed
     except json.JSONDecodeError:
         pass
-    (output / "llama-bench.json").write_text(json.dumps(rows, indent=2) + "\n")
+    (output / "llama-bench.json").write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+    has_prefill = any(int(row.get("n_prompt", 0) or 0) == 512 and float(row.get("avg_ts", 0) or 0) > 0 for row in rows)
+    has_decode = any(int(row.get("n_gen", 0) or 0) == 128 and float(row.get("avg_ts", 0) or 0) > 0 for row in rows)
+    if not (has_prefill and has_decode):
+        raise RuntimeError(f"llama-bench did not produce both expected JSON cases (exit {completed.returncode}); see raw artifact")
+    if completed.returncode:
+        warning = f"llama-bench emitted complete prefill/decode JSON but exited {completed.returncode}; metrics retained, process warning recorded"
+        (output / "llama-bench.warning.txt").write_text(warning + "\n", encoding="utf-8")
     return rows, time.perf_counter() - started
-
-
-def build_server_command(server, model, port, threads, context_size):
-    """Build a reproducible server command with model thinking disabled.
-
-    The reasoning channel remains separate from user-facing content so the
-    holdout never stores hidden reasoning traces.
-    """
-    return [
-        str(server), "-m", str(model),
-        "--host", "127.0.0.1", "--port", str(port),
-        "-t", str(threads), "-tb", str(threads),
-        "--ctx-size", str(context_size), "--parallel", "1",
-        "--alias", "ronin-local", "--metrics",
-        "--reasoning", "off", "--reasoning-format", "deepseek",
-    ]
 
 def rate_from_timings(timings, rate_key, count_key, ms_key):
     if not isinstance(timings, dict):
@@ -276,8 +267,13 @@ def main():
     }
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
-    bench_rows, bench_seconds = run_bench(args.llama_bench, model, args.threads, output)
-    manifest["llama_bench_wall_seconds"] = round(bench_seconds, 3)
+    bench_rows, bench_seconds, bench_error = [], None, None
+    try:
+        bench_rows, bench_seconds = run_bench(args.llama_bench, model, args.threads, output)
+    except Exception as error:
+        bench_error = f"{type(error).__name__}: {error}"[:2000]
+        (output / "llama-bench.error.txt").write_text(bench_error + "\\n", encoding="utf-8")
+    manifest["llama_bench_wall_seconds"] = round(bench_seconds, 3) if bench_seconds is not None else None
 
     port = choose_port()
     base_url = f"http://127.0.0.1:{port}"
@@ -392,7 +388,9 @@ def main():
         "length_truncated_prompts": sum(r.get("finish_reason") == "length" for r in responses),
         "peak_child_rss_mb": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 2),
         "server_startup_seconds": manifest.get("server_startup_seconds"),
-        "llama_bench_wall_seconds": round(bench_seconds, 3),
+        "llama_bench_wall_seconds": round(bench_seconds, 3) if bench_seconds is not None else None,
+        "llama_bench_exit_code": int((output / "llama-bench.exit-code.txt").read_text().strip()) if (output / "llama-bench.exit-code.txt").exists() else None,
+        "llama_bench_error": bench_error,
         "llama_bench": [
             {
                 "test": row.get("test"), "threads": row.get("n_threads"),
