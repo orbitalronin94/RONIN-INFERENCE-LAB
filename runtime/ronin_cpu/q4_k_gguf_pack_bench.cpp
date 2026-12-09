@@ -183,7 +183,7 @@ int main() {
                  "materialize_plus_pack_p90_ms,extra_source_vector_bytes,direct_peak_rss_kb,"
                  "materialize_peak_rss_kb,repetitions,checksum\\n";
     std::cout << "runner," << kRows << "," << kK << "," << view->bytes << ","
-              << warmup.size() * sizeof(Q4KBlockStorage) << ","
+              << view->bytes << ","
               << std::fixed << std::setprecision(3) << fixture_write_ms << ","
               << parse_ms << "," << mmap_open_ms << ","
               << direct_samples[5] << "," << direct_samples[9] << ","
