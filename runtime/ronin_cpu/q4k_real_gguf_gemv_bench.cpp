@@ -171,6 +171,18 @@ std::vector<float> run_ronin_v7(const std::vector<BlockQ4KPrepared>& weights,
     return output;
 }
 
+std::vector<float> run_ronin_v7_full_row(
+    const std::vector<BlockQ4KPrepared>& row_major_weights,
+    const std::vector<BlockQ8K>& activations, int rows, int blocks) {
+    std::vector<float> output(rows, 0.0f);
+    for (int row = 0; row < rows; ++row) {
+        output[row] = dot_q4k_q8k_avx2_row_v7_prepared(
+            row_major_weights.data() + static_cast<std::size_t>(row) * blocks,
+            activations.data(), blocks);
+    }
+    return output;
+}
+
 template <typename Fn>
 void measure_interleaved(const char* label, Fn&& fn,
                          std::array<double, kRepetitions>& samples,
@@ -292,6 +304,19 @@ int main(int argc, char** argv) {
     const double scale_prepare_ms = elapsed_ms(cold_prepare_start);
     const double cold_pack_plus_scale_ms = first_pack_ms + scale_prepare_ms;
 
+    // The full-row kernel keeps accumulators live across K. It requires
+    // [output-row][K-block] weights, so measure the additional transpose
+    // explicitly rather than hiding it inside GEMV timing.
+    std::vector<BlockQ4KPrepared> row_major_prepared(count);
+    const auto row_major_reorder_start = std::chrono::steady_clock::now();
+    for (int row = 0; row < rows; ++row) {
+        for (int block = 0; block < blocks; ++block) {
+            row_major_prepared[static_cast<std::size_t>(row) * blocks + block] =
+                prepared[static_cast<std::size_t>(block) * rows + row];
+        }
+    }
+    const double row_major_reorder_ms = elapsed_ms(row_major_reorder_start);
+
     std::array<double, kRepetitions> scale_prepare_samples{};
     for (int rep = 0; rep < kRepetitions; ++rep) {
         const auto scale_start = std::chrono::steady_clock::now();
@@ -315,9 +340,13 @@ int main(int argc, char** argv) {
     const auto upstream = run_ggml(ggml_weights, ggml_activations, rows, k, false);
     const auto ronin_v5 = run_ronin_v5(weights, activations, rows, blocks);
     const auto ronin_v7 = run_ronin_v7(prepared, activations, rows, blocks);
+    const auto ronin_v7_full_row =
+        run_ronin_v7_full_row(row_major_prepared, activations, rows, blocks);
     if (!check_outputs("GGML x86 vs GGML generic", generic, upstream) ||
         !check_outputs("Ronin v5 vs GGML generic", generic, ronin_v5) ||
-        !check_outputs("Ronin v7 prepared vs GGML generic", generic, ronin_v7)) {
+        !check_outputs("Ronin v7 prepared vs GGML generic", generic, ronin_v7) ||
+        !check_outputs("Ronin v7 full-row prepared vs GGML generic",
+                       generic, ronin_v7_full_row)) {
         std::cerr << "real GGUF GEMV parity failed\n";
         return 17;
     }
@@ -326,34 +355,38 @@ int main(int argc, char** argv) {
         (void)run_ggml(ggml_weights, ggml_activations, rows, k, false);
         (void)run_ronin_v5(weights, activations, rows, blocks);
         (void)run_ronin_v7(prepared, activations, rows, blocks);
+        (void)run_ronin_v7_full_row(row_major_prepared, activations, rows, blocks);
     }
-    std::array<double, kRepetitions> ggml_samples{}, v5_samples{}, v7_samples{};
-    double ggml_sum = 0.0, v5_sum = 0.0, v7_sum = 0.0;
+    std::array<double, kRepetitions> ggml_samples{}, v5_samples{}, v7_samples{}, v7_full_row_samples{};
+    double ggml_sum = 0.0, v5_sum = 0.0, v7_sum = 0.0, v7_full_row_sum = 0.0;
     // Rotate order to reduce thermal/frequency-order bias.
     for (int rep = 0; rep < kRepetitions; ++rep) {
-        for (int offset = 0; offset < 3; ++offset) {
-            const int variant = (rep + offset) % 3;
+        for (int offset = 0; offset < 4; ++offset) {
+            const int variant = (rep + offset) % 4;
             const auto start = std::chrono::steady_clock::now();
             std::vector<float> output;
             if (variant == 0) output = run_ggml(ggml_weights, ggml_activations, rows, k, false);
             else if (variant == 1) output = run_ronin_v5(weights, activations, rows, blocks);
-            else output = run_ronin_v7(prepared, activations, rows, blocks);
+            else if (variant == 2) output = run_ronin_v7(prepared, activations, rows, blocks);
+            else output = run_ronin_v7_full_row(row_major_prepared, activations, rows, blocks);
             const double ms = elapsed_ms(start);
             if (variant == 0) { ggml_samples[rep] = ms; ggml_sum = checksum(output); }
             if (variant == 1) { v5_samples[rep] = ms; v5_sum = checksum(output); }
             if (variant == 2) { v7_samples[rep] = ms; v7_sum = checksum(output); }
+            if (variant == 3) { v7_full_row_samples[rep] = ms; v7_full_row_sum = checksum(output); }
         }
     }
     std::sort(ggml_samples.begin(), ggml_samples.end());
     std::sort(v5_samples.begin(), v5_samples.end());
     std::sort(v7_samples.begin(), v7_samples.end());
+    std::sort(v7_full_row_samples.begin(), v7_full_row_samples.end());
     struct rusage usage {};
     getrusage(RUSAGE_SELF, &usage);
 
     std::cout << "tensor,rows,K,blocks_per_row,source_bytes,packed_bytes,prepared_bytes,"
                  "direct_mmap_pack_first_ms,direct_mmap_pack_median_ms,direct_mmap_pack_p90_ms,"
                  "scale_prepare_first_ms,scale_prepare_median_ms,cold_pack_plus_scale_ms,"
-                 "peak_rss_kb,repetitions\n";
+                 "row_major_reorder_ms,row_major_prepared_bytes,peak_rss_kb,repetitions\n";
     std::cout << '"' << tensor_name << '"' << ',' << rows << ',' << k << ','
               << blocks << ',' << view->bytes << ','
               << weights.size() * sizeof(BlockQ4K) << ','
@@ -364,7 +397,9 @@ int main(int argc, char** argv) {
               << pack_samples[(9 * kRepetitions + 9) / 10 - 1] << ','
               << scale_prepare_ms << ','
               << scale_prepare_samples[kRepetitions / 2] << ','
-              << cold_pack_plus_scale_ms << ',' << usage.ru_maxrss << ','
+              << cold_pack_plus_scale_ms << ',' << row_major_reorder_ms << ','
+              << row_major_prepared.size() * sizeof(BlockQ4KPrepared) << ','
+              << usage.ru_maxrss << ','
               << kRepetitions << '\n';
     std::cout << "variant,median_ms,p90_ms,weighted_checksum\n";
     auto report = [](const char* name, const auto& samples, double sum) {
@@ -375,7 +410,8 @@ int main(int argc, char** argv) {
     };
     report("ggml_pinned_x86", ggml_samples, ggml_sum);
     report("ronin_v5_f16c_shuffle", v5_samples, v5_sum);
-    report("ronin_v7_prepared_scale", v7_samples, v7_sum);
+    report("ronin_v7_prepared_scale_block_major", v7_samples, v7_sum);
+    report("ronin_v7_prepared_scale_full_row", v7_full_row_samples, v7_full_row_sum);
     return 0;
 #endif
 }
