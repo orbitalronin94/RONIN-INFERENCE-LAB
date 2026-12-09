@@ -4,7 +4,7 @@
 // projection benchmark, not a full-model inference result.
 #define RONIN_Q4K_NO_MAIN
 #include "q4_k_vnni.cpp"
-#include "gguf_reader.h"
+#include "q4_k_gguf_layout.h"
 #include "ggml-cpu/quants.h"
 #include "ggml-quants.h"
 #include "ggml-cpu.h"
