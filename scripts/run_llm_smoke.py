@@ -174,7 +174,9 @@ def main():
                "-t", str(args.threads),
                "--temp", "0", "--seed", "424242",
                "--no-display-prompt", "--simple-io", "--conversation", "--single-turn"]
-        cmd.extend(["-st", "--reasoning", "off", "--reasoning-budget", "0"])
+        # The pinned llama.cpp CLI supports -st; avoid legacy conversation
+        # and reasoning switches that are absent from this pinned revision.
+        cmd.append("-st")
         code, raw, diagnostics, elapsed = run_cli(cmd, timeout=900)
         safe_raw = sanitize_model_output(raw)
         response_text = extract_response(safe_raw, prompt)
