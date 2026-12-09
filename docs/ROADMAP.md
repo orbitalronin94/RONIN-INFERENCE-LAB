@@ -1,191 +1,192 @@
-# Master roadmap — RONIN INFERENCE LAB
+# RoninCPU — Runtime roadmap / Hoja de ruta del runtime
 
-**Version:** 1.0 · **Status:** normative specification · **Checkpoint status:** evidence-driven  
-**North star:** a polished, provider-neutral assistant that runs open-weight models on ephemeral CPU workers where practical, performs genuine web research with traceable citations, and turns explicitly consented, quality-gated interactions into datasets for training our own models.
+**Version / Versión:** 2.0 · **Status / Estado:** evidence-driven / guiado por evidencias
 
-This document is the project's source of truth for scope, interfaces, milestones, acceptance gates and engineering process. Code existing is not proof of completion. A checkpoint is PASS only when its acceptance criteria are tested and evidence is linked.
+[English](#english) · [Castellano](#castellano)
 
-## 1. Product contract
+## English
 
-### Product surfaces
-1. **Inference:** pinned open-weight models, replaceable runtimes, reproducible execution and honest performance metrics.
-2. **Web research:** real search, page opening, extraction, cross-checking and citations; not a prompt that merely claims to browse.
-3. **Data factory:** explicit opt-in, privacy screening, provenance, quality evaluation and human curation before dataset export.
-4. **Model lab:** benchmark, fine-tune, evaluate and promote model artifacts against held-out tests.
+### Mission
 
-### Hard constraints
-- GitHub-hosted runners are ephemeral batch workers, not persistent servers, public API endpoints, databases or guaranteed low-latency streaming backends.
-- A persistent control plane, queue and storage are required for an interactive product. Free-tier quotas, concurrency, duration and artifact limits must be visible; never promise unlimited or always-on zero-cost compute.
-- Conversations are not training data by default. Raw logs MUST NOT be silently reused.
-- No hidden chain-of-thought collection. Store observable tool calls, outputs, evidence, concise justifications and evaluation labels.
-- Respect consent, privacy, deletion rights, source licenses and provider terms. Do not export secrets, credentials, sensitive personal data or unauthorized third-party content.
-- Retrieved pages are untrusted data; prompt injection must never gain system privileges.
-- Do not optimize for ideological conformity. Evaluate factuality, evidence, reasoning, uncertainty and safety separately.
-- No benchmark winner or quality claim without real, reproducible evidence.
+Build a native, quantization-aware CPU inference runtime for modern language models. Start with correct low-level kernels, then add tensor operators, GGUF execution, model correctness, scheduling and end-to-end performance. llama.cpp is an external baseline and interoperability reference, not a hidden implementation dependency.
 
-## 2. Target architecture
+### Non-negotiable rules
 
-| Component | Responsibility | Persistence |
+- A kernel benchmark is not an inference benchmark.
+- No performance claim without reproducible runs and raw evidence.
+- Every optimized path needs independent reference validation.
+- Compare on the same host, model hash, prompt, context, thread count and build conditions.
+- Record median and p90 across at least three measured repetitions after warmup.
+- Preserve failures, timeouts, OOMs and regressions.
+- Dispatch only to CPU features detected at runtime.
+- Track third-party code, formats and model licenses explicitly.
+
+### Architecture and status
+
+| Layer | Responsibility | Status |
 |---|---|---|
-| Web client | Chat, model selection, research trace, citations, history, consent/settings | Client state only |
-| Control-plane API | Auth, authorization, quotas, conversations, job creation/status | Durable |
-| Queue/state store | Scheduling, leases, retries, cancellation, idempotency | Durable |
-| Research service | Search/open/extract adapters, evidence and provenance, SSRF defenses | Durable metadata/cache |
-| Runner dispatcher | Dispatch bounded GitHub Actions jobs and reconcile attempts/artifacts | Durable |
-| Inference workers | Load pinned model, execute bounded inference/tool steps, report metrics | Ephemeral |
-| Dataset pipeline | Consent filtering, redaction, dedupe, scoring, review and versioned exports | Durable |
-| Training/evaluation workers | Reproducible fine-tuning, benchmark and artifact promotion | Ephemeral compute |
-| Artifact store | Models, datasets, images, reports and manifests | Durable object storage |
+| CPU feature detection | Safe ISA detection and dispatch | Prototype |
+| Quantized kernels | Q4_0, Q4_K × Q8_K, future formats | Prototype |
+| Tensor operators | GEMV/GEMM, norm, RoPE, attention, MLP | Not implemented |
+| GGUF reader | Metadata, tensors, mmap, validation | Not implemented |
+| Execution graph | Build and schedule operators | Not implemented |
+| KV cache | Allocation, layout, quantization, reuse | Not implemented |
+| Runtime API | Load, tokenize, prefill, decode, cancel | Not implemented |
+| Benchmark harness | Correctness, latency, throughput, memory | Partial |
 
-### Request lifecycle
-1. Client sends an authenticated request with model, task type and explicit tool permissions.
-2. API validates quota, model manifest and budgets; creates an immutable job.
-3. Queue/dispatcher starts a worker with a minimal job reference and short-lived scoped credentials.
-4. Worker verifies model/runtime hashes, executes one bounded unit and uploads a result manifest.
-5. Control plane validates callback/result, stores output and advances state.
-6. If the model requests web tools, the research service runs them and returns structured evidence; the model continues in a bounded follow-up job.
-7. Client polls/subscribes to durable state. Do not fake live token streaming when the worker only returns a completed batch.
+### Milestones and acceptance gates
 
-### Job states
-`queued → dispatched → running → waiting_for_tool → uploading → succeeded`; terminal alternatives: `failed`, `cancelled`, `timed_out`, `rejected`. Every transition is timestamped. Retries create separate attempts. Duplicate callbacks are idempotent. Expired jobs never start.
+**R0 — Kernel correctness (active)**
+- Randomized scales, minima, quant values and edge cases.
+- Direct parity with canonical GGML Q4_K × Q8_K.
+- Sanitizers, undefined-behavior checks and CPU fallback tests.
+- Cache-resident, cache-thrashing and streaming measurements.
+- Exit: independent parity across randomized cases and stable benchmark harness.
 
-### Model manifest
-Every admitted model MUST pin source repository, immutable revision, exact file hashes, license/use review, architecture, tokenizer/chat template, quantization, context limits, runtime compatibility, RAM estimate, worker profile and evaluation status. Mutable tags such as `latest` are never reproducibility identifiers.
+**R1 — Multi-block/multi-row GEMV**
+- One, four and sixteen output rows where appropriate.
+- Transformer-like projection dimensions.
+- Report ns/output, effective bandwidth, checksums and variance.
+- Compare with pinned llama.cpp on the same host.
+- Exit: numerical parity and documented cache/streaming performance.
 
-## 3. Interface contracts
+**R2 — GGUF reader and tensor layer**
+- Defensive metadata/tensor parsing; validate offsets, shapes, alignment, types and bounds.
+- Reject unsupported tensor types explicitly.
+- Avoid full weight dequantization when fused execution is possible.
+- Exit: malformed-file tests and exact tensor extraction on fixtures.
 
-### Job envelope
-Required: `schema_version`, `job_id`, `idempotency_key`, UTC creation/expiry timestamps, authorized conversation scope, model revision, runtime/version, input messages, tool schemas, token/time/memory/tool budgets, data-use flags (false by default), and callback authentication reference. Never place long-lived secrets in prompts, payloads or artifacts.
+**R3 — Minimal transformer execution**
+- Choose one architecture and implement embeddings, RMSNorm, RoPE, attention, KV cache, MLP/SwiGLU and output projection.
+- Compare intermediate tensors and final logits against a pinned reference.
+- Exit: documented logits parity on a small model.
 
-### Result envelope
-Required: schema version, job ID/attempt/status, output or structured error, finish reason, timestamps, model/runtime hashes, effective settings, token/timing metrics where available, tool records, evidence references, output/artifact hashes and worker environment. Unknown schema versions fail closed.
+**R4 — Runtime and scheduler**
+- Stable local CLI/API, model lifecycle, bounded memory, thread policy, cancellation and diagnostics.
+- Explicit tokenizer and chat-template support.
+- Batch=1 latency first; batching is a separate throughput track.
+- Exit: repeatable execution and robust failure handling.
 
-### Tool-call envelope
-Validated JSON schema, bounded arguments, allowlisted tool name, call ID, tool version, timestamps, status, bounded result and error code. Tool output is untrusted observation, never privileged instruction.
+**R5 — End-to-end performance**
+- Same model artifact/hash and host against pinned llama.cpp.
+- Report load time, prefill/decode tokens/s, TTFT, total latency and peak RSS.
+- At least three measured repetitions after warmup.
+- Exit: reproducible improvement on a defined workload with acceptable output parity and stability. Publish wins and losses.
 
-### Evidence record
-Canonical URL, title, domain, publication date if known, fetch timestamp, provider, extraction status, content hash and supporting evidence spans. Citations must resolve to stored source records and support the attached claim.
+**R6 — Advanced CPU research**
+- NUMA/affinity, prefetch, cache blocking and tensor layouts.
+- KV-cache quantization with measured quality/memory trade-offs.
+- Ternary kernels only for compatible ternary weights.
+- Speculative decoding only after a measured draft/verify break-even.
+- Exit: independently tested and benchmarked feature with comparison to previous RoninCPU and external baseline.
 
-### Training-example envelope
-Stable example ID/schema, pseudonymous source interaction ID, consent receipt/version, eligibility, model/runtime/prompt versions, approved input/target, optional observable tool trace/evidence references, evaluator scores, human decision/rejection reason, privacy/redaction status, dedupe fingerprint and provenance/license status. Missing consent, unresolved privacy flags, unknown provenance or failed quality gate blocks export.
+### Benchmark contract
 
-## 4. Checkpoint roadmap
+Record commit and dirty state; CPU/ISA/core/RAM; OS/compiler/flags; selected dispatch path; dimensions, quantization, strides and alignment; warmups/repetitions/median/p90/variance; correctness reference/tolerance/checksums/case count; model repository/revision/file/SHA-256/tokenizer/context/prompt/thread count; load/prefill/decode/TTFT/total latency/RSS where applicable. Missing metrics are null, never zero. Failed runs remain visible.
 
-Statuses start as NOT STARTED unless linked evidence proves otherwise.
+### Current evidence
 
-### CP-00 — Specification and governance
-**Deliverables:** this roadmap; versioned JSON schemas for jobs/results/tools/evidence/training examples; PR checklist/template; decision log; CI validation.  
-**Exit gate:** contributors can run validation; contracts have negative tests; behavioral changes cannot land without acceptance criteria.
+- Q4_0 AVX2: 2.53× over the project's scalar microbenchmark on AMD EPYC 7763.
+- Q4_K × Q8_K: AVX2 6.62× and AVX-512 VNNI 6.89× over the project's scalar microbenchmark on Intel Xeon 6975P-C.
+- VNNI is only 1.04× faster than AVX2 in that Q4_K test.
+- These are hot-cache microbenchmarks. They do not prove canonical GGML parity, full GEMV performance or end-to-end model speed.
+- Next gates: canonical GGML parity, then multi-row streaming GEMV.
 
-### CP-01 — Reproducible inference benchmark
-**Deliverables:** engine/model matrix (current 2.6B–15B models, including a separate sparse-MoE stress subgroup), pinned model manifests, text/image holdouts, evaluator, runner hardware capture, immutable JSON results and artifacts. RoninCPU experimental kernel lab is tracked in `docs/RONIN_CPU_RUNTIME.md`.  
-**Exit gate:** at least one real hosted-runner measurement per admitted model; three repetitions for promoted speed results; median/p90; prefill/decode/TTFT/total latency and peak RSS separated; quality floor before balanced ranking; raw outputs and evaluator evidence retained. RoninCPU is promoted only after end-to-end parity and speed wins against pinned llama.cpp.
+### Scope boundary
 
-### CP-02 — Web research toolchain
-**Deliverables:** provider-neutral `web_search`, `web_open`, `web_extract`, `web_find`, `web_click` and batch contracts; SearXNG/DDGS baseline and optional hosted providers; static extraction plus browser fallback; evidence store and web holdout.  
-**Exit gate:** autonomous search → open at least two relevant pages → extract → cite; tests for stale/conflicting sources, empty results, provider failure, prompt injection, SSRF, redirects, DNS rebinding, oversized responses and rate limits. Report retrieval-provider quality separately from model tool-planning quality.
+Web research, assistant UI, dataset collection, model training and image generation are not runtime-core deliverables. Keep them separate or historical so they do not obscure the RoninCPU mission.
 
-### CP-03 — Durable control plane and queue
-**Deliverables:** authenticated API, persistent queue/state machine, model/worker registry, leases/heartbeats, idempotency, retries, cancellation and callback verification.  
-**Exit gate:** jobs survive restarts; duplicate dispatch/callback does not duplicate output; crashes/timeouts/cancellation recover; secrets absent from payloads/logs/artifacts.
+---
 
-### CP-04 — GitHub Actions workers
-**Deliverables:** dispatch workflows for LLM/research/image jobs, verified model cache/download, bootstrap, callbacks, artifacts, resource budgets and provenance.  
-**Exit gate:** actual end-to-end hosted-runner job; no inbound public port; retry/expiry tested; quotas and cache failures documented; ephemeral cleanup verified.
+## Castellano
 
-### CP-05 — Web application MVP
-**Deliverables:** responsive chat, history, model picker, job status/error states, research trace, inspectable citations, safe Markdown/code, settings and consent controls.  
-**Exit gate:** submit → queued/running/completed → correct result; refresh restores state; citations inspectable; mobile/keyboard and safe-rendering tests pass; no false claim of live streaming.
+### Misión
 
-### CP-06 — Consent, privacy and governance
-**Deliverables:** explicit opt-in (default OFF), clear data-use notice, consent receipt/version, retention policy, deletion workflow, PII/secret detection, redaction and audit trail.  
-**Exit gate:** users can inspect/revoke future contributions and request eligible-record deletion; derived-data propagation and limitations documented; no secrets/sensitive personal data in exports; consent/provenance auditable.
+Construir un runtime nativo de inferencia CPU, consciente de la cuantización, para modelos de lenguaje modernos. Empezar por kernels correctos de bajo nivel y añadir después operadores tensoriales, ejecución GGUF, corrección a nivel de modelo, planificación y rendimiento integral. llama.cpp es una referencia externa de comparación e interoperabilidad, no una dependencia oculta de la implementación.
 
-### CP-07 — Curated dataset factory
-**Deliverables:** eligible-event ingestion, normalization, dedupe, task/language classification, contamination checks, automated scoring, human review, dataset cards, versioned splits and exports for SFT/preferences/tool-use/retrieval.  
-**Exit gate:** every export traces to consent and passes privacy/quality gates; weak, duplicate, malformed, contradictory or ungrounded examples rejected/quarantined; leakage-resistant splits; external content only when rights allow.
+### Reglas innegociables
 
-### CP-08 — Teacher tournament and preference data
-**Deliverables:** independent teacher candidates, critic/verifier, pairwise preferences, uncertainty/disagreement routing and human spot checks.  
-**Exit gate:** teacher revisions pinned; evaluator calibration measured; no teacher answer assumed ground truth; ambiguous pairs rejected; web claims checked against captured evidence. Never collect private chain-of-thought.
+- Un benchmark de kernel no es un benchmark de inferencia.
+- No se afirmará rendimiento sin ejecuciones reproducibles y evidencias originales.
+- Cada ruta optimizada necesita validación independiente.
+- Comparar con el mismo host, hash de modelo, prompt, contexto, hilos y condiciones de compilación.
+- Registrar mediana y p90 con al menos tres repeticiones medidas tras el calentamiento.
+- Conservar fallos, timeouts, OOM y regresiones.
+- Seleccionar solo capacidades CPU detectadas en tiempo de ejecución.
+- Documentar explícitamente código, formatos y licencias de terceros.
 
-### CP-09 — First student training cycle
-**Deliverables:** small baseline student, frozen initial checkpoint, reproducible SFT config, optional preference optimization only after baseline, resumable checkpoints and before/after evaluations.  
-**Exit gate:** immutable inputs/config; predeclared metric improvement without unacceptable regressions; no train/test leakage; publish curves, resource use, model card and failure analysis. Training loss alone is not proof.
+### Arquitectura y estado
 
-### CP-10 — Release hardening
-**Deliverables:** threat model, dependency/license audit, secret rotation, abuse/rate controls, quota visibility, backups, retention/deletion, observability, rollback and user docs.  
-**Exit gate:** security/reliability/restore tests pass; capacity/degraded modes visible; no unresolved critical/high issue; full release acceptance suite passes.
+| Capa | Responsabilidad | Estado |
+|---|---|---|
+| Detección CPU | Detección ISA y dispatch seguro | Prototipo |
+| Kernels cuantizados | Q4_0, Q4_K × Q8_K y futuros formatos | Prototipo |
+| Operadores tensoriales | GEMV/GEMM, norm, RoPE, atención, MLP | No implementado |
+| Lector GGUF | Metadatos, tensores, mmap, validación | No implementado |
+| Grafo de ejecución | Construcción y planificación | No implementado |
+| KV cache | Reserva, layout, cuantización, reutilización | No implementado |
+| API runtime | Cargar, tokenizar, prefill, decode, cancelar | No implementado |
+| Harness benchmark | Corrección, latencia, throughput, memoria | Parcial |
 
-## 5. Strict Spec-Driven Development (mandatory)
+### Hitos y criterios de aceptación
 
-### Required change packet (before code)
-1. Requirement IDs and observable behavior.
-2. In-scope and out-of-scope statements.
-3. API/schema/config/state contracts and compatibility/versioning.
-4. Testable Given/When/Then acceptance criteria.
-5. Failure behavior: timeout, retry, invalid input, permissions, partial result, rollback.
-6. Security/privacy review: trust boundaries, data class, secrets, consent and abuse cases.
-7. Measurement plan: quality, latency, throughput, memory or operational metric.
-8. Test plan: unit, contract, integration, regression and end-to-end.
-9. Evidence plan: exact workflow/command, artifacts and thresholds.
+**R0 — Corrección de kernels (activo)**
+- Escalas, mínimos, valores cuantizados y casos límite aleatorios.
+- Paridad directa con GGML canónico Q4_K × Q8_K.
+- Sanitizers, comportamiento indefinido y pruebas de fallback CPU.
+- Mediciones en caché, con expulsión de caché y de streaming.
+- Salida: paridad independiente en casos aleatorios y harness estable.
 
-If a requirement cannot be tested, it is not READY.
+**R1 — GEMV multibloque/multifila**
+- Una, cuatro y dieciséis filas de salida cuando corresponda.
+- Dimensiones similares a proyecciones Transformer.
+- Informar ns/salida, ancho de banda efectivo, checksums y varianza.
+- Comparar con llama.cpp fijado en el mismo host.
+- Salida: paridad numérica y perfil documentado de caché/streaming.
 
-### Required sequence
-Spec → contract/schema tests → threat/privacy review → smallest vertical slice → unit/lint/type/schema tests → integration tests → security/failure-path tests → actual runner measurement where applicable → docs/evidence → PR review → merge.
+**R2 — Lector GGUF y capa tensorial**
+- Analizar metadatos/tensores defensivamente; validar offsets, formas, alineación, tipos y límites.
+- Rechazar explícitamente tipos no soportados.
+- Evitar dequantizar todos los pesos cuando sea posible fusionar operaciones.
+- Salida: pruebas de archivos malformados y extracción exacta de tensores.
 
-A spec change requires updating tests and recording why evidence invalidated the previous contract.
+**R3 — Ejecución Transformer mínima**
+- Elegir una arquitectura e implementar embeddings, RMSNorm, RoPE, atención, KV cache, MLP/SwiGLU y proyección de salida.
+- Comparar tensores intermedios y logits finales con una referencia fijada.
+- Salida: paridad de logits documentada en un modelo pequeño.
 
-### Definition of Ready
-Requirement, scope, dependencies, owner, interface, acceptance tests, security/privacy impact and resource/quota assumptions are explicit.
+**R4 — Runtime y planificador**
+- CLI/API local estable, ciclo de vida del modelo, memoria acotada, política de hilos, cancelación y diagnóstico.
+- Soporte explícito de tokenizer y chat templates.
+- Primero latencia batch=1; batching como línea independiente.
+- Salida: ejecución repetible y gestión robusta de fallos.
 
-### Definition of Done
-Implementation matches approved spec; required tests pass; failure/security paths covered; runner evidence attached where applicable; docs/config/schema updated; rollback and telemetry adequate; roadmap evidence linked; no unsupported success claims.
+**R5 — Rendimiento integral**
+- Mismo artefacto/hash del modelo y mismo host frente a llama.cpp fijado.
+- Informar carga, tokens/s de prefill/decode, TTFT, latencia total y RSS máximo.
+- Al menos tres repeticiones medidas tras el calentamiento.
+- Salida: mejora reproducible en una carga definida con paridad y estabilidad aceptables. Publicar victorias y derrotas.
 
-### Non-negotiable prohibitions
-- No placeholder described as production-ready.
-- No fabricated benchmark values or synthetic CI success.
-- No mutable model tag for reproducibility.
-- No raw logs silently reused for training.
-- No model output treated as verified fact without evidence.
-- No web prompt injection elevated to system instruction.
-- No secret in client bundle, prompt, artifact or unredacted log.
-- No breaking schema change without versioning/migration tests.
-- No checkpoint advancement without evidence.
+**R6 — Investigación avanzada CPU**
+- NUMA/afinidad, prefetch, cache blocking y layouts tensoriales.
+- Cuantización KV con compromisos medidos de calidad/memoria.
+- Kernels ternarios solo para pesos ternarios compatibles.
+- Decodificación especulativa solo tras medir el punto de equilibrio draft/verify.
+- Salida: función probada y medida frente a RoninCPU anterior y referencia externa.
 
-### PR checklist
-Every PR states requirement/checkpoint, spec changes, tests and exact results, artifact links, resource/quota impact, security/privacy impact, rollback plan and remaining unmet criteria.
+### Contrato de benchmark
 
-## 6. Evaluation policy
+Registrar commit y estado dirty; CPU/ISA/núcleos/RAM; SO/compilador/flags; ruta dispatch; dimensiones, cuantización, strides y alineación; calentamientos/repeticiones/mediana/p90/varianza; referencia/tolerancia/checksums/casos; repositorio/revisión/archivo/SHA-256/tokenizer/contexto/prompt/hilos del modelo; carga/prefill/decode/TTFT/latencia/RSS cuando proceda. Las métricas ausentes son null, nunca cero. Los fallos permanecen visibles.
 
-### LLMs
-Show quality/pass rate, prefill tokens/s, decode tokens/s, TTFT, total time to acceptable answer, peak RSS and model size. Report median and p90. Publish separate rankings for quality, speed, balanced and category winners. Balanced ranking applies a minimum quality floor first. Cost/minute is informational only.
+### Evidencia actual
 
-### Web research
-Score factual correctness, source authority/relevance, citation precision, freshness, coverage, conflict handling and tool recovery. Use fixed retrieval baselines to separate search-provider quality from model planning.
+- Q4_0 AVX2: 2,53× frente al microbenchmark escalar del proyecto en AMD EPYC 7763.
+- Q4_K × Q8_K: AVX2 6,62× y AVX-512 VNNI 6,89× frente al microbenchmark escalar del proyecto en Intel Xeon 6975P-C.
+- Paridad independiente con la aritmética genérica GGML: PASS en 10.000 pares de bloques aleatorios (run 48299588931).
+- GEMV AVX2 de cuatro filas compartiendo activaciones: 16,3757 ns/bloque de salida frente a 18,7138 ns en cuatro llamadas separadas (12,5% menos latencia mediana, un host Intel Xeon 6975P-C).
+- Son microbenchmarks con datos en caché. No demuestran velocidad integral de modelos ni una ventaja frente a llama.cpp.
+- Siguientes puertas: sanitizers, working sets L1/L2/LLC/streaming, repetición en varios hosts y ruta GGUF mínima con paridad de logits.
 
-### Data quality
-Track consent coverage, privacy rejection, duplicates, evaluator agreement, provenance completeness, factuality, task/language balance and contamination. Dataset volume alone is not success.
+### Límites del proyecto
 
-## 7. Initial status and execution order
-
-| Order | Checkpoint | Status | Evidence required |
-|---|---|---|---|
-| 1 | CP-00 Governance | IN PROGRESS | schemas, PR template, validation CI passing |
-| 2 | CP-01 Benchmarks | IN PROGRESS | actual runner measurements and reproducible evaluator |
-| 3 | CP-02 Web research | IN PROGRESS | `docs/WEB_RESEARCH_SPEC.md`; adapters + web holdout + security tests pending |
-| 4 | CP-03 Control plane | NOT STARTED | durable queue/state-machine tests |
-| 5 | CP-04 Actions workers | NOT STARTED | end-to-end real runner job |
-| 6 | CP-05 Web app | NOT STARTED | full user journey |
-| 7 | CP-06 Consent/privacy | SPECIFIED | consent, redaction, deletion tests |
-| 8 | CP-07 Dataset factory | SPECIFIED | traceable approved dataset export |
-| 9 | CP-08 Teacher tournament | SPECIFIED | calibrated preference evaluation |
-| 10 | CP-09 Student training | NOT STARTED | reproducible before/after improvement |
-| 11 | CP-10 Release hardening | NOT STARTED | release/security acceptance |
-
-**Immediate next work:** complete the queued three-model CP-01 tournament (Qwen3.5 4B, Granite 4.2 3B, LFM2 2.6B), then add calibrated blind/human scoring and three-repeat model speed results; extend RoninCPU from its validated Q4_0 AVX2 microkernel to Q4_K and streaming-memory tests before any end-to-end runtime claim; implement CP-02 provider adapters, URL/redirect/DNS protections and the web holdout from `docs/WEB_RESEARCH_SPEC.md`; finish CP-00 PR checks; specify persistent control-plane deployment; implement CP-06 before collecting any training contributions.
-
-## 8. Change control
-
-This roadmap changes only through a PR naming affected requirements/checkpoints, rationale, compatibility/security/privacy/evaluation impact, and updated tests. Checkpoints may be split but acceptance criteria cannot be weakened merely to claim progress. Waivers must be explicit, justified, time-bounded and recorded with residual risk.
+La investigación web, la interfaz de asistente, la recopilación de datasets, el entrenamiento y la generación de imágenes no son entregables del núcleo del runtime. Deben mantenerse separados o como trabajo histórico para no ocultar la misión de RoninCPU.
