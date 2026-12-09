@@ -61,6 +61,10 @@ The old Ronin GGUF reader, model registry and Qwen3.5 session remain useful as i
 
 ### Milestones and acceptance gates
 
+### Non-negotiable speed-only rule
+
+A code change to the maintained llama.cpp runtime is allowed only when it increases measured speed. Profiling, tests, baseline work, upstream synchronization and documentation may proceed without runtime changes. A candidate that only wins a microbenchmark is not mergeable; full-model paired A/B must show a net speed gain after charging setup, packing, preparation, memory and cold-start. A statistically inconclusive result is not a win. Only individually winning candidates may be combined, and every combination must pass the same full-model gate.
+
 **M0 — Freeze the laboratory (in progress)**
 - Stop automatic push/PR benchmark tournaments and matrix fan-out.
 - Keep benchmark workflows manual via `workflow_dispatch` while the architecture settles.
@@ -86,24 +90,23 @@ The old Ronin GGUF reader, model registry and Qwen3.5 session remain useful as i
 - Record load time, prefill tok/s, decode tok/s, TTFT, per-prompt latency, p50/p95, peak RSS, generated token IDs and failures.
 - **Exit:** three repeatable pristine-upstream runs with raw JSON/CSV artifacts and a stable baseline. Existing llama.cpp baseline results are historical reference, not a substitute for this new matched baseline.
 
-**M3 — Integrate one Ronin delta**
-- First candidate for integration: the opt-in prepared-scale full-row V7 AVX2 path. The three-runner interleaved kernel tournament measured 1.062×–1.102× versus pinned upstream GGML x86 (median 1.078×), with matching checksums. This is still a synthetic projection result, not a model throughput win; preparation cost is about 4.0–5.3 ms and the prepared representation adds 262,144 bytes for the tested tensor. See [the measured tournament report](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md).
-- The current Ronin AVX-512 VNNI implementation is a rejected kernel hypothesis: it measured about 2.5× slower than upstream x86 on both VNNI-capable runners. Do not dispatch it as an optimization.
-- Keep upstream's scheduler ABI, `nrows=1`, `nrc=1`, AVX2 implementation and generic fallback unchanged. Add V7 behind the existing Q4_K operation boundary with a bounded lifetime-safe per-tensor prepared-scale cache; upstream remains the default/fallback.
-- Use `.github/workflows/benchmark-q4k-ggml-upstream.yml` for the manual three-runner kernel tournament and `.github/workflows/benchmark-upstream-q4k-vnni.yml` only as a separate full-model falsification/diagnostic run.
-- Read the exact upstream GGML CPU operation selected for this tensor/shape/ISA before changing anything; do not replace the loader, graph or model layer.
-- Keep upstream's kernel as the control and fallback. Keep scalar/oracle tests for numerical correctness.
-- Charge weight preparation, cache allocation, extra bytes and cold-start overhead to any prepared-weight candidate.
-- **Exit:** identical output contract and tensor/logit agreement within an explicit tolerance; no unsupported-ISA execution; no extra copy unless amortized and measured.
+**M3 — Promote only a speed-winning Ronin delta**
+- Current sole candidate for full-model validation: prepared-scale full-row V7 AVX2. Two independent three-runner interleaved kernel tournaments beat pinned upstream GGML x86 on all six runner executions. First run: 1.062×–1.102× (median 1.078×); repeat: 1.051×–1.083× (median 1.054×). Checksums matched. These are synthetic warm-projection results, not full-model wins. Preparation cost was about 3.1–5.4 ms and the prepared representation adds 262,144 bytes for the tested tensor. See [the measured tournament report](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md).
+- V7 is **not integrated into the maintained runtime yet**. First prove a safe tensor-lifetime/cache design and measure the complete Qwen3.5 workload with preparation, cache, memory and cold-start costs included. If full-model speed does not improve, discard V7 and continue profiling.
+- The current Ronin AVX-512 VNNI implementation is rejected: about 2.5× slower than upstream x86 on both VNNI-capable runners. Do not dispatch it.
+- Preserve upstream's scheduler ABI, `nrows=1`, `nrc=1`, AVX2 kernel and generic fallback unless a tested candidate wins. No loader, graph or model-layer rewrite.
+- Use `.github/workflows/benchmark-q4k-ggml-upstream.yml` for bounded manual kernel experiments. Full-model tests must compare clean upstream and one candidate from the exact same SHA, model bytes and toolchain.
+- **Exit:** correctness passes and paired full-model prefill/decode speed increases net of setup, preparation and memory cost, with no material latency or workload regression. Otherwise do not merge.
 
-**M4 — Paired complete-model A/B**
-- Build pristine and Ronin-patched variants from the same upstream SHA and toolchain.
-- Run sequential/interleaved A/B on one CPU runner; alternate order to reduce cache/order bias.
-- One hypothesis and one candidate per experiment; no 10-way tournament.
-- Minimum five measured repetitions after warmup per variant, with median, p90 and variance.
-- Repeat on at least three independent runners before claiming a general CPU win; otherwise state the exact CPU family/ISA scope.
-- Compare prefill and decode separately. Include load time, TTFT, p50/p95 and peak RSS.
-- **Exit:** a repeatable full-model improvement with declared correctness and quality checks. If speed does not improve, remove or revise the patch rather than inventing a win.
+**M4 — Controlled hypothesis tournament and winner combinations**
+- Create isolated candidate patches, each derived independently from the same pinned upstream SHA; pristine upstream remains the control. No candidate inherits another candidate's changes.
+- Run the bounded manual tournament on the hypotheses that have a concrete profiling rationale: prepared Q4_K full-row, activation reuse, direct mmap/preparation, cache/dispatch and CPU scheduling. Microbenchmarks are a triage filter, not a promotion gate.
+- Only hypotheses with repeatable positive A/B evidence proceed to full-model testing. Reject losers immediately; do not carry them into combinations.
+- Test combinations only among individual winners, first pairwise and then larger sets only when pairwise results show promise. Re-run the same complete-model gate for every combination.
+- Use paired/interleaved runs on the same runner, alternating order, minimum five measured repetitions after warmup. Keep one controlled experiment active at a time; no automatic loops or uncontrolled fan-out.
+- Repeat on at least three independent runners before a general CPU claim; otherwise scope the win to the measured CPU/ISA.
+- Compare prefill and decode separately, and include load/cold-start, TTFT, p50/p95, peak RSS, correctness and preparation costs.
+- **Exit:** merge only the smallest set of patches that produces a repeatable net full-model speed increase without material regression. If a candidate or combination does not win, remove it.
 
 **M5 — Simplify the product**
 - Keep upstream's interface and support surface; remove duplicate Ronin runtime subsystems from the production path.
@@ -193,6 +196,10 @@ El lector GGUF, el registro de modelos y la sesión Qwen3.5 nativos siguen siend
 
 ### Hitos y criterios de aceptación
 
+### Regla innegociable: solo cambios que aumenten velocidad
+
+Solo se permite modificar el runtime mantenido de llama.cpp cuando el cambio aumenta la velocidad medida. El profiling, las pruebas, el baseline, la sincronización con upstream y la documentación pueden avanzar sin alterar el runtime. Ganar un microbenchmark no permite mergear: el A/B pareado de modelo completo debe demostrar una mejora neta incluyendo setup, empaquetado, preparación, memoria y arranque en frío. Un resultado estadísticamente inconcluso no cuenta como victoria. Solo se combinan hipótesis que hayan ganado individualmente y cada combinación debe superar el mismo gate integral.
+
 **M0 — Congelar el laboratorio (en curso)**
 - Eliminar torneos y matrices automáticas disparados por push/PR.
 - Mantener workflows de benchmark solo bajo `workflow_dispatch` mientras se estabiliza la arquitectura.
@@ -215,21 +222,23 @@ El lector GGUF, el registro de modelos y la sesión Qwen3.5 nativos siguen siend
 - Registrar carga, prefill tok/s, decode tok/s, TTFT, latencia por prompt, p50/p95, RSS máximo, IDs generados y fallos.
 - **Salida:** tres ejecuciones upstream limpias y repetibles con artefactos JSON/CSV en bruto. Los baselines antiguos de llama.cpp son referencia histórica, no sustituyen esta nueva medición pareada.
 
-**M3 — Integrar un único delta Ronin**
-- Primer candidato para integración: ruta AVX2 V7 full-row con escalas preparadas y caché por tensor. El torneo intercalado de tres runners midió 1,062×–1,102× frente a GGML x86 upstream (mediana 1,078×), con checksums coincidentes. Es evidencia de proyección sintética, no de throughput integral. Preparar cuesta 4,0–5,3 ms y añade 262.144 bytes para el tensor probado. Véase [el informe medido](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md).
-- La implementación Ronin AVX-512 VNNI actual queda rechazada como hipótesis de kernel: fue aproximadamente 2,5× más lenta que upstream x86 en los dos runners compatibles. No activarla mediante dispatch.
-- Mantener intactos el ABI del scheduler upstream, `nrows=1`, `nrc=1`, el kernel AVX2 upstream y el fallback genérico. Añadir V7 detrás de la operación Q4_K existente con caché por tensor acotada y de ciclo de vida seguro; upstream sigue siendo el default/fallback.
-- Usar `.github/workflows/benchmark-q4k-ggml-upstream.yml` para el torneo manual de kernels en tres runners y `.github/workflows/benchmark-upstream-q4k-vnni.yml` solo como diagnóstico/falsación a nivel de modelo completo.
-- **Salida:** mismo contrato de salida y acuerdo tensor/logits dentro de tolerancia explícita; ninguna instrucción ISA no soportada; ninguna copia extra salvo que esté amortizada y medida.
+**M3 — Promocionar solo un delta Ronin que gane velocidad**
+- Único candidato actual para validación integral: V7 AVX2 full-row con escalas preparadas. Dos torneos intercalados independientes en tres runners ganaron a GGML x86 upstream en las seis ejecuciones. Primer torneo: 1,062×–1,102× (mediana 1,078×); repetición: 1,051×–1,083× (mediana 1,054×). Checksums coincidentes. Son resultados de proyección sintética en caliente, no victorias de modelo completo. Preparar cuesta aproximadamente 3,1–5,4 ms y añade 262.144 bytes para el tensor probado. Véase [el informe medido](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md).
+- V7 **todavía no está integrado en el runtime mantenido**. Primero hay que demostrar un ciclo de vida/caché seguro por tensor y medir Qwen3.5 completo incluyendo preparación, caché, memoria y arranque en frío. Si no aumenta la velocidad integral, se descarta y seguimos perfilando.
+- La implementación Ronin AVX-512 VNNI queda rechazada: aproximadamente 2,5× más lenta que upstream x86 en los dos runners compatibles. No activarla.
+- Preservar el ABI del scheduler upstream, `nrows=1`, `nrc=1`, el kernel AVX2 y el fallback genérico salvo que un candidato probado gane. Nada de reescribir loader, grafo o capa de modelo.
+- Usar `.github/workflows/benchmark-q4k-ggml-upstream.yml` para experimentos manuales acotados. Las pruebas integrales deben comparar upstream limpio y un candidato desde el mismo SHA, modelo y toolchain.
+- **Salida:** corrección aprobada y aumento neto de velocidad en prefill/decode del modelo completo, incluyendo preparación y memoria, sin regresiones materiales. Si no gana, no se integra.
 
-**M4 — A/B pareado de modelo completo**
-- Compilar upstream limpio y variante Ronin desde el mismo SHA upstream y toolchain.
-- Ejecutar A/B secuencial/intercalado en un runner; alternar el orden para reducir sesgos de caché/orden.
-- Una hipótesis y un candidato por experimento; no volver a torneos de diez variantes.
-- Mínimo cinco repeticiones medidas tras calentamiento por variante, con mediana, p90 y varianza.
-- Repetir en al menos tres runners independientes antes de afirmar una victoria general CPU; de lo contrario, declarar la familia/ISA exacta donde aplica.
-- Comparar prefill y decode por separado. Incluir carga, TTFT, p50/p95 y RSS máximo.
-- **Salida:** mejora integral repetible con corrección y calidad declaradas. Si no mejora el modelo completo, se retira o revisa el parche; no se inventa una victoria.
+**M4 — Torneo controlado de hipótesis y combinaciones ganadoras**
+- Crear parches aislados, cada uno derivado independientemente del mismo SHA upstream; upstream limpio siempre será el control. Ninguna variante hereda los cambios de otra.
+- Torneo manual acotado de hipótesis con justificación de profiling: GEMV Q4_K preparado, reutilización de activaciones, preparación/mmap directo, caché/dispatch y planificación CPU. Los microbenchmarks solo filtran candidatos.
+- Solo las hipótesis con A/B positivo y repetible pasan al modelo completo. Los perdedores se descartan; no se arrastran a combinaciones.
+- Combinar únicamente ganadores individuales: primero por parejas y después conjuntos mayores solo si las parejas muestran sinergia. Cada combinación debe superar de nuevo el gate integral.
+- A/B pareado/intercalado en el mismo runner, alternando orden y con al menos cinco repeticiones tras calentamiento. Un experimento controlado activo cada vez; sin bucles automáticos ni fan-out descontrolado.
+- Repetir en al menos tres runners antes de afirmar una victoria CPU general; si no, limitar la afirmación a la CPU/ISA medida.
+- Comparar prefill y decode por separado, incluyendo carga/arranque en frío, TTFT, p50/p95, RSS máximo, corrección y preparación.
+- **Salida:** integrar solo el conjunto mínimo de parches que aumente de forma repetible la velocidad neta del modelo completo sin regresiones materiales. Si una variante o combinación no gana, se elimina.
 
 **M5 — Simplificar el producto**
 - Conservar la interfaz y superficie funcional upstream; sacar del camino de producción los subsistemas Ronin duplicados.
