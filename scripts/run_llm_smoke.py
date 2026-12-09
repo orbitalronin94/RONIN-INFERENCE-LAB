@@ -54,9 +54,13 @@ def parse_rate(output, label):
 def sanitize_model_output(raw):
     """Remove private reasoning traces before any artifact or dataset write."""
     text = raw
-    text = re.sub(r"(?is)\[Start thinking\].*?(?:\[End thinking\]|$)", "", text)
-    text = re.sub(r"(?is)<think>.*?(?:</think>|$)", "", text)
-    text = re.sub(r"(?is)<\|thinking\|>.*?(?:<\|/thinking\|>|$)", "", text)
+    # Conservative fail-closed stripping for model-specific and standard markers.
+    for marker in ("[Start thinking]", "<think>", "<|thinking|>"):
+        if marker in text:
+            text = text.split(marker, 1)[0]
+    lower = text.lower()
+    if "thinking process:" in lower:
+        text = text[:lower.index("thinking process:")]
     return text
 
 def extract_response(raw, prompt):
