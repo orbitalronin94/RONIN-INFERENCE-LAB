@@ -142,15 +142,20 @@ jobs:
           from pathlib import Path
 
           rows = list(csv.reader(Path("artifacts/q4k-real-gguf-gemv.csv").open(newline="")))
-          if len(rows) != 6:
-              raise SystemExit(f"expected 6 CSV rows, got {len(rows)}")
+          if len(rows) != 7:
+              raise SystemExit(f"expected 7 CSV rows, got {len(rows)}")
           metadata_header, metadata = rows[0], rows[1]
           if len(metadata_header) != len(metadata):
               raise SystemExit("metadata header/value column count mismatch")
           meta = dict(zip(metadata_header, metadata))
           if int(meta["repetitions"]) != 21:
               raise SystemExit(f"expected 21 timed repetitions, got {meta['repetitions']}")
-          expected = {"ggml_pinned_x86", "ronin_v5_f16c_shuffle", "ronin_v7_prepared_scale"}
+          expected = {
+              "ggml_pinned_x86",
+              "ronin_v5_f16c_shuffle",
+              "ronin_v7_prepared_scale_block_major",
+              "ronin_v7_prepared_scale_full_row",
+          }
           variants = {row[0] for row in rows[3:]}
           if variants != expected:
               raise SystemExit(f"unexpected benchmark variants: {variants}")
