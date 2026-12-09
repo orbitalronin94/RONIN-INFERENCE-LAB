@@ -1,0 +1,66 @@
+name: RoninCPU 4096x4096 Q4_K layout and L2 tile benchmark
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "runtime/ronin_cpu/q4_k_projection_bench.cpp"
+      - ".github/workflows/benchmark-ronincpu-projection.yml"
+      - "runtime/ronin_cpu/q4_k_vnni.cpp"
+  pull_request:
+    paths:
+      - "runtime/ronin_cpu/q4_k_projection_bench.cpp"
+      - ".github/workflows/benchmark-ronincpu-projection.yml"
+      - "runtime/ronin_cpu/q4_k_vnni.cpp"
+  workflow_dispatch:
+
+concurrency:
+  group: ronin-q4k-projection-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  projection:
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2, 3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download exact source revision
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/source.tar.gz"
+          mkdir -p "$GITHUB_WORKSPACE/source"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE/source"
+
+      - name: Capture CPU, cache topology and memory
+        run: |
+          mkdir -p artifacts
+          lscpu | tee artifacts/lscpu.txt
+          free -h | tee artifacts/memory.txt
+
+      - name: Compile full projection benchmark
+        working-directory: source
+        run: |
+          c++ -O3 -std=c++17 -fno-tree-vectorize runtime/ronin_cpu/q4_k_projection_bench.cpp -o "$RUNNER_TEMP/ronincpu-projection"
+
+      - name: Verify parity and measure layout, packing and row tiles
+        working-directory: source
+        run: |
+          mkdir -p artifacts
+          "$RUNNER_TEMP/ronincpu-projection" | tee artifacts/q4k-4096x4096-projection.csv
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ronincpu-q4k-projection-${{ matrix.replica }}
+          path: |
+            artifacts/
+            source/artifacts/q4k-4096x4096-projection.csv
+          if-no-files-found: error
+          retention-days: 30
