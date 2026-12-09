@@ -1,0 +1,197 @@
+// Same-host Q4_K x Q8_K projection comparison against the pinned upstream GGML kernel.
+// The GGML function is called from the exact pinned llama.cpp build; RoninCPU code is
+// compared on identical quantized blocks and activations. This is a kernel/operator
+// benchmark, not an end-to-end LLM inference claim.
+#define RONIN_Q4K_NO_MAIN
+#include "q4_k_vnni.cpp"
+#include "q4_k_layout.h"
+#include "ggml-cpu/quants.h"
+#include "ggml-quants.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <iomanip>
+#include <iostream>
+#include <numeric>
+#include <random>
+#include <vector>
+
+namespace {
+constexpr int kRows = 4096;
+constexpr int kK = 4096;
+constexpr int kBlocks = kK / 256;
+constexpr int kRepetitions = 11;
+
+static_assert(sizeof(BlockQ4K) == sizeof(block_q4_K), "Q4_K layout size differs from pinned GGML");
+static_assert(sizeof(BlockQ8K) == sizeof(block_q8_K), "Q8_K layout size differs from pinned GGML");
+static_assert(offsetof(BlockQ4K, d) == offsetof(block_q4_K, d), "Q4_K d offset mismatch");
+static_assert(offsetof(BlockQ4K, dmin) == offsetof(block_q4_K, dmin), "Q4_K dmin offset mismatch");
+static_assert(offsetof(BlockQ4K, scales) == offsetof(block_q4_K, scales), "Q4_K scales offset mismatch");
+static_assert(offsetof(BlockQ4K, qs) == offsetof(block_q4_K, qs), "Q4_K qs offset mismatch");
+static_assert(offsetof(BlockQ8K, d) == offsetof(block_q8_K, d), "Q8_K d offset mismatch");
+static_assert(offsetof(BlockQ8K, qs) == offsetof(block_q8_K, qs), "Q8_K qs offset mismatch");
+static_assert(offsetof(BlockQ8K, bsums) == offsetof(block_q8_K, bsums), "Q8_K bsums offset mismatch");
+
+struct Projection {
+    std::vector<BlockQ4K> row_major;
+    std::vector<BlockQ4K> block_major;
+    std::array<BlockQ8K, kBlocks> activations{};
+};
+
+void fill_projection(Projection& p) {
+    std::mt19937 rng(20261209);
+    std::uniform_int_distribution<int> byte_dist(0, 255);
+    std::uniform_int_distribution<int> activation_dist(-127, 127);
+    p.row_major.resize(static_cast<std::size_t>(kRows) * kBlocks);
+    for (auto& w : p.row_major) {
+        w.d = 0x2c00;     // finite FP16 scale
+        w.dmin = 0x2800;  // finite FP16 minimum scale
+        for (auto& v : w.scales) v = static_cast<std::uint8_t>(byte_dist(rng));
+        for (auto& v : w.qs) v = static_cast<std::uint8_t>(byte_dist(rng));
+    }
+    for (auto& a : p.activations) {
+        a.d = 0.015625f;
+        for (auto& v : a.qs) v = static_cast<std::int8_t>(activation_dist(rng));
+        for (int group = 0; group < 16; ++group) {
+            int sum = 0;
+            for (int i = 0; i < 16; ++i) sum += a.qs[group * 16 + i];
+            a.bsums[group] = static_cast<std::int16_t>(sum);
+        }
+    }
+}
+
+double pack_block_major(Projection& p) {
+    const auto start = std::chrono::steady_clock::now();
+    if (!pack_q4k_row_major_to_block_major(p.row_major, kRows, kBlocks, p.block_major)) {
+        std::cerr << "RoninCPU block-major pack failed\n";
+        return -1.0;
+    }
+    return std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count();
+}
+
+std::vector<float> run_ggml_upstream(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    const auto* activations = reinterpret_cast<const block_q8_K*>(p.activations.data());
+    for (int row = 0; row < kRows; ++row) {
+        const auto* weights = reinterpret_cast<const block_q4_K*>(
+            p.row_major.data() + static_cast<std::size_t>(row) * kBlocks);
+        // Upstream x86 implementation requires nrc == 1 and reduces the complete K row.
+        ggml_vec_dot_q4_K_q8_K(
+            kK, &out[row], sizeof(float), weights, sizeof(block_q4_K),
+            activations, sizeof(block_q8_K), 1);
+    }
+    return out;
+}
+
+std::vector<float> run_ronin_row_major(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int row = 0; row < kRows; ++row) {
+        for (int b = 0; b < kBlocks; ++b) {
+            out[row] += dot_q4k_q8k_avx2(
+                p.row_major[static_cast<std::size_t>(row) * kBlocks + b],
+                p.activations[b]);
+        }
+    }
+    return out;
+}
+
+std::vector<float> run_ronin_block_major_individual(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int b = 0; b < kBlocks; ++b) {
+        for (int row = 0; row < kRows; ++row) {
+            out[row] += dot_q4k_q8k_avx2(
+                p.block_major[static_cast<std::size_t>(b) * kRows + row],
+                p.activations[b]);
+        }
+    }
+    return out;
+}
+
+std::vector<float> run_ronin_block_major_shared4(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int b = 0; b < kBlocks; ++b) {
+        for (int row = 0; row < kRows; row += 4) {
+            float partial[4];
+            dot_q4k_q8k_avx2_4row(
+                p.block_major.data() + static_cast<std::size_t>(b) * kRows + row,
+                p.activations[b], partial);
+            for (int lane = 0; lane < 4; ++lane) out[row + lane] += partial[lane];
+        }
+    }
+    return out;
+}
+
+bool same(const std::vector<float>& a, const std::vector<float>& b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const float tolerance = 5e-3f * std::max(1.0f, std::fabs(a[i]));
+        if (!std::isfinite(a[i]) || !std::isfinite(b[i]) ||
+            std::fabs(a[i] - b[i]) > tolerance) return false;
+    }
+    return true;
+}
+
+template <typename Fn>
+void measure(const char* name, double pack_ms, Fn fn) {
+    (void)fn(); // warmup
+    std::array<double, kRepetitions> samples{};
+    double checksum = 0.0;
+    for (int rep = 0; rep < kRepetitions; ++rep) {
+        const auto start = std::chrono::steady_clock::now();
+        const auto out = fn();
+        const auto stop = std::chrono::steady_clock::now();
+        samples[rep] = std::chrono::duration<double, std::milli>(stop - start).count();
+        checksum = std::accumulate(out.begin(), out.end(), 0.0);
+    }
+    std::sort(samples.begin(), samples.end());
+    const double median_ms = samples[kRepetitions / 2];
+    const double p90_ms = samples[9]; // nearest-rank p90 for 11 observations
+    const double output_blocks = static_cast<double>(kRows) * kBlocks;
+    std::cout << name << ',' << std::fixed << std::setprecision(4) << pack_ms
+              << ',' << median_ms << ',' << p90_ms
+              << ',' << (median_ms * 1e6 / output_blocks)
+              << ',' << (p90_ms * 1e6 / output_blocks)
+              << ',' << std::setprecision(3) << checksum << '\n';
+}
+} // namespace
+
+int main() {
+#if !defined(RONIN_X86_TARGETS)
+    std::cerr << "x86-only experiment\n";
+    return 3;
+#else
+    __builtin_cpu_init();
+    if (!__builtin_cpu_supports("avx2")) {
+        std::cerr << "AVX2 unavailable; benchmark skipped\n";
+        return 3;
+    }
+
+    Projection p;
+    fill_projection(p);
+    const double pack_ms = pack_block_major(p);
+    if (pack_ms < 0.0) return 4;
+
+    const auto ggml = run_ggml_upstream(p);
+    const auto ronin_row = run_ronin_row_major(p);
+    const auto ronin_block = run_ronin_block_major_individual(p);
+    const auto ronin_shared = run_ronin_block_major_shared4(p);
+    if (!same(ggml, ronin_row) || !same(ggml, ronin_block) || !same(ggml, ronin_shared)) {
+        std::cerr << "upstream GGML / RoninCPU projection parity failed\n";
+        return 2;
+    }
+
+    std::cout << "model=synthetic_Q4_K_Q8_K_projection,rows=" << kRows
+              << ",K=" << kK << ",blocks_per_row=" << kBlocks
+              << ",repetitions=" << kRepetitions << ",pack_ms=" << pack_ms << '\n';
+    std::cout << "variant,pack_ms,median_ms,p90_ms,median_ns_per_output_block,p90_ns_per_output_block,checksum\n";
+    measure("llama_cpp_pinned_ggml_x86", 0.0, [&] { return run_ggml_upstream(p); });
+    measure("ronincpu_avx2_row_major", 0.0, [&] { return run_ronin_row_major(p); });
+    measure("ronincpu_avx2_block_major_individual", pack_ms, [&] { return run_ronin_block_major_individual(p); });
+    measure("ronincpu_avx2_block_major_shared4", pack_ms, [&] { return run_ronin_block_major_shared4(p); });
+    return 0;
+#endif
+}
