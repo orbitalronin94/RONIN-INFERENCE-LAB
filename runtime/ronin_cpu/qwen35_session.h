@@ -27,7 +27,8 @@ public:
                        std::vector<float>& logits,
                        std::size_t max_context = 4096,
                        bool force_scalar = false,
-                       std::string* error = nullptr);
+                       std::string* error = nullptr,
+                       std::vector<float>* final_hidden = nullptr);
 
 private:
     std::array<Qwen35RecurrentState, 24> recurrent_states_;
