@@ -170,7 +170,7 @@ float dot_q4k_q8k_avx2_row(const BlockQ4K* weights,
 } // namespace
 
 bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
-                  float* output, std::string* error) noexcept {
+                  float* output, bool force_scalar, std::string* error) {
     auto fail = [&](const char* message) {
         if (error) *error = message;
         return false;
@@ -201,7 +201,7 @@ bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
     bool use_avx2 = false;
 #if defined(RONIN_Q4K_HAS_TARGETS)
     __builtin_cpu_init();
-    use_avx2 = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+    use_avx2 = !force_scalar && __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
 #endif
     for (std::size_t row = 0; row < rows; ++row) {
         const BlockQ4K* weights_for_row = row_weights + row * blocks_per_row;
@@ -214,6 +214,7 @@ bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
         }
 #else
         (void)use_avx2;
+        (void)force_scalar;
 #endif
         float sum = 0.0f;
         for (std::size_t block = 0; block < blocks_per_row; ++block)
