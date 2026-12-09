@@ -92,6 +92,13 @@ jobs:
             -Wl,--start-group "$GGML_CPU_LIB" "$GGML_BASE_LIB" -Wl,--end-group \
             -lm -pthread -ldl -o "$RUNNER_TEMP/q4k-upstream-compare"
 
+      - name: Capture kernel symbols and disassembly (diagnostic only)
+        run: |
+          set -euo pipefail
+          nm -C "$RUNNER_TEMP/q4k-upstream-compare" | grep -E 'dot_q4k_q8k_avx2_row_(v3_table|v5_shuffle|v6_f16c_broadcast)' > artifacts/kernel-symbols.txt || true
+          objdump -d -Mintel --demangle "$RUNNER_TEMP/q4k-upstream-compare" > artifacts/q4k-upstream-compare.asm
+          test -s artifacts/q4k-upstream-compare.asm
+
       - name: Verify parity and measure identical Q4_K projections
         run: |
           set -euo pipefail
