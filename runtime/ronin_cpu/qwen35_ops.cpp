@@ -3,6 +3,11 @@
 #include <cmath>
 #include <cstdint>
 
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#define RONIN_QWEN35_OPS_X86 1
+#endif
+
 namespace ronin::qwen35 {
 
 bool rms_norm_f32(const float* input, const float* weight, float* output,
@@ -73,6 +78,58 @@ bool causal_depthwise_conv1d_step_f32(
     return true;
 }
 
+#if defined(RONIN_QWEN35_OPS_X86)
+__attribute__((target("avx512f,fma")))
+void gated_delta_net_head_avx512(
+    const float* q, const float* k, const float* v,
+    float decay, float beta, float* state, float* output,
+    std::size_t key_dim, std::size_t value_dim,
+    float query_scale) noexcept {
+    alignas(64) float prediction[256] = {};
+    __m512 decay_v = _mm512_set1_ps(decay);
+    for (std::size_t i = 0; i < key_dim; ++i) {
+        const __m512 key_v = _mm512_set1_ps(k[i]);
+        const float* row = state + i * value_dim;
+        for (std::size_t j = 0; j < value_dim; j += 16) {
+            const __m512 old = _mm512_loadu_ps(row + j);
+            const __m512 decayed = _mm512_mul_ps(old, decay_v);
+            const __m512 prior = _mm512_load_ps(prediction + j);
+            _mm512_store_ps(prediction + j,
+                            _mm512_fmadd_ps(decayed, key_v, prior));
+        }
+    }
+
+    const __m512 beta_v = _mm512_set1_ps(beta);
+    for (std::size_t j = 0; j < value_dim; j += 16) {
+        const __m512 predicted = _mm512_load_ps(prediction + j);
+        const __m512 actual = _mm512_loadu_ps(v + j);
+        _mm512_store_ps(prediction + j,
+                        _mm512_mul_ps(beta_v, _mm512_sub_ps(actual, predicted)));
+    }
+
+    __m512 result[16];
+    for (std::size_t j = 0; j < value_dim / 16; ++j)
+        result[j] = _mm512_setzero_ps();
+    for (std::size_t i = 0; i < key_dim; ++i) {
+        const __m512 key_v = _mm512_set1_ps(k[i]);
+        const __m512 query_v = _mm512_set1_ps(q[i]);
+        float* row = state + i * value_dim;
+        for (std::size_t j = 0; j < value_dim; j += 16) {
+            const __m512 old = _mm512_loadu_ps(row + j);
+            const __m512 decayed = _mm512_mul_ps(old, decay_v);
+            const __m512 delta = _mm512_load_ps(prediction + j);
+            const __m512 updated = _mm512_fmadd_ps(key_v, delta, decayed);
+            _mm512_storeu_ps(row + j, updated);
+            result[j / 16] = _mm512_fmadd_ps(updated, query_v, result[j / 16]);
+        }
+    }
+    const __m512 scale_v = _mm512_set1_ps(query_scale);
+    for (std::size_t j = 0; j < value_dim; j += 16)
+        _mm512_storeu_ps(output + j,
+                         _mm512_mul_ps(result[j / 16], scale_v));
+}
+#endif
+
 bool gated_delta_net_step_f32(
     const float* query, const float* key, const float* value,
     const float* gate_log_decay, const float* beta,
@@ -93,6 +150,12 @@ bool gated_delta_net_step_f32(
             return false;
     }
 
+    bool use_avx512 = false;
+#if defined(RONIN_QWEN35_OPS_X86)
+    __builtin_cpu_init();
+    use_avx512 = __builtin_cpu_supports("avx512f") &&
+                 __builtin_cpu_supports("fma") && value_dim % 16 == 0;
+#endif
 #if defined(_OPENMP)
 #pragma omp parallel for schedule(static)
 #endif
@@ -105,6 +168,14 @@ bool gated_delta_net_step_f32(
         const float* v = value + head * value_dim;
         float* s = state + head * key_dim * value_dim;
         float* out = output + head * value_dim;
+#if defined(RONIN_QWEN35_OPS_X86)
+        if (use_avx512) {
+            gated_delta_net_head_avx512(
+                q, k, v, decay, beta[head], s, out,
+                key_dim, value_dim, query_scale);
+            continue;
+        }
+#endif
 
         // Fixed-size per-head scratch keeps this hot path allocation-free.
         // The Qwen3.5-4B contract uses value_dim=128.
