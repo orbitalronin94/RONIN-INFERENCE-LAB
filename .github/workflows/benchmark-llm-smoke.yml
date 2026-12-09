@@ -54,10 +54,10 @@ jobs:
           lscpu | tee artifacts/llm-smoke/lscpu.txt
           free -h | tee artifacts/llm-smoke/memory.txt
 
-      - name: Build pinned llama.cpp CPU runtime
+      - name: Build pinned current llama.cpp CPU runtime
         run: |
           git clone https://github.com/ggml-org/llama.cpp.git .runtime/llama.cpp
-          git -C .runtime/llama.cpp checkout ad10e73
+          git -C .runtime/llama.cpp checkout 756aea708a097e27c1aa437c4f1a2059c592ab8a
           cmake -S .runtime/llama.cpp -B .runtime/llama.cpp/build \
             -DCMAKE_BUILD_TYPE=Release \
             -DGGML_NATIVE=ON \
@@ -68,25 +68,25 @@ jobs:
           cmake --build .runtime/llama.cpp/build --config Release --target llama-cli llama-bench -j 4
           .runtime/llama.cpp/build/bin/llama-cli --version | tee artifacts/llm-smoke/engine-version.txt
 
-      - name: Download and verify pinned Qwen2.5 0.5B Q4_K_M
+      - name: Download pinned Qwen3.5 4B Q4_K_M and record SHA-256
         run: |
           mkdir -p models
           curl --fail --location --retry 4 --retry-delay 2 \
-            "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/21ef230/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf" \
-            --output models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf
-          echo "6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653  models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf" | sha256sum --check
+            "https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/8d43d97/Qwen3.5-4B-Q4_K_M.gguf" \
+            --output models/Qwen3.5-4B-Q4_K_M.gguf
+          sha256sum models/Qwen3.5-4B-Q4_K_M.gguf | tee artifacts/llm-smoke/model.sha256
 
       - name: Run throughput and holdout smoke
         env:
           RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
-          RONIN_ENGINE_COMMIT: ad10e73
-          RONIN_MODEL_REPO: bartowski/Qwen2.5-0.5B-Instruct-GGUF
-          RONIN_MODEL_REVISION: 21ef230
+          RONIN_ENGINE_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+          RONIN_MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+          RONIN_MODEL_REVISION: 8d43d97
           RONIN_MODEL_QUANT: Q4_K_M
           RONIN_MODEL_LICENSE: apache-2.0
         run: |
           python scripts/run_llm_smoke.py \
-            --model models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf \
+            --model models/Qwen3.5-4B-Q4_K_M.gguf \
             --llama-cli .runtime/llama.cpp/build/bin/llama-cli \
             --llama-bench .runtime/llama.cpp/build/bin/llama-bench \
             --holdout benchmarks/text-holdout-50.jsonl \
