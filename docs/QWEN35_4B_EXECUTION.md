@@ -358,3 +358,11 @@ This is evidence that matching the reference's activation quantization reduces d
 The reference harness now also asks llama.cpp for the final normalized hidden vector and compares it with Ronin's final normalized hidden state before the tied output head. This separates hidden-state drift from output-projection drift. The diagnostic run is pending; its result must be recorded before deciding the next numerical fix.
 
 **Boundary:** full raw-token forward + logits exists. Text tokenizer/BPE, Qwen chat template, greedy/sampling loop, streaming CLI, prefill batching, and the 50-question holdout against llama.cpp are still outstanding. No end-to-end tokens/s result has been measured.
+
+
+The final-hidden diagnostic completed in **Actions 48387188710 — PASS**:
+- token 1 automatic hidden-state MAE **0.0989721**, RMSE 0.129438;
+- token 2 automatic hidden-state MAE **0.0716148**, RMSE 0.096240.
+The corresponding logit MAEs were 0.0672261 and 0.0584356. Since the hidden-state error is larger than the logit error, the dominant remaining mismatch is upstream of the tied output head.
+
+The next diagnostic enables llama.cpp's per-layer input-embedding capture for all 32 layers and compares those vectors against Ronin's captured layer inputs. This should identify the first layer where the hidden state diverges, rather than guessing which operator is responsible.
