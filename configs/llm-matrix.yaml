@@ -10,6 +10,7 @@ hardware_target:
 engines:
   - id: llama.cpp
     repo: https://github.com/ggml-org/llama.cpp
+    revision: ad10e73
     class: cpp
     priority: baseline
     formats: [GGUF]
@@ -57,6 +58,16 @@ temperature: 0
 seed: 424242
 
 models:
+  - id: qwen2.5-0.5b-instruct-smoke
+    repo: bartowski/Qwen2.5-0.5B-Instruct-GGUF
+    file: Qwen2.5-0.5B-Instruct-Q4_K_M.gguf
+    tier: smoke-control
+    purpose: first-real-run-baseline
+    revision: 21ef230
+    sha256: 6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653
+    quantization: Q4_K_M
+    license: apache-2.0
+    enabled: true
   - id: qwen-small-control
     repo: Qwen
     tier: small
