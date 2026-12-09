@@ -1,7 +1,15 @@
-name: Qwen3.5-4B two-token parity vs llama.cpp
-# Compare the full Ronin forward path with the pinned upstream CPU reference.
+name: Qwen3.5-4B text prompt parity vs llama.cpp
 
 on:
+  push:
+    branches:
+      - feat/qwen35-4b-native-execution
+    paths:
+      - "runtime/ronin_cpu/qwen35_*.cpp"
+      - "runtime/ronin_cpu/qwen35_*.h"
+      - "runtime/ronin_cpu/gguf_reader.cpp"
+      - "runtime/ronin_cpu/gguf_reader.h"
+      - ".github/workflows/test-qwen35-llama-reference.yml"
   pull_request:
     paths:
       - "runtime/ronin_cpu/qwen35_*.cpp"
@@ -129,34 +137,6 @@ jobs:
           grep -q '^qwen35_text_prompt_greedy_decode=PASS$' \
             artifacts/qwen35-reference-parity.txt
           grep -q '^generated_token_count=4$' artifacts/qwen35-reference-parity.txt
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ronincpu-qwen35-4b-llama-reference-parity
-          path: artifacts/
-          if-no-files-found: error
-          retention-days: 30
- \
-            artifacts/qwen35-reference-parity.txt
-          grep -q '^qwen35_text_prompt_greedy_decode=PASS
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ronincpu-qwen35-4b-llama-reference-parity
-          path: artifacts/
-          if-no-files-found: error
-          retention-days: 30
- \
-            artifacts/qwen35-reference-parity.txt
-          grep -q '^generated_token_count=4
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ronincpu-qwen35-4b-llama-reference-parity
-          path: artifacts/
-          if-no-files-found: error
-          retention-days: 30
- artifacts/qwen35-reference-parity.txt
 
       - uses: actions/upload-artifact@v4
         with:
