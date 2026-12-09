@@ -186,9 +186,33 @@ bool benchmark_tensor(const ronin::gguf::TensorView& view,
         return false;
     }
     if (!compare_outputs(generic, scalar, max_abs, max_rel, rms_rel, p99_abs)) {
+        std::size_t first_bad = 0;
+        for (; first_bad < generic.size(); ++first_bad) {
+            const double diff = std::fabs(static_cast<double>(generic[first_bad]) - scalar[first_bad]);
+            const double scale = std::max(1.0, std::fabs(static_cast<double>(generic[first_bad])));
+            if (!std::isfinite(generic[first_bad]) || !std::isfinite(scalar[first_bad]) ||
+                diff > 5e-3 * scale) break;
+        }
+        const auto& w = original[first_bad * static_cast<std::size_t>(blocks)];
+        const auto& p = prepared[first_bad * static_cast<std::size_t>(blocks)];
         std::cerr << "generic/scalar mismatch tensor=" << info.name
+                  << " rows=" << rows << " K=" << k << " blocks=" << blocks
+                  << " row=" << first_bad
+                  << " generic=" << generic[first_bad]
+                  << " upstream=" << upstream[first_bad]
+                  << " scalar=" << scalar[first_bad]
+                  << " v7=" << candidate[first_bad]
                   << " max_abs=" << max_abs << " max_rel=" << max_rel
-                  << " rms_rel=" << rms_rel << " p99_abs=" << p99_abs << "\\n";
+                  << " rms_rel=" << rms_rel << " p99_abs=" << p99_abs
+                  << " d=0x" << std::hex << w.d << " dmin=0x" << w.dmin
+                  << " q8d=" << std::dec << activations[0].d
+                  << " q8bsums=";
+        for (int i = 0; i < 16; ++i) std::cerr << activations[0].bsums[i] << ',';
+        std::cerr << " scale_min=";
+        for (auto v : p.scale_min) std::cerr << static_cast<int>(v) << ',';
+        std::cerr << " qs=";
+        for (int i = 0; i < 16; ++i) std::cerr << static_cast<int>(w.qs[i]) << ',';
+        std::cerr << "\\n";
         return false;
     }
     if (!compare_outputs(generic, candidate, max_abs, max_rel, rms_rel, p99_abs)) {
