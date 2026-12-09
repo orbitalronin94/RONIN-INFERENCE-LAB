@@ -22,6 +22,15 @@ struct BlockQ4K {
     std::array<std::uint8_t, 128> qs;
 };
 
+struct BlockQ4KPrepared {
+    std::uint16_t d;
+    std::uint16_t dmin;
+    std::array<std::uint8_t, 16> scale_min;
+    std::array<std::uint8_t, 128> qs;
+};
+
+static_assert(sizeof(BlockQ4KPrepared) == 148, "prepared Q4_K block size mismatch");
+
 struct BlockQ8K {
     float d;
     std::array<std::int8_t, 256> qs;
@@ -87,6 +96,17 @@ static inline void get_scale_min_k4(int j, const std::uint8_t* q,
     } else {
         *d = (q[j + 4] & 0x0f) | ((q[j - 4] >> 6) << 4);
         *m = (q[j + 4] >> 4) | ((q[j] >> 6) << 4);
+    }
+}
+
+static void prepare_q4k_block(const BlockQ4K& source, BlockQ4KPrepared& destination) {
+    destination.d = source.d;
+    destination.dmin = source.dmin;
+    std::memcpy(destination.qs.data(), source.qs.data(), source.qs.size());
+    for (int group = 0; group < 8; ++group) {
+        get_scale_min_k4(group, source.scales.data(),
+                         &destination.scale_min[group],
+                         &destination.scale_min[group + 8]);
     }
 }
 
@@ -566,6 +586,166 @@ static float dot_q4k_q8k_avx2_row_v6_f16c_broadcast(
     for (float lane : min_lanes) result += lane;
     return result;
 }
+
+
+__attribute__((target("avx2,fma,f16c")))
+static float dot_q4k_q8k_avx2_row_v7_prepared(
+    const BlockQ4KPrepared* weights, const BlockQ8K* activations, int block_count) {
+    const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
+    __m256 scaled_acc = _mm256_setzero_ps();
+    __m128 min_acc = _mm_setzero_ps();
+    static constexpr std::uint32_t kmask1 = 0x3f3f3f3f;
+    static constexpr std::uint32_t kmask2 = 0x0f0f0f0f;
+    static constexpr std::uint32_t kmask3 = 0x03030303;
+    static constexpr auto shuffle_masks = [] {
+        std::array<std::array<std::uint8_t, 32>, 8> masks{};
+        for (int pair = 0; pair < 8; ++pair) {
+            for (int lane = 0; lane < 16; ++lane) {
+                masks[pair][lane * 2] = static_cast<std::uint8_t>(pair * 2);
+                masks[pair][lane * 2 + 1] = static_cast<std::uint8_t>(pair * 2 + 1);
+            }
+        }
+        return masks;
+    }();
+
+    for (int block = 0; block < block_count; ++block) {
+        const BlockQ4K& x = weights[block];
+        const BlockQ8K& y = activations[block];
+        const __m128i scale_min_bytes = _mm_loadu_si128(
+            reinterpret_cast<const __m128i*>(x.scale_min.data()));
+        const __m256i scales_and_mins = _mm256_cvtepu8_epi16(scale_min_bytes);
+        const __m128i scale_bytes = _mm256_extracti128_si256(scales_and_mins, 0);
+        const __m256i scales = _mm256_set_m128i(scale_bytes, scale_bytes);
+        const __m256i q8_sums_256 = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(y.bsums.data()));
+        const __m128i q8_sums = _mm_hadd_epi16(
+            _mm256_extracti128_si256(q8_sums_256, 0),
+            _mm256_extracti128_si256(q8_sums_256, 1));
+        const __m128i min_products = _mm_madd_epi16(
+            _mm256_extracti128_si256(scales_and_mins, 1), q8_sums);
+
+        const float d = y.d * _cvtsh_ss(x.d);
+        const float dmin = -y.d * _cvtsh_ss(x.dmin);
+        min_acc = _mm_fmadd_ps(
+            _mm_set1_ps(dmin), _mm_cvtepi32_ps(min_products), min_acc);
+
+        __m256i block_dot = _mm256_setzero_si256();
+        for (int pair = 0; pair < 4; ++pair) {
+            const __m256i scale_l = _mm256_shuffle_epi8(
+                scales, _mm256_loadu_si256(
+                    reinterpret_cast<const __m256i*>(shuffle_masks[pair * 2].data())));
+            const __m256i scale_h = _mm256_shuffle_epi8(
+                scales, _mm256_loadu_si256(
+                    reinterpret_cast<const __m256i*>(shuffle_masks[pair * 2 + 1].data())));
+            const __m256i packed = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(x.qs.data() + pair * 32));
+            const __m256i q4_low = _mm256_and_si256(packed, nibble_mask);
+            const __m256i q4_high = _mm256_and_si256(
+                _mm256_srli_epi16(packed, 4), nibble_mask);
+            const std::int8_t* q8 = y.qs.data() + pair * 64;
+            const __m256i q8_low = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(q8));
+            const __m256i q8_high = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(q8 + 32));
+            __m256i dot_low = _mm256_maddubs_epi16(q4_low, q8_low);
+            __m256i dot_high = _mm256_maddubs_epi16(q4_high, q8_high);
+            dot_low = _mm256_madd_epi16(scale_l, dot_low);
+            dot_high = _mm256_madd_epi16(scale_h, dot_high);
+            block_dot = _mm256_add_epi32(
+                block_dot, _mm256_add_epi32(dot_low, dot_high));
+        }
+        scaled_acc = _mm256_fmadd_ps(
+            _mm256_set1_ps(d), _mm256_cvtepi32_ps(block_dot), scaled_acc);
+    }
+
+    alignas(32) float scaled_lanes[8];
+    alignas(16) float min_lanes[4];
+    _mm256_store_ps(scaled_lanes, scaled_acc);
+    _mm_store_ps(min_lanes, min_acc);
+    float result = 0.0f;
+    for (float lane : scaled_lanes) result += lane;
+    for (float lane : min_lanes) result += lane;
+    return result;
+}
+
+__attribute__((target("avx2,fma,f16c")))
+static float dot_q4k_q8k_avx2_row_v6_f16c_broadcast(
+    const BlockQ4K* weights, const BlockQ8K* activations, int block_count) {
+    const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
+    __m256 scaled_acc = _mm256_setzero_ps();
+    __m128 min_acc = _mm_setzero_ps();
+    static constexpr std::uint32_t kmask1 = 0x3f3f3f3f;
+    static constexpr std::uint32_t kmask2 = 0x0f0f0f0f;
+    static constexpr std::uint32_t kmask3 = 0x03030303;
+
+
+    for (int block = 0; block < block_count; ++block) {
+        const BlockQ4K& x = weights[block];
+        const BlockQ8K& y = activations[block];
+        std::uint32_t unpacked[4];
+        std::memcpy(unpacked, x.scales.data(), 12);
+        unpacked[3] = ((unpacked[2] >> 4) & kmask2) |
+                      (((unpacked[1] >> 6) & kmask3) << 4);
+        const std::uint32_t upper = unpacked[1] & kmask1;
+        unpacked[1] = (unpacked[2] & kmask2) |
+                      (((unpacked[0] >> 6) & kmask3) << 4);
+        unpacked[2] = upper;
+        unpacked[0] &= kmask1;
+
+        const __m256i scales_and_mins = _mm256_cvtepu8_epi16(
+            _mm_set_epi32(unpacked[3], unpacked[2], unpacked[1], unpacked[0]));
+        const std::uint8_t* scale_values =
+            reinterpret_cast<const std::uint8_t*>(&unpacked[0]);
+        const __m256i q8_sums_256 = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(y.bsums.data()));
+        const __m128i q8_sums = _mm_hadd_epi16(
+            _mm256_extracti128_si256(q8_sums_256, 0),
+            _mm256_extracti128_si256(q8_sums_256, 1));
+        const __m128i min_products = _mm_madd_epi16(
+            _mm256_extracti128_si256(scales_and_mins, 1), q8_sums);
+
+        const float d = y.d * _cvtsh_ss(x.d);
+        const float dmin = -y.d * _cvtsh_ss(x.dmin);
+        min_acc = _mm_fmadd_ps(
+            _mm_set1_ps(dmin), _mm_cvtepi32_ps(min_products), min_acc);
+
+        __m256i block_dot = _mm256_setzero_si256();
+        for (int pair = 0; pair < 4; ++pair) {
+            const __m256i scale_l = _mm256_set1_epi16(
+                static_cast<std::int16_t>(scale_values[pair * 2]));
+            const __m256i scale_h = _mm256_set1_epi16(
+                static_cast<std::int16_t>(scale_values[pair * 2 + 1]));
+            const __m256i packed = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(x.qs.data() + pair * 32));
+            const __m256i q4_low = _mm256_and_si256(packed, nibble_mask);
+            const __m256i q4_high = _mm256_and_si256(
+                _mm256_srli_epi16(packed, 4), nibble_mask);
+            const std::int8_t* q8 = y.qs.data() + pair * 64;
+            const __m256i q8_low = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(q8));
+            const __m256i q8_high = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(q8 + 32));
+            __m256i dot_low = _mm256_maddubs_epi16(q4_low, q8_low);
+            __m256i dot_high = _mm256_maddubs_epi16(q4_high, q8_high);
+            dot_low = _mm256_madd_epi16(scale_l, dot_low);
+            dot_high = _mm256_madd_epi16(scale_h, dot_high);
+            block_dot = _mm256_add_epi32(
+                block_dot, _mm256_add_epi32(dot_low, dot_high));
+        }
+        scaled_acc = _mm256_fmadd_ps(
+            _mm256_set1_ps(d), _mm256_cvtepi32_ps(block_dot), scaled_acc);
+    }
+
+    alignas(32) float scaled_lanes[8];
+    alignas(16) float min_lanes[4];
+    _mm256_store_ps(scaled_lanes, scaled_acc);
+    _mm_store_ps(min_lanes, min_acc);
+    float result = 0.0f;
+    for (float lane : scaled_lanes) result += lane;
+    for (float lane : min_lanes) result += lane;
+    return result;
+}
+
 
 
 // Two output rows share Q8_K loads while keeping the complete K-row
