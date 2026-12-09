@@ -312,9 +312,14 @@ bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
     quantize_q8k(input, k, activations);
     const auto* row_weights = reinterpret_cast<const BlockQ4K*>(weights.data);
     bool use_avx2 = false;
+    bool use_vnni = false;
 #if defined(RONIN_Q4K_HAS_TARGETS)
     __builtin_cpu_init();
-    use_avx2 = !force_scalar && __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+    use_avx2 = !force_scalar && __builtin_cpu_supports("avx2") &&
+               __builtin_cpu_supports("fma");
+    use_vnni = !force_scalar && __builtin_cpu_supports("avx512f") &&
+               __builtin_cpu_supports("avx512bw") &&
+               __builtin_cpu_supports("avx512vnni");
 #endif
 #if defined(_OPENMP)
 #pragma omp parallel for schedule(static)
@@ -324,6 +329,12 @@ bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
         const std::size_t row = static_cast<std::size_t>(row_index);
         const BlockQ4K* weights_for_row = row_weights + row * blocks_per_row;
 #if defined(RONIN_Q4K_HAS_TARGETS)
+        if (use_vnni) {
+            output[row] = dot_q4k_q8k_vnni_row(
+                weights_for_row, activations.data(),
+                static_cast<int>(blocks_per_row));
+            continue;
+        }
         if (use_avx2) {
             output[row] = dot_q4k_q8k_avx2_row(
                 weights_for_row, activations.data(),
@@ -332,6 +343,7 @@ bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
         }
 #else
         (void)use_avx2;
+        (void)use_vnni;
         (void)force_scalar;
 #endif
         float sum = 0.0f;
@@ -401,10 +413,14 @@ bool q4k_gemv_multi_f32(const gguf::TensorView* const* weights,
     std::vector<BlockQ8K> activations;
     quantize_q8k(input, k, activations);
     bool use_avx2 = false;
+    bool use_vnni = false;
 #if defined(RONIN_Q4K_HAS_TARGETS)
     __builtin_cpu_init();
     use_avx2 = !force_scalar && __builtin_cpu_supports("avx2") &&
                __builtin_cpu_supports("fma");
+    use_vnni = !force_scalar && __builtin_cpu_supports("avx512f") &&
+               __builtin_cpu_supports("avx512bw") &&
+               __builtin_cpu_supports("avx512vnni");
 #else
     (void)force_scalar;
 #endif
@@ -424,6 +440,11 @@ bool q4k_gemv_multi_f32(const gguf::TensorView* const* weights,
         const std::size_t row = global_row - range.first_row;
         const BlockQ4K* row_weights = range.weights + row * blocks_per_row;
 #if defined(RONIN_Q4K_HAS_TARGETS)
+        if (use_vnni) {
+            range.output[row] = dot_q4k_q8k_vnni_row(
+                row_weights, activations.data(), static_cast<int>(blocks_per_row));
+            continue;
+        }
         if (use_avx2) {
             range.output[row] = dot_q4k_q8k_avx2_row(
                 row_weights, activations.data(), static_cast<int>(blocks_per_row));
