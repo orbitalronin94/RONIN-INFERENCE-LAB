@@ -18,7 +18,7 @@ The roadmap is normative. Features are not complete until their tests pass and e
 
 ## Technical lanes
 
-- **LLM inference:** llama.cpp, ik_llama.cpp, mistral.rs, llama-rs; Candle exploratory; OpenVINO GenAI only for verified model/runtime combinations.
+- **LLM inference:** current compact-model tournament (Qwen3.5 4B, Granite 4.2 3B, LFM2 2.6B) on pinned llama.cpp; ik_llama.cpp, mistral.rs, llama-rs, Candle and OpenVINO GenAI are additional runtime lanes. RoninCPU is an experimental SIMD kernel lab, not yet a full model runtime.
 - **Image inference:** Diffusers/PyTorch CPU baseline; OpenVINO/Optimum Intel where the exact checkpoint is supported.
 - **Web research:** provider-neutral search/open/extract tools, SearXNG/DDGS baseline and optional hosted providers; static extraction with browser fallback. See [web research architecture](docs/WEB_RESEARCH_ARCHITECTURE.md).
 - **Training-data flywheel:** explicit opt-in → privacy/provenance checks → quality evaluation → human curation → versioned SFT/preference/tool-use datasets. Raw logs are never training data by default.
@@ -46,19 +46,27 @@ Rank quality and speed separately. Report prefill/decode tokens/s, TTFT, total l
 3. Run `python scripts/validate_holdouts.py`.
 4. Run the repository validation workflow before changing benchmark/config contracts.
 
-## First executable CPU benchmark
+## Current CPU compact-model tournament
 
-The repository now includes a first **pilot** workflow: [CPU LLM smoke benchmark](.github/workflows/benchmark-llm-smoke.yml). Run it from GitHub Actions → CPU LLM smoke benchmark → Run workflow, selecting 1, 2 or 4 threads.
+The repository now includes a **three-model, 50-question tournament**: [CPU compact-model tournament](.github/workflows/benchmark-llm-smoke.yml). It runs isolated jobs for each pinned model on GitHub-hosted CPU runners. Run it from GitHub Actions → CPU compact-model tournament → Run workflow, selecting 1, 2 or 4 threads.
 
-The pilot now targets a current 4B model rather than treating the earlier 0.5B Qwen2.5 smoke-control as a quality candidate. The pilot pins:
+The active Q4_K_M candidates are:
 - Runtime: [llama.cpp](https://github.com/ggml-org/llama.cpp), immutable commit [`756aea708a097e27c1aa437c4f1a2059c592ab8a`](https://github.com/ggml-org/llama.cpp/commit/756aea708a097e27c1aa437c4f1a2059c592ab8a).
-- Model: [Qwen3.5-4B Q4_K_M](https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF), immutable model revision `8d43d97`; SHA-256 is calculated and retained in each run artifact.
+- [Qwen3.5-4B Q4_K_M](https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF), revision `8d43d97`.
+- [Granite 4.2 3B Q4_K_M](https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF), revision `c40945d`.
+- [LFM2 2.6B Q4_K_M](https://huggingface.co/LiquidAI/LFM2-2.6B-GGUF), revision `a759abd`; hybrid architecture, interpreted separately from dense transformers.
+
+Each downloaded file's SHA-256 is calculated and retained in its run artifact. The recorded hash is a per-run integrity identifier, not an independently published upstream checksum.
 - Performance: `llama-bench`, 512 prompt tokens, 128 generated tokens, 3 repetitions.
-- Quality smoke: five deterministic prompts sampled across holdout categories; raw outputs and references are stored separately in the artifact, and references are never sent to the model.
+- Quality holdout: all 50 deterministic Spanish prompts; the CLI uses the model's instruct chat template and references are never sent to the model.
 
-Artifacts include runner hardware, engine version, model hash, raw throughput output, structured benchmark JSON, raw prompt responses and a summary. This is a pipeline smoke test, **not** the complete 50-question quality tournament and not a model-quality score. The full tournament requires evaluator calibration and human scoring before rankings are published.
+Artifacts include runner hardware, engine version, model hash, raw throughput output, structured benchmark JSON, sanitized prompt responses and a summary. No quality ranking is published until evaluator calibration and blind/human scoring pass the quality floor.
 
-See [CPU smoke protocol](docs/CPU_SMOKE_BENCHMARK.md) for the exact run contract and limitations.
+## RoninCPU experimental runtime
+
+The first custom CPU kernel prototype implements scalar and AVX2 Q4_0 block dot products. On an AMD EPYC 7763 hosted runner, the hot-cache microbenchmark measured 27.69 ns/block scalar and 8.03 ns/block AVX2 (3.45× kernel-only speedup, matching checksums). This is **not** an end-to-end inference speedup. See [runtime research and roadmap](docs/RONIN_CPU_RUNTIME.md) and [kernel baseline](docs/RONIN_CPU_KERNEL_BASELINE.md).
+
+See [CPU benchmark protocol](docs/CPU_SMOKE_BENCHMARK.md) for the exact run contract and limitations.
 
 ## Repository status
 
