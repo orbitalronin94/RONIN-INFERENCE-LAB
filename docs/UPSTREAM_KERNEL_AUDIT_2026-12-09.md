@@ -52,3 +52,16 @@ The 50-prompt full-model A/B remains the final acceptance gate. If the cache cos
 ## Source and license notes
 
 The pinned upstream source is MIT-licensed. Any copied or modified upstream file must retain the ggml authors' copyright and MIT license notice. Keep a file-level map from every patch hunk to this exact upstream commit.
+
+## Three-runner hypothesis tournament update (2026-12-09)
+
+The manual A/B matrix [run 48412012881](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48412012881) completed successfully on three GitHub-hosted AMD runners. It compared 4096×4096 synthetic Q4_K × Q8_K projections with 31 repetitions and interleaved candidate/upstream order. All candidates returned the same aggregate checksum.
+
+- Prepared-scale full-row V7 AVX2: **1.062×–1.102×** versus pinned upstream x86 in the interleaved measurements; median **1.078×**.
+- Preparation: 3.98–5.26 ms; prepared bytes: 9,699,328 versus 9,437,184 (+262,144 bytes, +2.78%). Approximate break-even for the tested projection: 104–161 repeated invocations.
+- V5 scale-shuffle is CPU-dependent: 1.078× on EPYC 7763, but 0.927×–0.936× on EPYC 9V74. It is not a portable default.
+- The current VNNI row kernel is approximately 2.5× slower than upstream x86 on both VNNI-capable runners. Reject this implementation.
+
+This elevates V7 to the first integration candidate, but it remains a synthetic projection result. It does not validate GGUF tensor lifetime, preparation cost across all model projections, model graph scheduling, logits or full-model tokens/s. Keep upstream as the default until the complete Qwen3.5 A/B passes.
+
+Full raw results and runner metadata: [UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md).
