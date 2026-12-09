@@ -313,3 +313,15 @@ The first GDN reference correction still used the wrong key-head mapping. Direct
 - the standalone full-attention microbenchmark remains valid.
 
 The reference-parity gate is being rerun with the corrected mapping. This is precisely why the project requires direct logits comparison before accepting end-to-end performance numbers.
+
+
+## Milestone: first two-token logits agreement with llama.cpp
+
+After correcting GDN's value-head mapping to GGML's `h % H_k`, **Actions 48384744393 — PASS** compared the complete Ronin forward path with llama.cpp commit `756aea708a097e27c1aa437c4f1a2059c592ab8a`, using the same pinned Qwen3.5-4B Q4_K_M GGUF on AMD EPYC 9V45 (4 vCPU).
+
+| Raw token | Max absolute logit error | MAE | RMSE | Top-1 |
+|---|---:|---:|---:|---|
+| 1 | 0.5596 | 0.0889 | 0.1108 | Match (198) |
+| 2 | 0.3485 | 0.0595 | 0.0747 | Match (220) |
+
+Both tokens now select the same top-1 token as llama.cpp. This is a strong functional checkpoint, but not bitwise parity: non-zero logit differences remain and need to be characterized. The next comparison runs both Ronin scalar and AVX2/FMA paths against the same reference to separate kernel-rounding effects from shared graph/math differences. No full throughput claim against llama.cpp is made yet.
