@@ -66,7 +66,7 @@ def main():
     ap.add_argument("--llama-bench", required=True)
     ap.add_argument("--holdout", required=True)
     ap.add_argument("--threads", type=int, default=4)
-    ap.add_argument("--max-items", type=int, default=5)
+    ap.add_argument("--max-items", type=int, default=0, help="0 runs the complete holdout")
     ap.add_argument("--max-new-tokens", type=int, default=96)
     ap.add_argument("--output", default="artifacts/llm-smoke")
     args = ap.parse_args()
@@ -78,20 +78,25 @@ def main():
         raise SystemExit(f"model file missing: {model}")
 
     rows = [json.loads(line) for line in Path(args.holdout).read_text(encoding="utf-8").splitlines() if line.strip()]
-    # Deterministic breadth-first sample: one prompt per category, then fill in.
-    selected, seen = [], set()
-    for row in rows:
-        if row["category"] not in seen:
-            selected.append(row)
-            seen.add(row["category"])
-        if len(selected) == args.max_items:
-            break
-    if len(selected) < args.max_items:
-        selected.extend(r for r in rows if r not in selected and len(selected) < args.max_items)
+    if args.max_items < 0:
+        raise SystemExit("--max-items must be >= 0")
+    if args.max_items == 0:
+        selected = rows
+    else:
+        # Deterministic breadth-first sample: one prompt per category, then fill in.
+        selected, seen = [], set()
+        for row in rows:
+            if row["category"] not in seen:
+                selected.append(row)
+                seen.add(row["category"])
+            if len(selected) == args.max_items:
+                break
+        if len(selected) < args.max_items:
+            selected.extend(r for r in rows if r not in selected and len(selected) < args.max_items)
 
     manifest = {
         "schema_version": 1,
-        "run_type": "pilot_smoke_not_full_holdout",
+        "run_type": "full_holdout" if len(selected) == len(rows) else "pilot_smoke_not_full_holdout",
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "platform": platform.platform(),
         "python": sys.version,
@@ -167,9 +172,22 @@ def main():
         values = [r[key] for r in outputs if r[key] is not None]
         return round(sum(values) / len(values), 3) if values else None
 
+    def percentile(values, p):
+        if not values:
+            return None
+        ordered = sorted(values)
+        index = (len(ordered) - 1) * p
+        low = int(index)
+        high = min(low + 1, len(ordered) - 1)
+        return round(ordered[low] + (ordered[high] - ordered[low]) * (index - low), 3)
+
+    prefill_values = [r["prefill_tokens_per_second"] for r in outputs if r["prefill_tokens_per_second"] is not None]
+    decode_values = [r["decode_tokens_per_second"] for r in outputs if r["decode_tokens_per_second"] is not None]
+    wall_values = [r["wall_seconds"] for r in outputs if r["exit_code"] == 0]
     summary = {
         "schema_version": 1,
         "status": "completed" if all(r["exit_code"] == 0 for r in outputs) else "partial",
+        "run_type": manifest["run_type"],
         "model_sha256": manifest["model_sha256"],
         "threads": args.threads,
         "prompt_count": len(outputs),
@@ -184,8 +202,14 @@ def main():
             for r in bench_rows
         ],
         "mean_prefill_tokens_per_second": optional_mean("prefill_tokens_per_second"),
+        "median_prefill_tokens_per_second": percentile(prefill_values, 0.5),
+        "p90_prefill_tokens_per_second": percentile(prefill_values, 0.9),
         "mean_decode_tokens_per_second": optional_mean("decode_tokens_per_second"),
-        "note": "Pilot smoke only. Raw outputs include evaluator references for artifact review; references were never sent to the model. No automated quality score is claimed.",
+        "median_decode_tokens_per_second": percentile(decode_values, 0.5),
+        "p90_decode_tokens_per_second": percentile(decode_values, 0.9),
+        "median_prompt_wall_seconds": percentile(wall_values, 0.5),
+        "p90_prompt_wall_seconds": percentile(wall_values, 0.9),
+        "note": "Full holdout outputs include evaluator references for offline scoring; references were never sent to the model. No automated quality score is claimed.",
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
