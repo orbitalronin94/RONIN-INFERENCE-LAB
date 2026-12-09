@@ -23,6 +23,45 @@ struct BlockQ8_0 {
 };
 static_assert(sizeof(BlockQ8_0) == 34, "GGML Q8_0 block layout mismatch");
 
+std::uint16_t fp32_to_fp16(float value) noexcept {
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    const std::uint32_t sign = (bits >> 16) & 0x8000u;
+    const std::uint32_t exponent = (bits >> 23) & 0xffu;
+    const std::uint32_t mantissa = bits & 0x7fffffu;
+    if (exponent == 0xffu)
+        return static_cast<std::uint16_t>(sign | 0x7c00u |
+            (mantissa ? 0x0200u : 0u));
+    const int half_exponent = static_cast<int>(exponent) - 127 + 15;
+    if (half_exponent >= 31) return static_cast<std::uint16_t>(sign | 0x7c00u);
+    if (half_exponent <= 0) {
+        if (half_exponent < -10) return static_cast<std::uint16_t>(sign);
+        std::uint32_t significand = mantissa | 0x800000u;
+        const int shift = 14 - half_exponent;
+        std::uint32_t rounded = significand >> shift;
+        const std::uint32_t remainder = significand & ((1u << shift) - 1u);
+        const std::uint32_t halfway = 1u << (shift - 1);
+        if (remainder > halfway || (remainder == halfway && (rounded & 1u)))
+            ++rounded;
+        return static_cast<std::uint16_t>(sign | rounded);
+    }
+    std::uint32_t rounded_mantissa = mantissa >> 13;
+    const std::uint32_t remainder = mantissa & 0x1fffu;
+    if (remainder > 0x1000u ||
+        (remainder == 0x1000u && (rounded_mantissa & 1u))) {
+        ++rounded_mantissa;
+        if (rounded_mantissa == 0x400u) {
+            rounded_mantissa = 0;
+            if (half_exponent + 1 >= 31)
+                return static_cast<std::uint16_t>(sign | 0x7c00u);
+            return static_cast<std::uint16_t>(sign |
+                (static_cast<std::uint32_t>(half_exponent + 1) << 10));
+        }
+    }
+    return static_cast<std::uint16_t>(sign |
+        (static_cast<std::uint32_t>(half_exponent) << 10) | rounded_mantissa);
+}
+
 float fp16_to_fp32(std::uint16_t h) noexcept {
     const int sign = (h >> 15) & 1;
     const int exponent = (h >> 10) & 0x1f;
@@ -63,6 +102,24 @@ bool q8_0_gemv(const gguf::TensorView& weights, const float* input,
         return fail("Q8_0 GEMV payload size does not match tensor dimensions");
 
     const auto* row_weights = reinterpret_cast<const BlockQ8_0*>(weights.data);
+    std::vector<BlockQ8_0> quantized_input(blocks_per_row);
+    for (std::size_t block = 0; block < blocks_per_row; ++block) {
+        BlockQ8_0& q = quantized_input[block];
+        const float* source = input + block * 32;
+        float amax = 0.0f;
+        for (std::size_t i = 0; i < 32; ++i)
+            amax = std::max(amax, std::fabs(source[i]));
+        const float d = amax / 127.0f;
+        q.d = fp32_to_fp16(d);
+        const float inverse = d > 0.0f ? 1.0f / d : 0.0f;
+        for (std::size_t i = 0; i < 32; ++i) {
+            const float scaled = source[i] * inverse;
+            const long rounded = std::lround(scaled);
+            q.qs[i] = static_cast<std::int8_t>(
+                std::max(-127L, std::min(127L, rounded)));
+        }
+    }
+
     bool use_avx2 = false;
 #if defined(RONIN_QWEN35_LINEAR_X86)
     __builtin_cpu_init();
@@ -72,40 +129,21 @@ bool q8_0_gemv(const gguf::TensorView& weights, const float* input,
     (void)force_scalar;
 #endif
     for (std::size_t row = 0; row < rows; ++row) {
-        const BlockQ8_0* blocks = row_weights + row * blocks_per_row;
-#if defined(RONIN_QWEN35_LINEAR_X86)
-        if (use_avx2) {
-            __m256 accumulator = _mm256_setzero_ps();
-            for (std::size_t block = 0; block < blocks_per_row; ++block) {
-                const float scale = fp16_to_fp32(blocks[block].d);
-                const __m256 scale_vector = _mm256_set1_ps(scale);
-                for (int chunk = 0; chunk < 4; ++chunk) {
-                    const __m128i q8 = _mm_loadl_epi64(
-                        reinterpret_cast<const __m128i*>(blocks[block].qs + chunk * 8));
-                    const __m256i q8_i32 = _mm256_cvtepi8_epi32(q8);
-                    const __m256 q8_f32 = _mm256_cvtepi32_ps(q8_i32);
-                    const __m256 scaled_q8 = _mm256_mul_ps(q8_f32, scale_vector);
-                    const __m256 x = _mm256_loadu_ps(input + block * 32 + chunk * 8);
-                    accumulator = _mm256_fmadd_ps(scaled_q8, x, accumulator);
-                }
-            }
-            alignas(32) float lanes[8];
-            _mm256_store_ps(lanes, accumulator);
-            float sum = 0.0f;
-            for (float lane : lanes) sum += lane;
-            output[row] = sum;
-            continue;
-        }
-#endif
+        const BlockQ8_0* weight_blocks = row_weights + row * blocks_per_row;
         float sum = 0.0f;
         for (std::size_t block = 0; block < blocks_per_row; ++block) {
-            const float scale = fp16_to_fp32(blocks[block].d);
-            const float* x = input + block * 32;
+            const BlockQ8_0& w = weight_blocks[block];
+            const BlockQ8_0& x = quantized_input[block];
+            std::int32_t dot = 0;
             for (std::size_t i = 0; i < 32; ++i)
-                sum += scale * static_cast<float>(blocks[block].qs[i]) * x[i];
+                dot += static_cast<std::int32_t>(w.qs[i]) *
+                       static_cast<std::int32_t>(x.qs[i]);
+            const float scale = fp16_to_fp32(w.d) * fp16_to_fp32(x.d);
+            sum += scale * static_cast<float>(dot);
         }
         output[row] = sum;
     }
+    (void)use_avx2;
     if (error) error->clear();
     return true;
 }
