@@ -68,6 +68,8 @@ Build a native, quantization-aware CPU inference runtime for modern language mod
 - Exit: repeatable execution and robust failure handling.
 
 **R5 — End-to-end performance**
+- External baseline harness now measured: Qwen3.5 4B Q4_K_M, 50-prompt persistent llama.cpp run; see [full-model baseline](LLAMA_SERVER_FULL_HOLDOUT.md).
+- Remaining gate: execute the same model/holdout on RoninCPU and compare on the same host; no RoninCPU end-to-end speedup is claimed yet.
 - Same model artifact/hash and host against pinned llama.cpp.
 - Report load time, prefill/decode tokens/s, TTFT, total latency and peak RSS.
 - At least three measured repetitions after warmup.
@@ -92,7 +94,8 @@ Record commit and dirty state; CPU/ISA/core/RAM; OS/compiler/flags; selected dis
 - Independent canonical GGML arithmetic parity passed on 10,000 deterministic randomized valid block pairs (Actions run 48299588931).
 - The three-replica Q4_K multi-row matrix (Actions run 48304689059) covered 16 KiB, 256 KiB, 8 MiB, 64 MiB and 512 MiB working sets at 4/16/64 output rows. All 45 cases passed scalar/AVX2/shared-activation parity with matching checksums on two AMD EPYC 9V74 runners (32 MiB L3) and one Intel Xeon 6973P-C (480 MiB L3).
 - The shared-activation path improved all 16- and 64-row cases on all three replicas. Speedup ranges were 1.066–1.228× for 16 rows and 1.008–1.150× for 64 rows. Four rows had two small regressions on the Intel runner (8 MiB and 512 MiB); its overall range was 0.973–1.111×. The 64 MiB set fits the Intel LLC but exceeds the AMD LLC; 512 MiB exceeds all observed LLCs.
-- The 16/64-row cases repeatedly invoke the existing four-row primitive; they are not dedicated 16/64-row kernels. This is promising evidence for batching the four-row primitive, not a universal dispatch win. It remains a kernel microbenchmark, not end-to-end model speed or a comparison against llama.cpp.
+- The 16/64-row cases repeatedly invoke the existing four-row primitive; they are not dedicated 16/64-row kernels. This is promising evidence for batching the four-row primitive, not a universal dispatch win. It remains a kernel microbenchmark, not an end-to-end RoninCPU result.
+- External full-model baseline: pinned llama.cpp served 50/50 Qwen3.5 4B Q4_K_M holdout prompts on an AMD EPYC 7763 runner (4 logical CPUs). llama-bench measured 21.97 prompt tok/s and 9.40 decode tok/s; the persistent holdout measured 2.29 s median TTFT, 18.90 tok/s median prefill, 9.09 tok/s median decode and 11.46 GiB peak RSS. Nine responses reached the 256-token cap. This validates the baseline harness only; see [full report](LLAMA_SERVER_FULL_HOLDOUT.md).
 - Remaining gates: sanitizers and edge cases, same-host comparison against the pinned llama.cpp kernel, then minimal GGUF/operator integration and logits parity.
 
 ### Scope boundary
@@ -141,7 +144,7 @@ Construir un runtime nativo de inferencia CPU, consciente de la cuantización, p
 - Salida: paridad independiente en casos aleatorios y harness estable.
 
 **R1 — GEMV multibloque/multifila**
-- Una, cuatro y dieciséis filas de salida cuando corresponda.
+- Cuatro, dieciséis y sesenta y cuatro filas de salida, agrupadas mediante el primitivo validado de cuatro filas.
 - Dimensiones similares a proyecciones Transformer.
 - Informar ns/salida, ancho de banda efectivo, checksums y varianza.
 - Comparar con llama.cpp fijado en el mismo host.
@@ -165,6 +168,8 @@ Construir un runtime nativo de inferencia CPU, consciente de la cuantización, p
 - Salida: ejecución repetible y gestión robusta de fallos.
 
 **R5 — Rendimiento integral**
+- Harness de referencia externa ya medido: Qwen3.5 4B Q4_K_M, ejecución persistente de llama.cpp con 50 prompts; consulta el [baseline completo](LLAMA_SERVER_FULL_HOLDOUT.md).
+- Hito pendiente: ejecutar el mismo modelo/holdout en RoninCPU y comparar en el mismo host; todavía no se afirma ninguna mejora end-to-end de RoninCPU.
 - Mismo artefacto/hash del modelo y mismo host frente a llama.cpp fijado.
 - Informar carga, tokens/s de prefill/decode, TTFT, latencia total y RSS máximo.
 - Al menos tres repeticiones medidas tras el calentamiento.
