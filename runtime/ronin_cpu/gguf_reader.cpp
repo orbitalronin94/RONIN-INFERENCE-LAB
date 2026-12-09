@@ -1,5 +1,6 @@
 #include "gguf_reader.h"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <fstream>
@@ -530,6 +531,8 @@ std::optional<File> read_file(const std::string& path, std::string* error, const
         return std::nullopt;
     }
     const std::uint64_t data_size = file.file_size - file.data_offset;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> tensor_ranges;
+    tensor_ranges.reserve(file.tensors.size());
     for (const auto& tensor : file.tensors) {
         if (tensor.offset % file.alignment != 0) {
             if (error) *error = "tensor offset is not aligned: " + tensor.name;
@@ -552,8 +555,16 @@ std::optional<File> read_file(const std::string& path, std::string* error, const
                 if (error) *error = "tensor payload is truncated: " + tensor.name;
                 return std::nullopt;
             }
+            tensor_ranges.emplace_back(tensor.offset, end);
         } else if (!size_error.empty()) {
             if (error) *error = size_error;
+            return std::nullopt;
+        }
+    }
+    std::sort(tensor_ranges.begin(), tensor_ranges.end());
+    for (std::size_t i = 1; i < tensor_ranges.size(); ++i) {
+        if (tensor_ranges[i].first < tensor_ranges[i - 1].second) {
+            if (error) *error = "overlapping GGUF tensor payloads";
             return std::nullopt;
         }
     }
