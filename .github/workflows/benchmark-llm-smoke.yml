@@ -15,15 +15,6 @@ on:
       - "benchmarks/text-holdout-50.jsonl"
       - "configs/llm-matrix.yaml"
       - "docs/CPU_SMOKE_BENCHMARK.md"
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/benchmark-llm-smoke.yml"
-      - "scripts/run_llm_smoke.py"
-      - "benchmarks/text-holdout-50.jsonl"
-      - "configs/llm-matrix.yaml"
-      - "docs/CPU_SMOKE_BENCHMARK.md"
-
 permissions:
   contents: read
 
@@ -33,6 +24,7 @@ concurrency:
 
 jobs:
   cpu-tournament:
+    if: github.event_name != 'pull_request'
     # All candidates run serially on this one runner so CPU model, RAM,
     # runtime build, thread count and host conditions remain constant.
     runs-on: ubuntu-latest
