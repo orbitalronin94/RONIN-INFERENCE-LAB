@@ -258,62 +258,68 @@ float dot_q4k_q8k_vnni_row(
 
 __attribute__((target("avx2")))
 void dot_q4k_q8k_avx2_4row(const BlockQ4K* const* weights,
-                           const BlockQ8K& activations,
+                           const BlockQ8K* activations, int block_count,
                            float* const* outputs) noexcept {
     const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
-    __m256i accum[4] = {
-        _mm256_setzero_si256(), _mm256_setzero_si256(),
-        _mm256_setzero_si256(), _mm256_setzero_si256()
-    };
-    std::int64_t sum_min[4] = {0, 0, 0, 0};
+    float results[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 
-    for (int pair = 0; pair < 4; ++pair) {
-        const std::int8_t* q8 = activations.qs.data() + pair * 64;
-        const __m256i q8_low = _mm256_loadu_si256(
-            reinterpret_cast<const __m256i*>(q8));
-        const __m256i q8_high = _mm256_loadu_si256(
-            reinterpret_cast<const __m256i*>(q8 + 32));
-        const int group0 = pair * 2;
-        const int group1 = group0 + 1;
-        const int q8_sum0 = static_cast<int>(activations.bsums[group0 * 2]) +
-                            static_cast<int>(activations.bsums[group0 * 2 + 1]);
-        const int q8_sum1 = static_cast<int>(activations.bsums[group1 * 2]) +
-                            static_cast<int>(activations.bsums[group1 * 2 + 1]);
+    for (int block = 0; block < block_count; ++block) {
+        const BlockQ8K& activation = activations[block];
+        __m256i accum[4] = {
+            _mm256_setzero_si256(), _mm256_setzero_si256(),
+            _mm256_setzero_si256(), _mm256_setzero_si256()
+        };
+        std::int64_t sum_min[4] = {0, 0, 0, 0};
+
+        for (int pair = 0; pair < 4; ++pair) {
+            const std::int8_t* q8 = activation.qs.data() + pair * 64;
+            const __m256i q8_low = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(q8));
+            const __m256i q8_high = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(q8 + 32));
+            const int group0 = pair * 2;
+            const int group1 = group0 + 1;
+            const int q8_sum0 = static_cast<int>(activation.bsums[group0 * 2]) +
+                                static_cast<int>(activation.bsums[group0 * 2 + 1]);
+            const int q8_sum1 = static_cast<int>(activation.bsums[group1 * 2]) +
+                                static_cast<int>(activation.bsums[group1 * 2 + 1]);
+
+            for (int row = 0; row < 4; ++row) {
+                const BlockQ4K& weight = weights[row][block];
+                std::uint8_t scale0 = 0, min0 = 0, scale1 = 0, min1 = 0;
+                get_scale_min_k4(group0, weight.scales.data(), &scale0, &min0);
+                get_scale_min_k4(group1, weight.scales.data(), &scale1, &min1);
+                const __m256i packed = _mm256_loadu_si256(
+                    reinterpret_cast<const __m256i*>(weight.qs.data() + pair * 32));
+                const __m256i q4_low = _mm256_and_si256(packed, nibble_mask);
+                const __m256i q4_high = _mm256_and_si256(
+                    _mm256_srli_epi16(packed, 4), nibble_mask);
+                __m256i dot_low = _mm256_maddubs_epi16(q4_low, q8_low);
+                __m256i dot_high = _mm256_maddubs_epi16(q4_high, q8_high);
+                dot_low = _mm256_madd_epi16(
+                    _mm256_set1_epi16(static_cast<std::int16_t>(scale0)), dot_low);
+                dot_high = _mm256_madd_epi16(
+                    _mm256_set1_epi16(static_cast<std::int16_t>(scale1)), dot_high);
+                accum[row] = _mm256_add_epi32(
+                    accum[row], _mm256_add_epi32(dot_low, dot_high));
+                sum_min[row] += static_cast<std::int64_t>(min0) * q8_sum0;
+                sum_min[row] += static_cast<std::int64_t>(min1) * q8_sum1;
+            }
+        }
 
         for (int row = 0; row < 4; ++row) {
-            std::uint8_t scale0 = 0, min0 = 0, scale1 = 0, min1 = 0;
-            get_scale_min_k4(group0, weights[row]->scales.data(), &scale0, &min0);
-            get_scale_min_k4(group1, weights[row]->scales.data(), &scale1, &min1);
-            const __m256i packed = _mm256_loadu_si256(
-                reinterpret_cast<const __m256i*>(weights[row]->qs.data() + pair * 32));
-            const __m256i q4_low = _mm256_and_si256(packed, nibble_mask);
-            const __m256i q4_high = _mm256_and_si256(
-                _mm256_srli_epi16(packed, 4), nibble_mask);
-            __m256i dot_low = _mm256_maddubs_epi16(q4_low, q8_low);
-            __m256i dot_high = _mm256_maddubs_epi16(q4_high, q8_high);
-            dot_low = _mm256_madd_epi16(
-                _mm256_set1_epi16(static_cast<std::int16_t>(scale0)), dot_low);
-            dot_high = _mm256_madd_epi16(
-                _mm256_set1_epi16(static_cast<std::int16_t>(scale1)), dot_high);
-            accum[row] = _mm256_add_epi32(
-                accum[row], _mm256_add_epi32(dot_low, dot_high));
-            sum_min[row] += static_cast<std::int64_t>(min0) * q8_sum0;
-            sum_min[row] += static_cast<std::int64_t>(min1) * q8_sum1;
+            alignas(32) std::int32_t lanes[8];
+            _mm256_store_si256(reinterpret_cast<__m256i*>(lanes), accum[row]);
+            std::int64_t sum_scaled = 0;
+            for (int lane = 0; lane < 8; ++lane) sum_scaled += lanes[lane];
+            const float d = activation.d * fp16_to_fp32(weights[row][block].d);
+            const float dmin = -activation.d * fp16_to_fp32(weights[row][block].dmin);
+            results[row] += d * static_cast<float>(sum_scaled) +
+                            dmin * static_cast<float>(sum_min[row]);
         }
     }
-
-    for (int row = 0; row < 4; ++row) {
-        alignas(32) std::int32_t lanes[8];
-        _mm256_store_si256(reinterpret_cast<__m256i*>(lanes), accum[row]);
-        std::int64_t sum_scaled = 0;
-        for (int lane = 0; lane < 8; ++lane) sum_scaled += lanes[lane];
-        const float d = activations.d * fp16_to_fp32(weights[row]->d);
-        const float dmin = -activations.d * fp16_to_fp32(weights[row]->dmin);
-        outputs[row] = d * static_cast<float>(sum_scaled) +
-                       dmin * static_cast<float>(sum_min[row]);
-    }
+    for (int row = 0; row < 4; ++row) outputs[row] = results[row];
 }
-
 #endif
 
 } // namespace
@@ -426,7 +432,8 @@ bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
                 output + first_row + 0, output + first_row + 1,
                 output + first_row + 2, output + first_row + 3
             };
-            dot_q4k_q8k_avx2_4row(row_weights_4, activations[0], row_outputs_4);
+            dot_q4k_q8k_avx2_4row(row_weights_4, activations.data(),
+                                      static_cast<int>(blocks_per_row), row_outputs_4);
             continue;
         }
 #endif
