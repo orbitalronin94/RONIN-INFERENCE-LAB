@@ -167,7 +167,7 @@ def stream_chat(base_url, messages, max_tokens, seed, timeout):
 
 def run_bench(bench, model, threads, output, prompt_tokens=512, generation_tokens=128, repetitions=3):
     command = [
-        bench, "-m", str(model), "-p", str(prompt_tokens), "-n", str(generation_tokens),
+        bench, "-m", str(model), "-ngl", "0", "-p", str(prompt_tokens), "-n", str(generation_tokens),
         "-t", str(threads), "-r", str(repetitions), "-o", "json",
     ]
     started = time.perf_counter()
@@ -199,7 +199,7 @@ def run_bench(bench, model, threads, output, prompt_tokens=512, generation_token
 def build_server_command(server, model, port, threads, context_size):
     """Use only options supported by both pinned llama.cpp-family servers."""
     base = [
-        str(server), "-m", str(model),
+        str(server), "-m", str(model), "-ngl", "0",
         "--host", "127.0.0.1", "--port", str(port),
         "-t", str(threads), "-tb", str(threads),
         "--ctx-size", str(context_size), "--parallel", "1",
