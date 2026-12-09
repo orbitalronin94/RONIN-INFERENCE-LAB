@@ -83,3 +83,28 @@ The exact GGUF metadata and tensor names are validated by `runtime/ronin_cpu/qwe
 - Tensor graph, DeltaNet, full-attention execution, tokenizer integration and RoninCPU end-to-end generation remain unimplemented.
 
 **No end-to-end speedup is claimed until RoninCPU actually loads this artifact, produces matching logits/tokens and completes the identical holdout.**
+
+
+## Milestone: zero-copy model registry (2026-12-09)
+
+The first model-specific loader is now implemented in `runtime/ronin_cpu/qwen35_model.{h,cpp}`.
+
+- Parses the pinned Qwen3.5 GGUF header and validates the frozen 32-layer / 2560-hidden / 9216-FFN architecture contract.
+- Opens the original GGUF read-only with `mmap(MAP_PRIVATE)`.
+- Creates an O(1) name-to-`TensorView` registry for all 426 descriptors. The registry stores pointers into the mapped file; it does not copy, transpose, or dequantize tensor payloads.
+- Checks registry completeness and overflow-safe aggregate payload accounting.
+- The smoke executable probes token embeddings, first/last FFN-down matrices, and output norm through the registry.
+
+**Real GitHub Actions validation:** run 48376080236 passed on the pinned 3,032,091,584-byte Q4_K_M model. Artifact report:
+
+```text
+model_tensor_registry=426
+model_mmap_payload_bytes=3021123584
+embedding_type=12
+first_ffn_down_bytes=13271040
+last_ffn_down_bytes=13271040
+output_norm_bytes=10240
+qwen35_zero_copy_model_load=PASS
+```
+
+This is a genuine GGUF loader and tensor registry, not a forward pass. It proves that the complete quantized model is addressable through zero-copy views. Next implementation gate: Q4_K x Q8_K projection execution against this registry, followed by one complete hybrid block with numerical parity checks.
