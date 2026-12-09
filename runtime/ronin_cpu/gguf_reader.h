@@ -66,7 +66,7 @@ struct TensorView {
     const std::uint8_t* data = nullptr;
     std::uint64_t bytes = 0;
     std::uint32_t ggml_type = 0;
-    const std::vector<std::uint64_t>* dimensions = nullptr;
+    std::vector<std::uint64_t> dimensions;
 };
 
 // Produces a zero-copy view into a read-only mapped GGUF payload.
