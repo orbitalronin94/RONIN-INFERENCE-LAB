@@ -201,6 +201,13 @@ The 11-sample repeat refines the comparison:
 
 The repeat strengthens the decision: AVX2 four-row is ~12–14% faster than VNNI four-row on the two Xeon 6975P-C replicas; VNNI is ~1.8% slower than AVX2 on EPYC 9V45. The widest ISA is not the fastest kernel for this shape. Exact-zero skipping is stable in the repeat: ~24–25% at 25% sparsity and ~50% at 50%. All compared outputs retain matching checksums. The repeat did not include EPYC 7763, so that host's earlier noisy result remains a separate data point.
 
+A second independent 11-sample repeat, **48336579164**, completed successfully on two Xeon 6975P-C replicas and one Xeon Platinum 8573C:
+- AVX2 shared-four-row (best tile 256/512): 16.98–17.07 ns on 6975P-C and 22.01 ns on 8573C.
+- VNNI shared-four-row: 19.18–19.53 ns on 6975P-C and 26.13 ns on 8573C. AVX2 therefore led by ~14–15% on 6975P-C and ~18.7% on 8573C.
+- Exact-zero skip at 25%: 23.9–25.2% faster across all three replicas.
+- Exact-zero skip at 50%: 49.5–51.5% faster across all three replicas.
+All output checksums matched. This strengthens the portable AVX2 four-row default for these Intel runner SKUs; VNNI remains a valid per-row kernel, not the assumed fastest multi-row path.
+
 This is the strongest evidence so far for testing a prepacked block-major layout: it improved the same 4096×4096 shape on four distinct CPU SKUs, unlike the inconsistent small-block prefetch experiment. It remains a single-thread synthetic projection benchmark. The next gates are to include the transformation in a model-load path, measure aggregate model load/RSS, exercise real GGUF tensor layouts and compare end-to-end decode against pinned llama.cpp. Do not silently rewrite the user's GGUF or claim the matrix result is a model speedup.
 
 ### Exact-zero Q8_K activation skipping and dispatch comparison (2026-12-09)
