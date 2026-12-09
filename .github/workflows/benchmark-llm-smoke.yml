@@ -80,6 +80,10 @@ jobs:
         env:
           RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
           RONIN_ENGINE_COMMIT: ad10e73
+          RONIN_MODEL_REPO: bartowski/Qwen2.5-0.5B-Instruct-GGUF
+          RONIN_MODEL_REVISION: 21ef230
+          RONIN_MODEL_QUANT: Q4_K_M
+          RONIN_MODEL_LICENSE: apache-2.0
         run: |
           python scripts/run_llm_smoke.py \
             --model models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf \
