@@ -25,11 +25,11 @@ The V7 prepared-scale AVX2 kernel beat the pinned upstream x86 Q4_K × Q8_K kern
 
 | Runner | Scale preparation | Warm-call saving | Approx. break-even calls |
 |---|---:|---:|---:|
-| EPYC 9V74 | 4.07 ms | 0.0393 ms | 104 |
+| EPYC 9V74 | 4.07 ms | 0.0290 ms | 140 |
 | EPYC 7763 | 5.26 ms | 0.0442 ms | 119 |
 | EPYC 9V74 | 3.98 ms | 0.0247 ms | 161 |
 
-The prepared representation increases this test tensor from 9,437,184 to 9,699,328 bytes: **+262,144 bytes (+2.78%)**. Preparation is not free. The V7 candidate must account for model-load/cold-start cost, memory overhead and actual reuse frequency. The rough break-even estimate is about 104–161 invocations of this same projection, median about 119.
+The prepared representation increases this test tensor from 9,437,184 to 9,699,328 bytes: **+262,144 bytes (+2.78%)**. Preparation is not free. The V7 candidate must account for model-load/cold-start cost, memory overhead and actual reuse frequency. The rough break-even estimate is about 119–161 invocations of this same projection, median about 140.
 
 ## Other hypotheses
 
