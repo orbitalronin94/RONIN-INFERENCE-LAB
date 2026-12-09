@@ -269,3 +269,19 @@ On the VNNI-capable replicas in run **48334863711**, the selected VNNI per-row p
 ### Existing fused Q4_K arithmetic and no-dequantization property
 
 The current Q4_K × Q8_K block dot already avoids a temporary FP32/INT8 weight matrix. It extracts Q4 nibbles from the packed bytes in registers, applies per-group scales during integer accumulation, accumulates the minimum correction separately in an integer accumulator, and applies the global floating-point scales once when producing the final block result. Q8_K activations are consumed directly. This is the kernel-level fused scale/minimum path; a model-layer bias is not part of this block-dot interface and cannot honestly be claimed as fused until an output-projection operator exists.
+
+### Full-row kernel tournament: interleaved comparison and dispatch decision (2026-12-09)
+
+GitHub Actions run [48360084796](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48360084796) completed successfully on three independent 4-vCPU runners. It compared the fused full-row AVX2 candidates with the pinned GGML x86 kernel from llama.cpp commit `756aea708a097e27c1aa437c4f1a2059c592ab8a`. Each runner used 31 timed repetitions; the interleaved A/B/C comparison rotated the execution order. Every implementation passed exact output parity against the independent generic GGML oracle (`max_abs=0`, `max_rel=0`) and produced checksum `-7200220.217`.
+
+| Runner | GGML x86 | AVX2 FP16-table v3 | AVX2 F16C/scale-shuffle v5 | Better Ronin candidate |
+|---|---:|---:|---:|---|
+| AMD EPYC 9V74 | 6.3178 ns/block | 7.4871 | **6.9194** | v5 |
+| Intel Xeon 6975P-C | 7.6908 ns/block | **7.5566** | 8.0008 | v3 |
+| Intel Xeon Platinum 8370C | 8.2683 ns/block | **8.4417** | 8.9149 | v3 |
+
+The v5 candidate is about 7.6% faster than v3 on this AMD runner; v3 is about 5.6% faster than v5 on both Intel runners. This supports retaining separate candidates for further testing, but **does not validate a vendor-only dispatch policy**. The separately timed vendor-selected path measured 6.8920, 7.6785 and 8.4003 ns/block respectively: still about 9.1% slower on EPYC, effectively tied on Xeon 6975P-C (within noise), and 1.6% slower on Xeon 8370C. No RoninCPU candidate has demonstrated a repeatable overall win over GGML x86.
+
+The full-K two-row shared-Q8 implementation in the current PR head passed parity, but it was added after this run's tested source revision and therefore has **no performance result yet**. It must be included in a fresh three-runner comparison before any promotion. Keep the existing selector unchanged until that evidence exists.
+
+This remains a synthetic projection microbenchmark (4096 rows × 4096 K, Q4_K × Q8_K), not a full model layer or end-to-end inference measurement. The measured result does not establish tokens/s or TTFT improvement.
