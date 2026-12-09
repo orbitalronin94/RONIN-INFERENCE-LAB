@@ -86,6 +86,23 @@ static std::vector<std::uint8_t> q4k_matrix_fixture() {
     return b;
 }
 
+static std::vector<std::uint8_t> overlapping_tensor_fixture() {
+    std::vector<std::uint8_t> b{'G','G','U','F'};
+    put_u32(b, 3);
+    put_u64(b, 2); // two tensor descriptors
+    put_u64(b, 0);
+    for (const char* name : {"first.weight", "second.weight"}) {
+        put_string(b, name);
+        put_u32(b, 1);
+        put_u64(b, 256);
+        put_u32(b, 12); // Q4_K
+        put_u64(b, 0);  // intentionally overlapping payload range
+    }
+    while (b.size() % 32) b.push_back(0);
+    b.resize(b.size() + 144, 0);
+    return b;
+}
+
 static std::filesystem::path temp_path(const char* suffix) {
     return std::filesystem::temp_directory_path() /
            (std::string("ronin-gguf-reader-") + suffix + ".gguf");
@@ -201,6 +218,13 @@ int main() {
     assert(!read_file(misaligned_path.string(), &error).has_value());
     assert(error.find("aligned") != std::string::npos);
 
+    // Two individually in-bounds tensor descriptors must not alias payload bytes.
+    const auto overlap_path = temp_path("overlapping-tensors");
+    write_file(overlap_path, overlapping_tensor_fixture());
+    error.clear();
+    assert(!read_file(overlap_path.string(), &error).has_value());
+    assert(error.find("overlapping") != std::string::npos);
+
     // Alignment metadata must be a positive power of two.
     std::vector<std::uint8_t> bad_alignment{'G','G','U','F'};
     put_u32(bad_alignment, 3); put_u64(bad_alignment, 0); put_u64(bad_alignment, 1);
@@ -224,6 +248,7 @@ int main() {
     assert(!read_file(bad_block_path.string(), &error).has_value());
     assert(error.find("block size") != std::string::npos);
 
+    std::filesystem::remove(overlap_path);
     std::filesystem::remove(q4k_path);
     std::filesystem::remove(valid_path);
     std::filesystem::remove(bad_magic_path);
