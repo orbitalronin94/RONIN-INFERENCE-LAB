@@ -40,10 +40,10 @@ Metrics compare_logits(const std::vector<float>& ronin,
     return result;
 }
 
-void print_metrics(std::size_t token_id, const Metrics& m, std::size_t count) {
+void print_metrics(const char* path, std::size_t token_id, const Metrics& m, std::size_t count) {
     const double mae = m.sum_abs / static_cast<double>(count);
     const double rmse = std::sqrt(m.sum_sq / static_cast<double>(count));
-    std::cout << "token_id=" << token_id
+    std::cout << "path=" << path << " token_id=" << token_id
               << " max_abs=" << m.max_abs
               << " mae=" << mae
               << " rmse=" << rmse
@@ -70,6 +70,7 @@ int main(int argc, char** argv) {
         return 3;
     }
     ronin::qwen35::Qwen35Session ronin_session;
+    ronin::qwen35::Qwen35Session ronin_scalar_session;
 
     llama_backend_init();
     llama_model_params model_params = llama_model_default_params();
@@ -131,9 +132,23 @@ int main(int argc, char** argv) {
             llama_backend_free();
             return 9;
         }
-        const Metrics metrics = compare_logits(ronin_logits, reference_logits, vocab_size);
-        print_metrics(token_id, metrics, vocab_size);
-        all_top1_match = all_top1_match && metrics.ronin_top1 == metrics.reference_top1;
+        const Metrics automatic_metrics = compare_logits(ronin_logits, reference_logits, vocab_size);
+        print_metrics("automatic", token_id, automatic_metrics, vocab_size);
+
+        std::vector<float> scalar_logits;
+        if (!ronin_scalar_session.forward_token(ronin_model, token_id, scalar_logits,
+                                                  16, true, &error)) {
+            std::cerr << "Ronin scalar token forward failed: " << error << '\n';
+            llama_free(reference_context);
+            llama_model_free(reference_model);
+            llama_backend_free();
+            return 10;
+        }
+        const Metrics scalar_metrics = compare_logits(scalar_logits, reference_logits, vocab_size);
+        print_metrics("scalar", token_id, scalar_metrics, vocab_size);
+        all_top1_match = all_top1_match &&
+            automatic_metrics.ronin_top1 == automatic_metrics.reference_top1 &&
+            scalar_metrics.ronin_top1 == scalar_metrics.reference_top1;
     }
 
     std::cout << "qwen35_two_token_llama_reference_comparison=COMPLETE\n"
