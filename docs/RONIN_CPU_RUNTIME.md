@@ -25,12 +25,15 @@
 - Independent GGML reference gate: PASS on 10,000 deterministic randomized Q4_K × Q8_K block pairs (Actions run 48299588931).
 - Multi-row AVX2 shared-activation matrix (run 48304689059): 4/16/64 rows across 16 KiB–512 MiB on three runners. Batches of 16/64 rows were faster in all replicas (1.008–1.228×); four rows had two small Intel regressions. The 16/64-row cases repeatedly invoke the four-row primitive, not dedicated kernels. CPU/working-set dependent; kernel-only.
 - These are block microbenchmarks, not end-to-end inference or a measured advantage over the optimized upstream GGML kernel.
+- Same-host pinned upstream comparison (Actions 48357647436, 11 repetitions): the best current RoninCPU candidate is fused AVX2 full-row with FP16-table conversion. It was 9–14% slower than GGML on two AMD EPYC 9V45 replicas and 1.1% faster on one Intel Xeon 6975P-C replica; that small Intel difference is not a general win. All candidates passed GGML generic-oracle parity and checksum checks.
+- The tested full-row AVX-512 VNNI candidate was 2.1–2.2× slower than GGML on all three runners. The experimental selector now prefers AVX2 when available; VNNI remains an experimental fallback. F16C conversion did not beat the FP16 table; vectorized scale shuffle helped EPYC by 2–3% but regressed on Intel.
+- A full-K four-row AVX2 kernel that reuses each Q8_K activation load across four output rows is under test (Actions 48358673902). Its result is pending; no speedup is claimed.
 
 ### Implementation sequence
 
 **R0 — Correctness laboratory:** randomized quantization fixtures; direct GGML reference parity; sanitizers; fallback tests.
 
-**R1 — Multi-block/multi-row GEMV:** L1/L2/LLC/512 MiB working-set matrix completed on three runners (run 48304689059); same-host comparison against upstream llama.cpp kernels, sanitizers and real model-layer tests remain pending.
+**R1 — Multi-block/multi-row GEMV:** L1/L2/LLC/512 MiB working-set matrix completed on three runners (run 48304689059). Same-host upstream comparison is now measured (run 48357647436); the best AVX2 fused-row path is near parity on one Intel runner but remains 9–14% behind on two EPYC replicas. Real GGUF layer tests and model-level integration remain pending.
 
 **R2 — GGUF and tensor layer:** GGUF v2/v3 metadata/tensor-descriptor reader (PR #25) and read-only mmap/zero-copy tensor views (PR #26) are integrated. The reader now checks tensor bounds, alignment, checked byte-size arithmetic, rejects unsupported storage types and overlapping payload ranges. A Q4_K TensorView adapter packs directly from mmap to block-major storage. On the pinned Qwen3.5-4B Q4_K_M artifact, direct packing beat materialize+pack by 2.1× for the 358 MB embedding tensor and 8.0–9.8× for a 13.3 MB FFN projection on three 4-vCPU EPYC runners (Actions 48340901696); this is a loader-path result, not inference throughput. Full automatic model loading, tensor operators, tokenizer/chat template, attention/KV cache and an architecture-specific forward pass remain pending.
 
@@ -75,12 +78,15 @@ Only describe RoninCPU as faster than a baseline after end-to-end comparisons sh
 - La puerta de referencia GGML independiente pasó en 10.000 pares de bloques Q4_K × Q8_K aleatorios (Actions run 48299588931).
 - Matriz AVX2 de activaciones compartidas (run 48304689059): 4/16/64 filas y conjuntos de 16 KiB–512 MiB en tres runners. Los lotes de 16/64 filas fueron más rápidos en las tres réplicas (1,008–1,228×); cuatro filas tuvo dos regresiones pequeñas en Intel. Los casos 16/64 reutilizan el primitivo de cuatro filas, no son kernels dedicados. Dependiente de CPU/working set; solo microbenchmark.
 - Son microbenchmarks por bloques, no inferencia integral ni una ventaja medida frente al kernel GGML upstream optimizado.
+- Comparación en el mismo host contra GGML fijado (Actions 48357647436, 11 repeticiones): el mejor candidato actual de RoninCPU es AVX2 full-row fusionado con conversión FP16 mediante tabla. Fue un 9–14% más lento que GGML en dos réplicas AMD EPYC 9V45 y un 1,1% más rápido en una réplica Intel Xeon 6975P-C; esa diferencia pequeña no constituye una victoria general. Todos los candidatos pasaron la paridad con el oráculo genérico GGML y los checksums.
+- El candidato full-row AVX-512 VNNI probado fue 2,1–2,2× más lento que GGML en los tres runners. El selector experimental ahora prefiere AVX2 cuando está disponible; VNNI queda como fallback experimental. F16C no superó la tabla FP16; el scale-shuffle SIMD mejoró 2–3% en EPYC, pero empeoró en Intel.
+- Está en prueba un kernel AVX2 full-K de cuatro filas que reutiliza cada carga Q8_K entre cuatro filas de salida (Actions 48358673902). El resultado está pendiente; todavía no se atribuye ninguna mejora.
 
 ### Secuencia de implementación
 
 **R0 — Laboratorio de corrección:** fixtures aleatorios de cuantización; paridad directa con referencia GGML; sanitizers; pruebas de fallback.
 
-**R1 — GEMV multibloque/multifila:** matriz de working sets L1/L2/LLC/512 MiB completada en tres runners (run 48304689059); faltan comparación en el mismo host contra kernels upstream de llama.cpp, sanitizers y pruebas con capas reales.
+**R1 — GEMV multibloque/multifila:** matriz de working sets L1/L2/LLC/512 MiB completada en tres runners (run 48304689059). La comparación en el mismo host contra upstream ya está medida (run 48357647436); el mejor AVX2 full-row queda cerca de la paridad en un runner Intel, pero aún pierde 9–14% en dos réplicas EPYC. Siguen pendientes pruebas con capas GGUF reales e integración a nivel de modelo.
 
 **R2 — GGUF y capa tensorial:** lector GGUF v2/v3 de metadatos/descriptores (PR #25) y vistas mmap de solo lectura/sin copia (PR #26) integrados. El lector comprueba límites, alineación y overflow en el cálculo de bytes, y rechaza tipos de almacenamiento desconocidos y rangos de payload solapados. Un adaptador Q4_K TensorView empaqueta directamente desde mmap a block-major. En el artefacto fijado Qwen3.5-4B Q4_K_M, el empaquetado directo superó a materializar+empaquetar 2,1× en el embedding de 358 MB y 8,0–9,8× en una proyección FFN de 13,3 MB, en tres runners EPYC de 4 vCPU (Actions 48340901696); es un resultado de la ruta de carga, no de throughput de inferencia. Siguen pendientes la carga automática completa, operadores tensoriales, tokenizer/chat template, atención/KV cache y el forward pass de una arquitectura.
 
