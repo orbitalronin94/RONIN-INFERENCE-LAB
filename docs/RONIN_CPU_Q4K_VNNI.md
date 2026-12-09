@@ -1,5 +1,11 @@
 # RoninCPU — Q4_K × Q8_K AVX2/VNNI benchmark
 
+> **Updated status (2026-12-09):** The old AVX2/VNNI block-kernel results below are historical microbenchmarks, not speedups over llama.cpp. The current Ronin AVX-512 VNNI row implementation is rejected: a direct three-runner comparison against pinned upstream x86 found it about 2.5× slower. Do not dispatch or integrate it.
+>
+> The current research candidate is the prepared-scale AVX2 full-row V7 path. Two independent three-runner tournaments measured 1.051×–1.102× warm synthetic projection speed versus upstream, with matching checksums. Preparation costs 3.1–5.4 ms and adds 262,144 bytes for the tested tensor. This does **not** establish a complete-model win. V7 remains outside the maintained llama.cpp runtime until the full Qwen3.5 A/B demonstrates a net speed increase after preparation, cache, memory and cold-start costs. See [the updated tournament report](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md).
+>
+> **Speed-only rule:** no llama.cpp runtime change is merged unless paired full-model inference is measurably faster without material regression. A kernel-only win is not enough; inconclusive candidates are not merged.
+
 [English](#english) · [Castellano](#castellano)
 
 ## English
