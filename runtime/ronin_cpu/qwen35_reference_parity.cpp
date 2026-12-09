@@ -71,7 +71,7 @@ void print_layer_metrics(const char* path, std::uint32_t token_id,
               << " max_abs=" << max_abs
               << " mae=" << sum_abs / static_cast<double>(count)
               << " rmse=" << std::sqrt(sum_sq / static_cast<double>(count))
-              << '\\n';
+              << '\n';
 }
 
 void print_hidden_metrics(const char* path, std::uint32_t token_id,
@@ -185,7 +185,7 @@ int main(int argc, char** argv) {
             const float* reference_layer = llama_get_embeddings_layer_inp(
                 reference_context, static_cast<std::uint32_t>(layer));
             if (!reference_layer) {
-                std::cerr << "llama.cpp returned null layer input for layer " << layer << '\\n';
+                std::cerr << "llama.cpp returned null layer input for layer " << layer << '\n';
                 llama_free(reference_context);
                 llama_model_free(reference_model);
                 llama_backend_free();
