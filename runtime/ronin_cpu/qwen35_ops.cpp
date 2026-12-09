@@ -35,6 +35,34 @@ bool swiglu_f32(const float* gate, const float* up, float* output,
 }
 
 
+
+bool causal_depthwise_conv1d_step_f32(
+    const float* input, const float* weights, float* history, float* output,
+    std::size_t channels, std::size_t kernel_size) noexcept {
+    if (!input || !weights || !output || channels == 0 || kernel_size == 0 ||
+        (kernel_size > 1 && !history)) return false;
+
+    const std::size_t history_width = kernel_size - 1;
+    for (std::size_t channel = 0; channel < channels; ++channel) {
+        const float* w = weights + channel * kernel_size;
+        const float* h = history_width ? history + channel * history_width : nullptr;
+        float sum = 0.0f;
+        for (std::size_t tap = 0; tap < kernel_size; ++tap) {
+            const float sample = tap < history_width ? h[tap] : input[channel];
+            sum += w[tap] * sample;
+        }
+        output[channel] = sum >= 0.0f
+            ? sum / (1.0f + std::exp(-sum))
+            : sum * std::exp(sum) / (1.0f + std::exp(sum));
+
+        // Keep the most recent kernel_size-1 raw inputs for the next token.
+        for (std::size_t tap = 0; tap + 1 < history_width; ++tap)
+            h[tap] = h[tap + 1];
+        if (history_width) h[history_width - 1] = input[channel];
+    }
+    return true;
+}
+
 bool gated_delta_net_step_f32(
     const float* query, const float* key, const float* value,
     const float* gate_log_decay, const float* beta,
