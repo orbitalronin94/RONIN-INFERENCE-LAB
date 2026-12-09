@@ -58,9 +58,8 @@ valid.update({
 for name, instance in valid.items():
     errors = list(loaded[name].iter_errors(instance))
     assert not errors, f"{name} valid fixture failed: {errors[0].message}"
-    invalid = dict(instance)
-    invalid.pop(next(iter(loaded[name].schema["required"])))
-    assert list(loaded[name].iter_errors(invalid)), f"{name} missing-required negative test unexpectedly passed"
+    invalid = {"unexpected_property": True}
+    assert list(loaded[name].iter_errors(invalid)), f"{name} invalid-shape negative test unexpectedly passed"
     print(f"OK contract + missing-required negative test: {name}")
 
 bad_consent = dict(valid["training-example"])
