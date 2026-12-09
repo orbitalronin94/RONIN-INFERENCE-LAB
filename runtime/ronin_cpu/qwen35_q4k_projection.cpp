@@ -407,35 +407,51 @@ bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
                __builtin_cpu_supports("avx512vl") &&
                __builtin_cpu_supports("avx512vnni");
 #endif
+    const std::size_t row_groups = (rows + 3) / 4;
 #if defined(_OPENMP)
 #pragma omp parallel for schedule(static)
 #endif
-    for (std::int64_t row_index = 0;
-         row_index < static_cast<std::int64_t>(rows); ++row_index) {
-        const std::size_t row = static_cast<std::size_t>(row_index);
-        const BlockQ4K* weights_for_row = row_weights + row * blocks_per_row;
+    for (std::int64_t group_index = 0;
+         group_index < static_cast<std::int64_t>(row_groups); ++group_index) {
+        const std::size_t first_row = static_cast<std::size_t>(group_index) * 4;
 #if defined(RONIN_Q4K_HAS_TARGETS)
-        if (use_vnni) {
-            output[row] = dot_q4k_q8k_vnni_row(
-                weights_for_row, activations.data(),
-                static_cast<int>(blocks_per_row));
+        if (use_avx2 && first_row + 3 < rows) {
+            const BlockQ4K* row_weights_4[] = {
+                row_weights + (first_row + 0) * blocks_per_row,
+                row_weights + (first_row + 1) * blocks_per_row,
+                row_weights + (first_row + 2) * blocks_per_row,
+                row_weights + (first_row + 3) * blocks_per_row
+            };
+            float* row_outputs_4[] = {
+                output + first_row + 0, output + first_row + 1,
+                output + first_row + 2, output + first_row + 3
+            };
+            dot_q4k_q8k_avx2_4row(row_weights_4, activations[0], row_outputs_4);
             continue;
         }
-        if (use_avx2) {
-            output[row] = dot_q4k_q8k_avx2_row(
-                weights_for_row, activations.data(),
-                static_cast<int>(blocks_per_row));
-            continue;
-        }
-#else
-        (void)use_avx2;
-        (void)use_vnni;
-        (void)force_scalar;
 #endif
-        float sum = 0.0f;
-        for (std::size_t block = 0; block < blocks_per_row; ++block)
-            sum += dot_q4k_q8k_scalar(weights_for_row[block], activations[block]);
-        output[row] = sum;
+        const std::size_t end_row = std::min(rows, first_row + 4);
+        for (std::size_t row = first_row; row < end_row; ++row) {
+            const BlockQ4K* weights_for_row = row_weights + row * blocks_per_row;
+#if defined(RONIN_Q4K_HAS_TARGETS)
+            if (use_vnni) {
+                output[row] = dot_q4k_q8k_vnni_row(
+                    weights_for_row, activations.data(),
+                    static_cast<int>(blocks_per_row));
+                continue;
+            }
+            if (use_avx2) {
+                output[row] = dot_q4k_q8k_avx2_row(
+                    weights_for_row, activations.data(),
+                    static_cast<int>(blocks_per_row));
+                continue;
+            }
+#endif
+            float sum = 0.0f;
+            for (std::size_t block = 0; block < blocks_per_row; ++block)
+                sum += dot_q4k_q8k_scalar(weights_for_row[block], activations[block]);
+            output[row] = sum;
+        }
     }
     if (error) error->clear();
     return true;
