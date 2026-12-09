@@ -1,59 +1,101 @@
-# RoninCPU — CPU inference runtime research and implementation plan
+# RoninCPU — Runtime architecture / Arquitectura del runtime
 
-**Status:** experimental kernel lab, not yet a production inference runtime.  
-**Target:** GitHub-hosted 4-vCPU / 16-GB CPU runner and commodity x86-64 first; ARM64 later.  
-**Baseline:** pinned llama.cpp, same GGUF, prompt, context, thread count and CPU.
+[English](#english) · [Castellano](#castellano)
 
-## Research basis (2026)
+## English
 
-1. **T-SAR (DATE 2026)** — ternary CPU inference with SIMD-register-resident lookup generation rather than memory LUT traffic. Its reported gains apply to ternary weights and its own execution path; they are not transferable to Qwen Q4_K_M. [Paper](https://doi.org/10.23919/DATE69613.2026.11539096).
-2. **FairyFuse (Apr 2026)** — fuses the eight real-valued sub-GEMVs of a widely-linear ternary layer into AVX-512 masked add/sub loops, avoiding floating-point multiplication. The paper reports 29.6x kernel speedup and 32.4 tok/s on one Xeon 8558P; this is a ternary-model result, not a claim about dense GGUF models. [arXiv:2604.20913](https://arxiv.org/abs/2604.20913).
-3. **I/O for LLM Inference survey (Jul 2026)** — frames decode as a weight/KV/activation data-movement problem and recommends roofline-guided optimization rather than assuming compute is the bottleneck. [Survey](https://link.springer.com/article/10.1007/s10462-026-11651-1).
-4. **SpecGen / PillarAttn (2026)** — self-speculative decoding with sparse attention, unified draft/verify scheduling and dynamic KV management; reported up to 2.13x throughput in its evaluated workloads. Treat as a later research lane because sparse attention and draft verification can regress small-batch CPU latency. [MIT 2026 report](https://www.mtl.mit.edu/sites/default/files/media/documents/2026/2026AnnualReport_final.pdf#page=24).
+**Status:** experimental kernel lab, not yet a complete model inference runtime.  
+**Initial target:** x86-64 CPU; GitHub-hosted 4-vCPU/16-GB runners are the constrained CI and measurement environment.  
+**External baseline:** pinned llama.cpp on the same host, model artifact/hash, prompt, context, thread count and build conditions.
 
-## Design principles
+### Design principles
 
-- Optimize bytes moved per generated token first. At batch=1, decode is generally weight-bandwidth-bound; measure the actual runner's memory bandwidth and cache hierarchy.
-- Fuse dequantization with GEMV so intermediate FP16/FP32 weight tensors are not materialized.
-- Provide runtime-dispatched kernels: scalar reference, AVX2, AVX-512 (when supported), and later NEON. Never compile the whole binary for a feature the runner may not have.
-- Keep a strict scalar reference path and numerical parity tests for every SIMD kernel.
-- Separate model-family kernels from general GGUF support. Ternary kernels require ternary-trained/converted weights; they cannot accelerate Qwen3.5 Q4_K_M without changing its representation and validating quality.
-- Treat speculative decoding, KV quantization and prefix reuse as independent experiments with measured break-even points.
+1. Optimize data movement, not only arithmetic throughput. Measure bandwidth and cache behavior.
+2. Fuse dequantization with compute where possible; avoid full FP16/FP32 weight materialization.
+3. Keep scalar, AVX2 and AVX-512/VNNI paths distinct; dispatch only after runtime feature detection.
+4. Validate independently against canonical GGML/llama.cpp code. Agreement with our scalar path alone is insufficient.
+5. Keep quantization families distinct. Ternary kernels require compatible ternary weights and do not automatically accelerate Q4_K.
+6. Measure break-even points for KV quantization, prefetch, prefix reuse and speculative decoding.
 
-## Implementation stages
+### Kernel status
 
-### R0 — kernel lab
-- Q4_0 block fused-dequant dot-product microkernel with scalar reference, AVX2 and runtime-dispatched AVX-512 path.
-- Correctness tests over deterministic and randomized blocks, with CPU feature detection before AVX-512 execution.
-- Microbenchmark reports ns/block and effective values/s for scalar, AVX2 and AVX-512; this is kernel-only, not tokens/s.
-- Add Q4_K block support only after the Q4_0 harness is stable; Q4_K is the priority because the admitted GGUF models use Q4_K_M.
+- Q4_0 block dot: scalar and SIMD prototypes; controlled AVX2 result documented in RONIN_CPU_KERNEL_BASELINE.md.
+- Q4_K × Q8_K block dot: scalar, AVX2 and runtime-dispatched AVX-512 VNNI prototype; measurements in RONIN_CPU_Q4K_VNNI.md.
+- Current Q4_K result: AVX2 6.62× and VNNI 6.89× over the project's scalar microbenchmark on one Intel host; VNNI is only 1.04× over AVX2.
+- Independent GGML reference gate: PASS on 10,000 deterministic randomized Q4_K × Q8_K block pairs (Actions run 48299588931).
+- Four-row shared-activation AVX2: 16.3757 ns/output block vs 18.7138 ns for four separate calls, 12.5% lower median latency on Intel Xeon 6975P-C; hot-cache only.
+- These are block microbenchmarks, not end-to-end inference or a measured advantage over the optimized upstream GGML kernel.
 
-### R1 — GGUF reader and operator graph
-- Minimal safe GGUF metadata/tensor reader; reject unsupported tensor types explicitly.
-- Map supported tensor layouts to an operator graph; do not silently fall back to a different quantization.
-- Model-specific correctness tests against llama.cpp logits on a tiny fixed fixture.
+### Implementation sequence
 
-### R2 — end-to-end single-token decode
-- Embedding, RMSNorm, RoPE, attention, KV cache, SwiGLU/MLP and output projection.
-- Compare logits and generated tokens against llama.cpp within declared tolerances.
-- Benchmark prefill and decode separately at context 128/512/2048/4096.
+**R0 — Correctness laboratory:** randomized quantization fixtures; direct GGML reference parity; sanitizers; fallback tests.
 
-### R3 — scheduling and memory
-- Thread pinning/affinity experiments, NUMA awareness where available, cache-line-aligned weights, prefetch distance sweeps.
-- KV cache F16/Q8/Q4 experiments; report quality delta and memory footprint.
-- Batch=1 latency remains the primary UX metric; throughput batching is a separate lane.
+**R1 — Multi-block/multi-row GEMV:** representative projection sizes; cache-resident, cache-thrashing and streaming working sets; ns/output, effective bandwidth and variance; same-host comparison with pinned llama.cpp.
 
-### R4 — research extensions
-- Ternary execution path inspired by T-SAR/FairyFuse only for compatible ternary weights.
-- Self-speculative decoding / sparse attention only after a CPU draft/verify cost model shows a break-even.
-- Compare every change against pinned llama.cpp and the previous RoninCPU commit, with 3 repeats and median/p90.
+**R2 — GGUF and tensor layer:** defensive metadata/tensor parser; validate offsets, shapes, alignment, quantization and bounds; explicit rejection of unsupported formats.
 
-## Promotion gates
+**R3 — Minimal model execution:** select one architecture; implement embeddings, normalization, positional encoding, attention, KV cache, MLP and output projection; compare intermediate tensors and final logits.
 
-No claim that RoninCPU is faster until end-to-end decode tokens/s and TTFT improve on the same runner, same model file/hash, same prompt/context/threads, with no quality regression beyond the declared tolerance. Kernel microbenchmarks alone do not satisfy this gate. Every run stores CPU flags, compiler, flags, engine commit, model SHA-256, peak RSS, median and p90.
+**R4 — Runtime interface:** local CLI/API, model lifecycle, bounded memory, thread policy, cancellation, tokenizer/chat-template support and diagnostics.
 
-## First implementation
+**R5 — End-to-end validation:** same model hash and host against pinned llama.cpp; report load, prefill/decode tokens/s, TTFT, total latency, peak RSS and output parity.
 
-The controlled three-repeat hosted-runner measurement is recorded in [RONIN_CPU_KERNEL_BASELINE.md](RONIN_CPU_KERNEL_BASELINE.md): AVX2 reached 5.61 ns/block vs 14.19 ns/block scalar (2.53× median kernel speedup, matching checksums). A runtime-dispatched AVX-512 variant has now been added and is awaiting CI parity/performance measurement. The current hosted runner exposes AVX-512F/BW and FMA, so it is a useful target for the next measurement. This remains a hot-cache synthetic Q4_0 microbenchmark, not an end-to-end inference speedup.
+### Research directions
 
-`runtime/ronin_cpu/q4_0_gemv.cpp` is an isolated kernel experiment. It is not yet a GGUF loader, transformer runtime, or a replacement for llama.cpp.
+- T-SAR (DATE 2026): ternary CPU inference with SIMD-register-resident lookup generation. Its gains apply to its ternary path, not automatically to Q4_K. https://doi.org/10.23919/DATE69613.2026.11539096
+- FairyFuse (2026): AVX-512 fusion for a widely-linear ternary layer; reported results are specific to its model and hardware. https://arxiv.org/abs/2604.20913
+- I/O for LLM Inference survey (2026): roofline-guided analysis of weight, KV and activation movement. https://link.springer.com/article/10.1007/s10462-026-11651-1
+
+### Promotion gate
+
+Only describe RoninCPU as faster than a baseline after end-to-end comparisons show improved decode tokens/s and/or TTFT on the same host and model artifact/hash, with identical prompt/context/thread settings and acceptable output parity and stability. Always label kernel-only speedups as kernel-only.
+
+---
+
+## Castellano
+
+**Estado:** laboratorio experimental de kernels; todavía no es un runtime completo de inferencia.  
+**Objetivo inicial:** CPU x86-64; runners de GitHub de 4 vCPU/16 GB como entorno limitado de CI y medición.  
+**Referencia externa:** llama.cpp fijado en el mismo host, artefacto/hash del modelo, prompt, contexto, hilos y condiciones de compilación.
+
+### Principios de diseño
+
+1. Optimizar el movimiento de datos, no solo el rendimiento aritmético. Medir ancho de banda y comportamiento de caché.
+2. Fusionar dequantización y cálculo cuando sea posible; evitar materializar todos los pesos en FP16/FP32.
+3. Mantener separadas las rutas escalar, AVX2 y AVX-512/VNNI; seleccionar solo tras detectar capacidades en tiempo de ejecución.
+4. Validar de forma independiente contra código canónico GGML/llama.cpp. Coincidir con nuestra ruta escalar no basta.
+5. Separar familias de cuantización. Los kernels ternarios necesitan pesos ternarios compatibles y no aceleran automáticamente Q4_K.
+6. Medir puntos de equilibrio para cuantización KV, prefetch, reutilización de prefijos y decodificación especulativa.
+
+### Estado de los kernels
+
+- Producto por bloque Q4_0: prototipos escalar y SIMD; resultado AVX2 controlado en RONIN_CPU_KERNEL_BASELINE.md.
+- Producto por bloque Q4_K × Q8_K: prototipo escalar, AVX2 y AVX-512 VNNI con selección en tiempo de ejecución; mediciones en RONIN_CPU_Q4K_VNNI.md.
+- Resultado Q4_K actual: AVX2 6,62× y VNNI 6,89× frente al microbenchmark escalar del proyecto en un host Intel; VNNI solo supera AVX2 por 1,04×.
+- La puerta de referencia GGML independiente pasó en 10.000 pares de bloques Q4_K × Q8_K aleatorios (Actions run 48299588931).
+- AVX2 de cuatro filas compartiendo activaciones: 16,3757 ns/bloque de salida frente a 18,7138 ns en cuatro llamadas separadas, 12,5% menos latencia mediana en Intel Xeon 6975P-C; solo caché caliente.
+- Son microbenchmarks por bloques, no inferencia integral ni una ventaja medida frente al kernel GGML upstream optimizado.
+
+### Secuencia de implementación
+
+**R0 — Laboratorio de corrección:** fixtures aleatorios de cuantización; paridad directa con referencia GGML; sanitizers; pruebas de fallback.
+
+**R1 — GEMV multibloque/multifila:** tamaños de proyección representativos; conjuntos residentes en caché, con expulsión y de streaming; ns/salida, ancho de banda efectivo y varianza; comparación en el mismo host con llama.cpp fijado.
+
+**R2 — GGUF y capa tensorial:** parser defensivo de metadatos/tensores; validar offsets, formas, alineación, cuantización y límites; rechazo explícito de formatos no soportados.
+
+**R3 — Ejecución mínima de modelos:** elegir una arquitectura; implementar embeddings, normalización, codificación posicional, atención, KV cache, MLP y proyección de salida; comparar tensores intermedios y logits finales.
+
+**R4 — Interfaz runtime:** CLI/API local, ciclo de vida del modelo, memoria acotada, política de hilos, cancelación, soporte tokenizer/chat template y diagnóstico.
+
+**R5 — Validación integral:** mismo hash de modelo y host frente a llama.cpp fijado; informar carga, tokens/s prefill/decode, TTFT, latencia total, RSS máximo y paridad de salida.
+
+### Líneas de investigación
+
+- T-SAR (DATE 2026): inferencia CPU ternaria con generación de lookup residente en registros SIMD. Sus mejoras corresponden a su ruta ternaria, no automáticamente a Q4_K. https://doi.org/10.23919/DATE69613.2026.11539096
+- FairyFuse (2026): fusión AVX-512 para una capa ternaria ampliamente lineal; los resultados publicados dependen de su modelo y hardware. https://arxiv.org/abs/2604.20913
+- Encuesta I/O for LLM Inference (2026): análisis roofline del movimiento de pesos, KV y activaciones. https://link.springer.com/article/10.1007/s10462-026-11651-1
+
+### Criterio de promoción
+
+Solo describiremos RoninCPU como más rápido que una referencia cuando las comparaciones integrales demuestren más tokens/s de decode y/o mejor TTFT con el mismo host y artefacto/hash del modelo, idénticos prompt/contexto/hilos y paridad y estabilidad aceptables. Las mejoras exclusivas de kernels siempre se etiquetarán como tales.
