@@ -159,6 +159,44 @@ std::vector<float> run_ronin_block_major_shared4(const Projection& p) {
     return out;
 }
 
+std::vector<float> run_ronin_vnni_row_major(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int row = 0; row < kRows; ++row) {
+        for (int b = 0; b < kBlocks; ++b) {
+            out[row] += dot_q4k_q8k_vnni(
+                p.row_major[static_cast<std::size_t>(row) * kBlocks + b],
+                p.activations[b]);
+        }
+    }
+    return out;
+}
+
+std::vector<float> run_ronin_vnni_block_major_individual(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int b = 0; b < kBlocks; ++b) {
+        for (int row = 0; row < kRows; ++row) {
+            out[row] += dot_q4k_q8k_vnni(
+                p.block_major[static_cast<std::size_t>(b) * kRows + row],
+                p.activations[b]);
+        }
+    }
+    return out;
+}
+
+std::vector<float> run_ronin_vnni_block_major_shared4(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int b = 0; b < kBlocks; ++b) {
+        for (int row = 0; row < kRows; row += 4) {
+            float partial[4];
+            dot_q4k_q8k_vnni_4row(
+                p.block_major.data() + static_cast<std::size_t>(b) * kRows + row,
+                p.activations[b], partial);
+            for (int lane = 0; lane < 4; ++lane) out[row + lane] += partial[lane];
+        }
+    }
+    return out;
+}
+
 bool same(const char* label, const std::vector<float>& a, const std::vector<float>& b) {
     if (a.size() != b.size()) {
         std::cerr << label << ": output size mismatch " << a.size() << " vs " << b.size() << '\n';
@@ -241,8 +279,24 @@ int main() {
     const bool block_ok = same("Ronin AVX2 block vs GGML generic", ggml_generic, ronin_block);
     const bool shared_ok = same("Ronin AVX2 shared4 vs GGML generic", ggml_generic, ronin_shared);
     if (!x86_ok || !scalar_ok || !row_ok || !block_ok || !shared_ok) {
-        std::cerr << "upstream GGML / RoninCPU projection parity failed\n";
+        std::cerr << "upstream GGML / RoninCPU projection parity failed\\n";
         return 2;
+    }
+
+    const bool has_vnni = __builtin_cpu_supports("avx512f") &&
+                         __builtin_cpu_supports("avx512bw") &&
+                         __builtin_cpu_supports("avx512dq") &&
+                         __builtin_cpu_supports("avx512vnni");
+    if (has_vnni) {
+        const auto ronin_vnni_row = run_ronin_vnni_row_major(p);
+        const auto ronin_vnni_block = run_ronin_vnni_block_major_individual(p);
+        const auto ronin_vnni_shared = run_ronin_vnni_block_major_shared4(p);
+        if (!same("Ronin VNNI row vs GGML generic", ggml_generic, ronin_vnni_row) ||
+            !same("Ronin VNNI block vs GGML generic", ggml_generic, ronin_vnni_block) ||
+            !same("Ronin VNNI shared4 vs GGML generic", ggml_generic, ronin_vnni_shared)) {
+            std::cerr << "RoninCPU VNNI projection parity failed\\n";
+            return 3;
+        }
     }
 
     std::cout << "model=synthetic_Q4_K_Q8_K_projection,rows=" << kRows
@@ -254,6 +308,16 @@ int main() {
     measure("ronincpu_avx2_row_major", 0.0, [&] { return run_ronin_row_major(p); });
     measure("ronincpu_avx2_block_major_individual", pack_ms, [&] { return run_ronin_block_major_individual(p); });
     measure("ronincpu_avx2_block_major_shared4", pack_ms, [&] { return run_ronin_block_major_shared4(p); });
+
+    if (has_vnni) {
+        measure("ronincpu_vnni_row_major", 0.0, [&] { return run_ronin_vnni_row_major(p); });
+        measure("ronincpu_vnni_block_major_individual", pack_ms,
+                [&] { return run_ronin_vnni_block_major_individual(p); });
+        measure("ronincpu_vnni_block_major_shared4", pack_ms,
+                [&] { return run_ronin_vnni_block_major_shared4(p); });
+    } else {
+        std::cout << "vnni,unavailable_on_this_runner\\n";
+    }
     return 0;
 #endif
 }
