@@ -28,7 +28,7 @@ Build a native, quantization-aware CPU inference runtime for modern language mod
 | CPU feature detection | Safe ISA detection and dispatch | Prototype |
 | Quantized kernels | Q4_0, Q4_K × Q8_K, future formats | Prototype |
 | Tensor operators | GEMV/GEMM, norm, RoPE, attention, MLP | Not implemented |
-| GGUF reader | Metadata, tensors, mmap, validation | Not implemented |
+| GGUF reader | Metadata, tensor descriptors, mmap views and validation fixtures | Prototype (not yet connected to model loading) |
 | Execution graph | Build and schedule operators | Not implemented |
 | KV cache | Allocation, layout, quantization, reuse | Not implemented |
 | Runtime API | Load, tokenize, prefill, decode, cancel | Not implemented |
@@ -36,7 +36,7 @@ Build a native, quantization-aware CPU inference runtime for modern language mod
 
 ### Milestones and acceptance gates
 
-**R0 — Kernel correctness (active)**
+**R0 — Kernel correctness (complete)**
 - Randomized scales, minima, quant values and edge cases, including zero, subnormal and maximum finite FP16 scales.
 - Direct parity with canonical GGML Q4_K × Q8_K.
 - Run the independent oracle and dispatch selector under ASan/UBSan; test scalar, AVX2 and VNNI selector ordering without executing unsupported instructions.
@@ -154,7 +154,7 @@ Construir un runtime nativo de inferencia CPU, consciente de la cuantización, p
 
 ### Hitos y criterios de aceptación
 
-**R0 — Corrección de kernels (activo)**
+**R0 — Corrección de kernels (completo)**
 - Escalas, mínimos, valores cuantizados y casos límite aleatorios, incluidos FP16 cero, subnormal y máximo finito.
 - Paridad directa con GGML canónico Q4_K × Q8_K.
 - Ejecutar el oráculo independiente y el selector de dispatch con ASan/UBSan; probar el orden escalar, AVX2 y VNNI sin ejecutar instrucciones no soportadas.
