@@ -72,6 +72,28 @@ static std::vector<float> run_shared_avx2(const std::vector<Bank>& banks,
     return out;
 }
 
+static std::vector<float> run_shared_avx2_prefetch(const std::vector<Bank>& banks,
+                                                    int rows, int blocks,
+                                                    int distance_blocks) {
+    std::vector<float> out(rows, 0.0f);
+    for (const auto& bank : banks) {
+        for (int b = 0; b < blocks; ++b) {
+            const int future = b + distance_blocks;
+            if (future < blocks) {
+                __builtin_prefetch(bank.weights.data() + future * rows, 0, 1);
+                __builtin_prefetch(bank.activations.data() + future, 0, 1);
+            }
+            const auto& a = bank.activations[b];
+            for (int r = 0; r < rows; r += 4) {
+                float partial[4];
+                dot_q4k_q8k_avx2_4row(bank.weights.data() + b * rows + r, a, partial);
+                for (int lane = 0; lane < 4; ++lane) out[r + lane] += partial[lane];
+            }
+        }
+    }
+    return out;
+}
+
 static bool close_vectors(const std::vector<float>& a, const std::vector<float>& b) {
     if (a.size() != b.size()) return false;
     for (std::size_t i = 0; i < a.size(); ++i) {
@@ -136,7 +158,8 @@ int main() {
 
     std::cout << "tier,target_bytes,actual_dataset_bytes,rows,K,blocks_per_row,banks,passes,"
                  "individual_ns_per_output_block,shared_ns_per_output_block,"
-                 "shared_speedup,individual_checksum,shared_checksum\n";
+                 "prefetch2_ns_per_output_block,prefetch8_ns_per_output_block,"
+                 "prefetch32_ns_per_output_block,shared_speedup,individual_checksum,shared_checksum\n";
 
     for (const auto& ws : working_sets) {
         const int blocks = ws.k / 256;
@@ -163,6 +186,14 @@ int main() {
                           << " rows=" << rows << " K=" << ws.k << "\n";
                 return 2;
             }
+            for (int distance : {2, 8, 32}) {
+                const auto prefetched = run_shared_avx2_prefetch(banks, rows, blocks, distance);
+                if (!close_vectors(scalar, prefetched)) {
+                    std::cerr << "scalar/prefetch parity failure tier=" << ws.tier
+                              << " rows=" << rows << " distance=" << distance << "\n";
+                    return 2;
+                }
+            }
 
             const int output_blocks = rows * blocks * bank_count;
             float individual_checksum = 0.0f;
@@ -175,7 +206,19 @@ int main() {
             const double shared_ns = measure_ns_per_output(
                 [&] { return run_shared_avx2(banks, rows, blocks); },
                 output_blocks, shared_checksum, shared_passes);
-            if (individual_passes != shared_passes) {
+            float prefetch2_checksum = 0.0f, prefetch8_checksum = 0.0f, prefetch32_checksum = 0.0f;
+            int prefetch2_passes = 0, prefetch8_passes = 0, prefetch32_passes = 0;
+            const double prefetch2_ns = measure_ns_per_output(
+                [&] { return run_shared_avx2_prefetch(banks, rows, blocks, 2); },
+                output_blocks, prefetch2_checksum, prefetch2_passes);
+            const double prefetch8_ns = measure_ns_per_output(
+                [&] { return run_shared_avx2_prefetch(banks, rows, blocks, 8); },
+                output_blocks, prefetch8_checksum, prefetch8_passes);
+            const double prefetch32_ns = measure_ns_per_output(
+                [&] { return run_shared_avx2_prefetch(banks, rows, blocks, 32); },
+                output_blocks, prefetch32_checksum, prefetch32_passes);
+            if (individual_passes != shared_passes || individual_passes != prefetch2_passes ||
+                individual_passes != prefetch8_passes || individual_passes != prefetch32_passes) {
                 std::cerr << "internal measurement pass mismatch\n";
                 return 4;
             }
@@ -183,8 +226,9 @@ int main() {
             std::cout << ws.tier << "," << ws.target_bytes << "," << dataset_bytes
                       << "," << rows << "," << ws.k << "," << blocks << ","
                       << bank_count << "," << individual_passes << "," << std::fixed << std::setprecision(3)
-                      << individual_ns << "," << shared_ns << "," << speedup
-                      << "," << individual_checksum << "," << shared_checksum << "\n";
+                      << individual_ns << "," << shared_ns << ","
+                      << prefetch2_ns << "," << prefetch8_ns << "," << prefetch32_ns << ","
+                      << speedup << "," << individual_checksum << "," << shared_checksum << "\n";
             sink += individual_checksum + shared_checksum;
         }
     }
