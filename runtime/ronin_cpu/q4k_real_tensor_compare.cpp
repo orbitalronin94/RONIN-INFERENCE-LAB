@@ -82,6 +82,19 @@ void run_upstream(const BlockQ4K* weights, const BlockQ8K* activations,
     }
 }
 
+void run_scalar(const BlockQ4K* weights, const BlockQ8K* activations,
+                 int rows, int blocks, std::vector<float>& output) {
+    for (int row = 0; row < rows; ++row) {
+        float sum = 0.0f;
+        for (int block = 0; block < blocks; ++block) {
+            sum += dot_q4k_q8k_scalar(
+                weights[static_cast<std::size_t>(row) * blocks + block],
+                activations[block]);
+        }
+        output[row] = sum;
+    }
+}
+
 void run_generic(const BlockQ4K* weights, const BlockQ8K* activations,
                   int rows, int blocks, int k, std::vector<float>& output) {
     for (int row = 0; row < rows; ++row) {
@@ -158,16 +171,24 @@ bool benchmark_tensor(const ronin::gguf::TensorView& view,
     fill_activations(activations, 20261209ULL + tensor_index);
     std::vector<float> upstream(static_cast<std::size_t>(rows), 0.0f);
     std::vector<float> generic(static_cast<std::size_t>(rows), 0.0f);
+    std::vector<float> scalar(static_cast<std::size_t>(rows), 0.0f);
     std::vector<float> candidate(static_cast<std::size_t>(rows), 0.0f);
 
     run_upstream(original, activations.data(), rows, blocks, k, upstream);
     run_generic(original, activations.data(), rows, blocks, k, generic);
+    run_scalar(original, activations.data(), rows, blocks, scalar);
     run_v7(prepared.data(), activations.data(), rows, blocks, candidate);
     double max_abs = 0.0, max_rel = 0.0, rms_rel = 0.0, p99_abs = 0.0;
     if (!compare_outputs(upstream, generic, max_abs, max_rel, rms_rel, p99_abs)) {
         std::cerr << "upstream/generic mismatch tensor=" << info.name
                   << " max_abs=" << max_abs << " max_rel=" << max_rel
                   << " rms_rel=" << rms_rel << " p99_abs=" << p99_abs << "\n";
+        return false;
+    }
+    if (!compare_outputs(generic, scalar, max_abs, max_rel, rms_rel, p99_abs)) {
+        std::cerr << "generic/scalar mismatch tensor=" << info.name
+                  << " max_abs=" << max_abs << " max_rel=" << max_rel
+                  << " rms_rel=" << rms_rel << " p99_abs=" << p99_abs << "\\n";
         return false;
     }
     if (!compare_outputs(generic, candidate, max_abs, max_rel, rms_rel, p99_abs)) {
@@ -184,6 +205,7 @@ bool benchmark_tensor(const ronin::gguf::TensorView& view,
                   << " row=" << first_bad
                   << " generic=" << generic[first_bad]
                   << " upstream=" << upstream[first_bad]
+                  << " scalar=" << scalar[first_bad]
                   << " v7=" << candidate[first_bad]
                   << " max_abs=" << max_abs << " max_rel=" << max_rel
                   << " rms_rel=" << rms_rel << " p99_abs=" << p99_abs
