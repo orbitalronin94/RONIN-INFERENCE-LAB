@@ -37,18 +37,19 @@ Build a native, quantization-aware CPU inference runtime for modern language mod
 ### Milestones and acceptance gates
 
 **R0 — Kernel correctness (active)**
-- Randomized scales, minima, quant values and edge cases.
+- Randomized scales, minima, quant values and edge cases, including zero, subnormal and maximum finite FP16 scales.
 - Direct parity with canonical GGML Q4_K × Q8_K.
-- Sanitizers, undefined-behavior checks and CPU fallback tests.
+- Run the independent oracle and dispatch selector under ASan/UBSan; test scalar, AVX2 and VNNI selector ordering without executing unsupported instructions.
 - Cache-resident, cache-thrashing and streaming measurements.
-- Exit: independent parity across randomized cases and stable benchmark harness.
+- Exit: independent parity across randomized and edge cases, clean sanitizer run and stable benchmark harness.
 
 **R1 — Multi-block/multi-row GEMV**
-- Four, sixteen and sixty-four output rows, grouped through the validated four-row primitive.
-- Transformer-like projection dimensions.
-- Report ns/output, effective bandwidth, checksums and variance.
-- Compare with pinned llama.cpp on the same host.
-- Exit: numerical parity and documented cache/streaming performance.
+- Four, sixteen and sixty-four output rows, grouped through the validated four-row primitive; these are grouped calls, not separate 16/64-row kernels.
+- Add a real 4096×4096 projection workload and explicit row-tile comparisons; report pack/transform cost separately from steady-state compute.
+- Compare native GGUF row layout against any prepacked/interleaved candidate, including memory overhead and load time.
+- Measure no-prefetch against 2/8/32-block prefetch across working sets and CPU families. Current evidence does not justify enabling prefetch by default; shared-activation wins are CPU/shape dependent.
+- Report ns/output, effective bandwidth, checksums, median/p90 and variance. Compare with pinned llama.cpp on the same host.
+- Exit: numerical parity and a documented cache/streaming profile with no unqualified cross-CPU speedup claim.
 
 **R2 — GGUF reader and tensor layer**
 - Defensive metadata/tensor parsing; validate offsets, shapes, alignment, types and bounds.
@@ -147,18 +148,19 @@ Construir un runtime nativo de inferencia CPU, consciente de la cuantización, p
 ### Hitos y criterios de aceptación
 
 **R0 — Corrección de kernels (activo)**
-- Escalas, mínimos, valores cuantizados y casos límite aleatorios.
+- Escalas, mínimos, valores cuantizados y casos límite aleatorios, incluidos FP16 cero, subnormal y máximo finito.
 - Paridad directa con GGML canónico Q4_K × Q8_K.
-- Sanitizers, comportamiento indefinido y pruebas de fallback CPU.
+- Ejecutar el oráculo independiente y el selector de dispatch con ASan/UBSan; probar el orden escalar, AVX2 y VNNI sin ejecutar instrucciones no soportadas.
 - Mediciones en caché, con expulsión de caché y de streaming.
-- Salida: paridad independiente en casos aleatorios y harness estable.
+- Salida: paridad independiente en casos aleatorios y extremos, sanitizers limpios y harness estable.
 
 **R1 — GEMV multibloque/multifila**
-- Cuatro, dieciséis y sesenta y cuatro filas de salida, agrupadas mediante el primitivo validado de cuatro filas.
-- Dimensiones similares a proyecciones Transformer.
-- Informar ns/salida, ancho de banda efectivo, checksums y varianza.
-- Comparar con llama.cpp fijado en el mismo host.
-- Salida: paridad numérica y perfil documentado de caché/streaming.
+- Cuatro, dieciséis y sesenta y cuatro filas, agrupadas mediante el primitivo validado de cuatro filas; son llamadas agrupadas, no kernels 16/64 dedicados.
+- Añadir una proyección real de 4096×4096 y comparar tamaños de tile por filas; medir por separado el coste de empaquetado y el cómputo estable.
+- Comparar el layout GGUF original con cualquier layout preempaquetado/intercalado, incluyendo memoria adicional y tiempo de carga.
+- Medir sin prefetch frente a distancias de 2/8/32 bloques en varios working sets y familias CPU. La evidencia actual no justifica activar prefetch por defecto; la ganancia de activación compartida depende de CPU y forma.
+- Informar ns/salida, ancho de banda efectivo, checksums, mediana/p90 y varianza. Comparar con llama.cpp fijado en el mismo host.
+- Salida: paridad numérica y perfil documentado de caché/streaming, sin afirmar una mejora universal entre CPUs.
 
 **R2 — Lector GGUF y capa tensorial**
 - Analizar metadatos/tensores defensivamente; validar offsets, formas, alineación, tipos y límites.
