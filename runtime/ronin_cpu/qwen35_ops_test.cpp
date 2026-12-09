@@ -21,6 +21,7 @@ int main() {
     using ronin::qwen35::rms_norm_f32;
     using ronin::qwen35::swiglu_f32;
     using ronin::qwen35::gated_delta_net_step_f32;
+    using ronin::qwen35::causal_depthwise_conv1d_step_f32;
 
     {
         const float x[] = {2.0f, 2.0f, 2.0f, 2.0f};
@@ -49,6 +50,25 @@ int main() {
         require(close(y[2], (-1.0f / (1.0f + std::exp(1.0f))) * 3.0f),
                 "SwiGLU negative gate");
         require(std::isfinite(y[3]) && std::isfinite(y[4]), "SwiGLU extreme finite inputs");
+    }
+    {
+        const float input[] = {3.0f};
+        const float weights[] = {1.0f, 10.0f, 100.0f};
+        float history[] = {1.0f, 2.0f};
+        float output[] = {0.0f};
+        require(causal_depthwise_conv1d_step_f32(
+                    input, weights, history, output, 1, 3),
+                "causal depthwise convolution accepts valid step");
+        require(close(output[0], 321.0f, 1e-6f),
+                "causal convolution uses oldest-to-newest history");
+        require(history[0] == 2.0f && history[1] == 3.0f,
+                "causal convolution advances history");
+        const float next_input[] = {4.0f};
+        require(causal_depthwise_conv1d_step_f32(
+                    next_input, weights, history, output, 1, 3),
+                "causal convolution accepts next token");
+        require(close(output[0], 432.0f, 1e-6f),
+                "causal convolution preserves token order");
     }
     {
         const float q[] = {1.0f, 0.0f};
@@ -80,6 +100,6 @@ int main() {
         require(!swiglu_f32(x, w, y, 0), "SwiGLU rejects zero width");
     }
 
-    std::cout << "qwen35_scalar_ops=PASS rms_norm=PASS swiglu=PASS gated_delta_net=PASS\n";
+    std::cout << "qwen35_scalar_ops=PASS rms_norm=PASS swiglu=PASS causal_conv=PASS gated_delta_net=PASS\n";
     return 0;
 }
