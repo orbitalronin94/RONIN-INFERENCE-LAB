@@ -73,16 +73,16 @@ Only describe RoninCPU as faster than a baseline after end-to-end comparisons sh
 - Producto por bloque Q4_K × Q8_K: prototipo escalar, AVX2 y AVX-512 VNNI con selección en tiempo de ejecución; mediciones en RONIN_CPU_Q4K_VNNI.md.
 - Resultado Q4_K actual: AVX2 6,62× y VNNI 6,89× frente al microbenchmark escalar del proyecto en un host Intel; VNNI solo supera AVX2 por 1,04×.
 - La puerta de referencia GGML independiente pasó en 10.000 pares de bloques Q4_K × Q8_K aleatorios (Actions run 48299588931).
-- AVX2 de cuatro filas compartiendo activaciones: 16,3757 ns/bloque de salida frente a 18,7138 ns en cuatro llamadas separadas, 12,5% menos latencia mediana en Intel Xeon 6975P-C; solo caché caliente.
+- Matriz AVX2 de activaciones compartidas (run 48304689059): 4/16/64 filas y conjuntos de 16 KiB–512 MiB en tres runners. Los lotes de 16/64 filas fueron más rápidos en las tres réplicas (1,008–1,228×); cuatro filas tuvo dos regresiones pequeñas en Intel. Los casos 16/64 reutilizan el primitivo de cuatro filas, no son kernels dedicados. Dependiente de CPU/working set; solo microbenchmark.
 - Son microbenchmarks por bloques, no inferencia integral ni una ventaja medida frente al kernel GGML upstream optimizado.
 
 ### Secuencia de implementación
 
 **R0 — Laboratorio de corrección:** fixtures aleatorios de cuantización; paridad directa con referencia GGML; sanitizers; pruebas de fallback.
 
-**R1 — GEMV multibloque/multifila:** tamaños de proyección representativos; conjuntos residentes en caché, con expulsión y de streaming; ns/salida, ancho de banda efectivo y varianza; comparación en el mismo host con llama.cpp fijado.
+**R1 — GEMV multibloque/multifila:** matriz de working sets L1/L2/LLC/512 MiB completada en tres runners (run 48304689059); faltan comparación en el mismo host contra kernels upstream de llama.cpp, sanitizers y pruebas con capas reales.
 
-**R2 — GGUF y capa tensorial:** parser defensivo de metadatos/tensores; validar offsets, formas, alineación, cuantización y límites; rechazo explícito de formatos no soportados.
+**R2 — GGUF y capa tensorial:** lector GGUF v2/v3 de metadatos y descriptores de tensores integrado (PR #25), con límites de arrays, alineación y tamaños de almacenamiento conocidos. Sigue pendiente mapear/leer payloads de pesos, validar todos los layouts y construir operadores tensoriales.
 
 **R3 — Ejecución mínima de modelos:** elegir una arquitectura; implementar embeddings, normalización, codificación posicional, atención, KV cache, MLP y proyección de salida; comparar tensores intermedios y logits finales.
 
