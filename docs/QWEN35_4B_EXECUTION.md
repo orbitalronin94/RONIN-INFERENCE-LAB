@@ -136,3 +136,27 @@ Actions **48377725323 — PASS** measured the real `blk.0.ffn_down.weight` proje
 | Scalar / automatic | **1.4915×** |
 
 This is a same-runner kernel comparison, not a llama.cpp comparison and not model tokens/s. It excludes tokenizer, attention/DeltaNet, residual graph, prefill/decode scheduling and end-to-end generation. It confirms the runtime path executes the real Q4_K matrix faster than its own scalar fallback.
+
+
+## Milestone: complete Qwen3.5 FFN subgraph (2026-12-09)
+
+Added `qwen35_ffn.{h,cpp}`. It now executes the full post-attention FFN path using real layer-0 weights:
+
+1. RMSNorm with `blk.0.post_attention_norm.weight` (F32).
+2. `blk.0.ffn_gate.weight` and `blk.0.ffn_up.weight` (Q4_K) projections.
+3. SwiGLU.
+4. `blk.0.ffn_down.weight` (Q4_K) projection.
+5. Residual add.
+
+Actions **48378681783 — PASS** compiled the loader, Q4_K kernel and FFN with `-Wall -Wextra -Werror`, then ran the subgraph against the pinned model's actual tensors. Automatic and forced-scalar outputs passed parity for all 2,560 output elements and were finite.
+
+Runner: **AMD EPYC 9V74 80-Core Processor**, 4 visible CPUs (2 cores / 4 threads in the VM).
+
+| Real layer-0 operation | Automatic path | Scalar path | Scalar / automatic |
+|---|---:|---:|---:|
+| Q4_K `ffn_down` projection | 2.2651 ms | 3.5506 ms | 1.5675× |
+| Full FFN subgraph | **6.7561 ms** | 9.9796 ms | **1.4771×** |
+
+Full FFN timing uses five repetitions. Projection timing uses seven. Deterministic synthetic activations feed the real weights. FFN checksum: `275.9607`.
+
+This is a complete FFN subgraph, not a complete transformer block: attention/DeltaNet, their residual path, hybrid cache/state, full graph scheduling, tokenizer and generation are still missing. The next step is to implement the Q8_0 and F32 linear paths that the tensor inventory shows are used by attention and recurrent projections, then connect a complete Gated-DeltaNet block.
