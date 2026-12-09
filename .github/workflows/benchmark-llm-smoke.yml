@@ -16,7 +16,6 @@ on:
       - ".github/workflows/benchmark-llm-smoke.yml"
       - "scripts/run_llm_smoke.py"
       - "benchmarks/text-holdout-50.jsonl"
-      - "configs/llm-smoke.yaml"
 
 permissions:
   contents: read
