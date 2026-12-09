@@ -32,7 +32,7 @@ env:
   TARGET_TENSOR: blk.0.ffn_down.weight
 
 concurrency:
-  group: ronin-q4k-real-gguf-gemv-${ github.ref }}
+  group: ronin-q4k-real-gguf-gemv-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -46,8 +46,8 @@ jobs:
     steps:
       - name: Download exact RoninCPU source revision
         env:
-          SOURCE_REPOSITORY: ${ github.event.pull_request.head.repo.full_name || github.repository }}
-          SOURCE_REF: ${ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/ronincpu.tar.gz"
