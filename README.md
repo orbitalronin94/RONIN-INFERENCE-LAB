@@ -26,6 +26,12 @@ These are hot-cache microkernel measurements against this project's scalar refer
 
 The Q4_K × Q8_K scalar, AVX2 and VNNI paths now pass an independent arithmetic oracle adapted from the pinned upstream GGML generic implementation: **10,000 randomized block pairs**, run 48299588931. A four-row shared-activation AVX2 kernel measured 16.3757 ns/output block versus 18.7138 ns for four independent calls (12.5% lower median latency) on an Intel Xeon 6975P-C runner. This remains a hot-cache microbenchmark, not model-level evidence. See [2026 optimization review](docs/RONIN_CPU_2026_OPTIMIZATION_REVIEW.md).
 
+### Multi-row GEMV working-set evidence — 2026-12-09
+
+A three-runner matrix (Actions [48304407580](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304407580)) tested 4/16/64 output rows across 16 KiB, 256 KiB, 8 MiB, 64 MiB and 512 MiB data sets. All 45 cases passed scalar/AVX2/shared-activation parity with matching checksums. On the 512 MiB set (540–545 MB actual), shared activation was 1.023–1.215× faster across all nine host/row combinations. Results were mixed at 64 MiB and noisy for tiny L1 cases, so this is not a universal kernel win. The hosts had 32 MiB (two AMD EPYC runners) and 480 MiB (Intel Xeon 6975P-C) L3 caches. This is still a kernel benchmark, not full-model inference.
+
+See [Q4_K benchmark report](docs/RONIN_CPU_Q4K_VNNI.md) and [frozen benchmark preparation](docs/FROZEN-PREPARATION.md).
+
 ### Mission and engineering rules
 
 - Build the kernel, tensor, model-execution and runtime layers ourselves.
@@ -76,6 +82,12 @@ Este repositorio deja de ser principalmente una comparativa de wrappers o un pro
 | Producto por bloque Q4_K × Q8_K | Intel Xeon 6975P-C | 127,871 ns/bloque | AVX2 19,310 ns; VNNI 18,559 ns | 6,62× / 6,89× |
 
 Son mediciones de microkernels con datos en caché frente a la referencia escalar del proyecto. **No** son mejoras de inferencia integral ni demuestran todavía una ventaja frente al kernel optimizado de llama.cpp. En la prueba Q4_K publicada, VNNI solo es 1,04× más rápido que AVX2.
+
+### Evidencia GEMV multifila con working sets — 2026-12-09
+
+Una matriz de tres runners (Actions [48304407580](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304407580)) probó 4/16/64 filas con conjuntos de 16 KiB, 256 KiB, 8 MiB, 64 MiB y 512 MiB. Los 45 casos pasaron paridad escalar/AVX2/activaciones compartidas con checksums coincidentes. En 512 MiB (540–545 MB reales), compartir activaciones fue 1,023–1,215× más rápido en las nueve combinaciones de host/filas. Los resultados fueron mixtos en 64 MiB y ruidosos en los casos L1 pequeños: no es una victoria universal. Los hosts tenían cachés L3 de 32 MiB (dos runners AMD EPYC) y 480 MiB (Intel Xeon 6975P-C). Sigue siendo un benchmark de kernel, no de inferencia integral.
+
+Consulta el [informe Q4_K](docs/RONIN_CPU_Q4K_VNNI.md) y la [preparación congelada de benchmarks](docs/FROZEN-PREPARATION.md).
 
 ### Misión y reglas de ingeniería
 
