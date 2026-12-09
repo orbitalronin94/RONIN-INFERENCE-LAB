@@ -1,5 +1,6 @@
 #define RONIN_Q4K_NO_MAIN
 #include "q4_k_vnni.cpp"
+#include "q4_k_layout.h"
 
 #include <iomanip>
 #include <vector>
@@ -40,11 +41,8 @@ static void fill_projection(Projection& p) {
 
 static double pack_block_major(Projection& p) {
     const auto start = std::chrono::steady_clock::now();
-    p.block_major.resize(p.row_major.size());
-    for (int row = 0; row < kRows; ++row)
-        for (int b = 0; b < kBlocks; ++b)
-            p.block_major[static_cast<std::size_t>(b) * kRows + row] =
-                p.row_major[static_cast<std::size_t>(row) * kBlocks + b];
+    if (!pack_q4k_row_major_to_block_major(
+            p.row_major, kRows, kBlocks, p.block_major)) return -1.0;
     return std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - start).count();
 }
@@ -137,6 +135,10 @@ int main() {
     Projection p;
     fill_projection(p);
     const double pack_ms = pack_block_major(p);
+    if (pack_ms < 0.0) {
+        std::cerr << "invalid Q4_K layout conversion dimensions\\n";
+        return 4;
+    }
     const auto scalar = run_scalar_row_major(p);
     const auto row_major = run_row_major_avx2(p);
     const auto block_individual = run_block_major_individual(p);
