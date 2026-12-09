@@ -83,3 +83,7 @@ G5 reproducibility: pin model and engine revisions.
 - https://github.com/huggingface/candle
 - https://github.com/NVlabs/Sana
 - https://docs.openvino.ai/nightly/about-openvino/release-notes-openvino.html
+
+
+## Holdout privacy
+This repository is public. The current text prompts, references and rubrics are therefore visible; the set is reproducible but not a sealed blind test. For strict blind evaluation, store prompts and answer keys in a private repository or supply them from private Actions secrets. Never pass references/rubrics to the candidate model.
