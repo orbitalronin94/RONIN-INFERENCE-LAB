@@ -379,10 +379,13 @@ int main(int argc, char** argv) {
     }
     if (candidates.size() > kMaxTensors) candidates.resize(kMaxTensors);
 
-    std::cout << "tensor,rows,K,blocks_per_row,source_bytes,prepared_sidecar_bytes,sidecar_over_source_ratio,"
-                 "prepare_ms,upstream_median_ms,v7_median_ms,warm_speedup,"
-                 "upstream_p90_ms,v7_p90_ms,max_abs_error,max_rel_error,rms_rel_error,p99_abs_error,"
-                 "upstream_checksum,v7_checksum,break_even_calls,repetitions\n";
+    std::cout << "tensor,rows,K,blocks_per_row,source_bytes,full_sidecar_bytes,full_sidecar_over_source,"
+                 "scale_sidecar_bytes,scale_sidecar_over_source,full_prepare_ms,scale_prepare_ms,"
+                 "upstream_median_ms,v7_median_ms,v8_median_ms,v7_speedup,v8_speedup,"
+                 "upstream_p90_ms,v7_p90_ms,v8_p90_ms,"
+                 "v7_max_abs,v7_max_rel,v7_rms_rel,v7_p99_abs,"
+                 "v8_max_abs,v8_max_rel,v8_rms_rel,v8_p99_abs,"
+                 "upstream_checksum,v7_checksum,v8_checksum,v7_break_even,v8_break_even,repetitions\\n"
     for (std::size_t i = 0; i < candidates.size(); ++i) {
         const auto view = ronin::gguf::map_tensor(
             *file, mapping, *candidates[i].info, &error);
