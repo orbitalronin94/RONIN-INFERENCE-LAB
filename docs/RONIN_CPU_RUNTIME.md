@@ -23,16 +23,16 @@
 - Q4_K × Q8_K block dot: scalar, AVX2 and runtime-dispatched AVX-512 VNNI prototype; measurements in RONIN_CPU_Q4K_VNNI.md.
 - Current Q4_K result: AVX2 6.62× and VNNI 6.89× over the project's scalar microbenchmark on one Intel host; VNNI is only 1.04× over AVX2.
 - Independent GGML reference gate: PASS on 10,000 deterministic randomized Q4_K × Q8_K block pairs (Actions run 48299588931).
-- Four-row shared-activation AVX2: 16.3757 ns/output block vs 18.7138 ns for four separate calls, 12.5% lower median latency on Intel Xeon 6975P-C; hot-cache only.
+- Multi-row AVX2 shared-activation matrix (run 48304689059): 4/16/64 rows across 16 KiB–512 MiB on three runners. Batches of 16/64 rows were faster in all replicas (1.008–1.228×); four rows had two small Intel regressions. The 16/64-row cases repeatedly invoke the four-row primitive, not dedicated kernels. CPU/working-set dependent; kernel-only.
 - These are block microbenchmarks, not end-to-end inference or a measured advantage over the optimized upstream GGML kernel.
 
 ### Implementation sequence
 
 **R0 — Correctness laboratory:** randomized quantization fixtures; direct GGML reference parity; sanitizers; fallback tests.
 
-**R1 — Multi-block/multi-row GEMV:** representative projection sizes; cache-resident, cache-thrashing and streaming working sets; ns/output, effective bandwidth and variance; same-host comparison with pinned llama.cpp.
+**R1 — Multi-block/multi-row GEMV:** L1/L2/LLC/512 MiB working-set matrix completed on three runners (run 48304689059); same-host comparison against upstream llama.cpp kernels, sanitizers and real model-layer tests remain pending.
 
-**R2 — GGUF and tensor layer:** defensive metadata/tensor parser; validate offsets, shapes, alignment, quantization and bounds; explicit rejection of unsupported formats.
+**R2 — GGUF and tensor layer:** GGUF v2/v3 metadata and tensor-descriptor reader merged (PR #25), with bounded metadata arrays, alignment and known tensor storage-size checks. Tensor payload mmap/reading, full layout validation and tensor operators remain pending.
 
 **R3 — Minimal model execution:** select one architecture; implement embeddings, normalization, positional encoding, attention, KV cache, MLP and output projection; compare intermediate tensors and final logits.
 
@@ -99,3 +99,6 @@ Only describe RoninCPU as faster than a baseline after end-to-end comparisons sh
 ### Criterio de promoción
 
 Solo describiremos RoninCPU como más rápido que una referencia cuando las comparaciones integrales demuestren más tokens/s de decode y/o mejor TTFT con el mismo host y artefacto/hash del modelo, idénticos prompt/contexto/hilos y paridad y estabilidad aceptables. Las mejoras exclusivas de kernels siempre se etiquetarán como tales.
+
+
+**Full-model baseline:** persistent llama-server workflow for four pinned GGUF candidates is merged (PR #24); main Actions run 48308553999 is in progress. This measures llama.cpp, not RoninCPU model execution.
