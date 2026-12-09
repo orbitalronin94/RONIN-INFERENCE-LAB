@@ -1,0 +1,256 @@
+name: CPU full-model four-model matrix (persistent llama-server)
+
+on:
+  workflow_dispatch:
+    inputs:
+      threads:
+        description: CPU threads
+        required: true
+        default: "4"
+        type: choice
+        options: ["1", "2", "4"]
+      model:
+        description: Model to run (all keeps comparisons on one host)
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - qwen3.5-4b-instruct
+          - granite-4.2-3b-instruct
+          - lfm2-2.6b-instruct
+          - minicpm5-15b-a2.5b-instruct
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/benchmark-llm-server-full-matrix.yml"
+      - "scripts/run_llm_server_benchmark.py"
+      - "benchmarks/text-holdout-50.jsonl"
+      - "configs/llm-matrix.yaml"
+
+permissions:
+  contents: read
+
+env:
+  LLAMA_CPP_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  MODEL_FILTER: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.model || 'qwen3.5-4b-instruct' }}
+  MODEL_CACHE_REVISION: 8d43d97
+  LLAMA_BUILD_PROFILE: native-server-bench-v1
+
+concurrency:
+  group: ronin-full-model-matrix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  full-model-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Download exact source revision
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+
+      - name: Install build dependencies only when missing
+        run: |
+          missing=0
+          for tool in c++ cmake ninja git; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "Missing runner tool: $tool"
+              missing=1
+            fi
+          done
+          if [[ "$missing" == 1 ]]; then
+            sudo apt-get update
+            sudo apt-get install -y build-essential cmake ninja-build git
+          else
+            echo "Runner image already contains the pinned build toolchain."
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Capture runner hardware and toolchain
+        id: toolchain
+        run: |
+          mkdir -p artifacts/full-model
+          bash scripts/collect_system_info.sh | tee artifacts/full-model/system-info.txt
+          lscpu | tee artifacts/full-model/lscpu.txt
+          free -h | tee artifacts/full-model/memory.txt
+          compiler="$(c++ -dumpfullversion -dumpversion)"
+          cmake_version="$(cmake --version | head -n1 | tr ' ' '-')"
+          cpu_model="$(lscpu | awk -F: '/Model name:/ {sub(/^[[:space:]]+/, "", $2); print $2; exit}' | sed 's/[^A-Za-z0-9._-]/-/g')"
+          isa_hash="$(awk -F: 'tolower($1) ~ /^flags[[:space:]]*$/ {print $2; exit}' /proc/cpuinfo | tr ' ' '\n' | sort -u | tr '\n' ' ' | sha256sum | cut -c1-12)"
+          echo "compiler=$compiler" >> "$GITHUB_OUTPUT"
+          echo "cmake=$cmake_version" >> "$GITHUB_OUTPUT"
+          echo "cpu_model=$cpu_model" >> "$GITHUB_OUTPUT"
+          echo "isa_hash=$isa_hash" >> "$GITHUB_OUTPUT"
+          test -n "$cpu_model"
+          [[ "$isa_hash" =~ ^[a-f0-9]{12}$ ]]
+          printf "compiler=%s\ncmake=%s\ncpu_model=%s\nisa_hash=%s\n" "$compiler" "$cmake_version" "$cpu_model" "$isa_hash" > artifacts/full-model/toolchain.txt
+
+      - name: Restore frozen llama.cpp source and build
+        id: llama-build-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .runtime/llama.cpp
+          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ env.LLAMA_BUILD_PROFILE }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}-${{ steps.toolchain.outputs.cpu_model }}-${{ steps.toolchain.outputs.isa_hash }}
+
+      - name: Fetch pinned llama.cpp only on cache miss
+        env:
+          CPU_MODEL: ${{ steps.toolchain.outputs.cpu_model }}
+          ISA_HASH: ${{ steps.toolchain.outputs.isa_hash }}
+        run: |
+          set -euo pipefail
+          if git -C .runtime/llama.cpp rev-parse HEAD >/dev/null 2>&1 && \
+             [[ "$(git -C .runtime/llama.cpp rev-parse HEAD)" == "$LLAMA_CPP_COMMIT" ]]; then
+            echo "Reusing exact frozen llama.cpp source/build tree."
+          else
+            rm -rf .runtime/llama.cpp
+            mkdir -p .runtime/llama.cpp
+            git -C .runtime/llama.cpp init
+            git -C .runtime/llama.cpp remote add origin https://github.com/ggml-org/llama.cpp.git
+            git -C .runtime/llama.cpp fetch --depth 1 origin "$LLAMA_CPP_COMMIT"
+            git -C .runtime/llama.cpp checkout --detach FETCH_HEAD
+          fi
+          printf 'llama_build_cache_hit=%s\ncpu_model=%s\nisa_hash=%s\n' '${{ steps.llama-build-cache.outputs.cache-hit }}' "$CPU_MODEL" "$ISA_HASH" | tee artifacts/full-model/preparation-cache.txt
+
+      - name: Build pinned llama-server and llama-bench incrementally
+        run: |
+          set -o pipefail
+          cmake -S .runtime/llama.cpp -B .runtime/llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=ON \
+            -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_EXAMPLES=ON
+          cmake --build .runtime/llama.cpp/build --config Release --target llama-server llama-bench -j 4
+          test -x .runtime/llama.cpp/build/bin/llama-server
+          test -x .runtime/llama.cpp/build/bin/llama-bench
+          .runtime/llama.cpp/build/bin/llama-server --help 2>&1 | tee artifacts/full-model/server-help.txt
+          grep -q -- '--ctx-size' artifacts/full-model/server-help.txt
+          grep -q -- '--parallel' artifacts/full-model/server-help.txt
+          grep -q -- '--metrics' artifacts/full-model/server-help.txt
+          grep -q -- '--alias' artifacts/full-model/server-help.txt
+          grep -q -- '--reasoning' artifacts/full-model/server-help.txt
+          grep -q -- '--reasoning' artifacts/full-model/server-help.txt
+          .runtime/llama.cpp/build/bin/llama-bench --help >/dev/null
+
+      - name: Save verified llama.cpp build cache
+        if: steps.llama-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .runtime/llama.cpp
+          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ env.LLAMA_BUILD_PROFILE }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}-${{ steps.toolchain.outputs.cpu_model }}-${{ steps.toolchain.outputs.isa_hash }}
+      - name: Restore pinned Qwen3.5 GGUF cache
+        id: model-cache
+        if: env.MODEL_FILTER == 'qwen3.5-4b-instruct'
+        uses: actions/cache/restore@v4
+        with:
+          path: models
+          key: ${{ runner.os }}-ronin-model-qwen3.5-4b-instruct-${{ env.MODEL_CACHE_REVISION }}
+      - name: Run each complete model on the same host, loading it once
+        env:
+          RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
+          RONIN_ENGINE_COMMIT: ${{ env.LLAMA_CPP_COMMIT }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p models artifacts/full-model
+          failed=0
+          status_file="artifacts/full-model/tournament-status.txt"
+          : > "$status_file"
+
+          while IFS='|' read -r model_id model_repo model_revision model_file model_license; do
+            [[ -n "$model_id" ]] || continue
+            if [[ "$MODEL_FILTER" != "all" && "$MODEL_FILTER" != "$model_id" ]]; then
+              continue
+            fi
+            echo "===== $model_id ====="
+            out="artifacts/full-model/$model_id"
+            mkdir -p "$out"
+            model_path="models/$model_file"
+            export RONIN_MODEL_REPO="$model_repo"
+            export RONIN_MODEL_REVISION="$model_revision"
+            export RONIN_MODEL_QUANT="Q4_K_M"
+            export RONIN_MODEL_LICENSE="$model_license"
+
+            model_checksum="$model_path.sha256"
+            if [[ -f "$model_path" && -f "$model_checksum" ]] && \
+               (cd models && sha256sum -c "$model_file.sha256" >/dev/null 2>&1); then
+              echo "$model_id: reused verified per-run/cross-run GGUF cache"
+            else
+              rm -f "$model_path" "$model_checksum"
+              if ! curl --fail --location --retry 4 --retry-delay 2 \
+                "https://huggingface.co/$model_repo/resolve/$model_revision/$model_file" \
+                --output "$model_path"; then
+                echo "$model_id: download_failed" | tee -a "$status_file"
+                failed=1
+                continue
+              fi
+              (cd models && sha256sum "$model_file" > "$model_file.sha256")
+            fi
+            cp "$model_checksum" "$out/model.sha256"
+            if python scripts/run_llm_server_benchmark.py \
+              --model "$model_path" \
+              --llama-server .runtime/llama.cpp/build/bin/llama-server \
+              --llama-bench .runtime/llama.cpp/build/bin/llama-bench \
+              --holdout benchmarks/text-holdout-50.jsonl \
+              --threads "$RONIN_THREADS" \
+              --max-items 0 \
+              --max-new-tokens 256 \
+              --context-size 2048 \
+              --startup-timeout 900 \
+              --request-timeout 600 \
+              --output "$out"; then
+              echo "$model_id: completed" | tee -a "$status_file"
+            else
+              echo "$model_id: benchmark_failed" | tee -a "$status_file"
+              failed=1
+            fi
+          done <<'MODELS'
+          qwen3.5-4b-instruct|ggml-org/Qwen3.5-4B-GGUF|8d43d97|Qwen3.5-4B-Q4_K_M.gguf|apache-2.0
+          granite-4.2-3b-instruct|ibm-granite/granite-4.2-3b-GGUF|c40945d|granite-4.2-3b-Q4_K_M.gguf|apache-2.0
+          lfm2-2.6b-instruct|LiquidAI/LFM2-2.6B-GGUF|a759abd|LFM2-2.6B-Q4_K_M.gguf|lfm-open-license-v1.0
+          minicpm5-15b-a2.5b-instruct|openbmb/MiniCPM5-15B-A2.5B-GGUF|9f0e57b2c67d789c4d746ea10090653fa37886c9|MiniCPM5-15B-A2.5B-Q4_K_M.gguf|apache-2.0
+          MODELS
+
+          cat "$status_file"
+          exit "$failed"
+
+      - name: Save verified Qwen3.5 GGUF cache
+        if: always() && env.MODEL_FILTER == 'qwen3.5-4b-instruct' && steps.model-cache.outputs.cache-hit != 'true' && hashFiles('models/*.gguf.sha256') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: models
+          key: ${{ runner.os }}-ronin-model-qwen3.5-4b-instruct-${{ env.MODEL_CACHE_REVISION }}
+      - name: Write immutable preparation manifest
+        if: always()
+        env:
+          SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
+          RONIN_CPU_MODEL: ${{ steps.toolchain.outputs.cpu_model }}
+          RONIN_CPU_ISA_HASH: ${{ steps.toolchain.outputs.isa_hash }}
+        run: |
+          python scripts/write_frozen_manifest.py \
+            --output artifacts/full-model/frozen-manifest.json \
+            --source-revision "$SOURCE_REVISION" \
+            --engine-revision "$LLAMA_CPP_COMMIT" \
+            --threads "$RONIN_THREADS" \
+            --holdout benchmarks/text-holdout-50.jsonl \
+            --models-dir models \
+            --binary .runtime/llama.cpp/build/bin/llama-server \
+            --compiler "$(c++ --version | head -n1)"
+      - name: Upload full-model evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-full-model-${{ github.run_id }}
+          path: artifacts/full-model/
+          if-no-files-found: warn
+          retention-days: 30
