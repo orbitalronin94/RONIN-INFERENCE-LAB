@@ -14,6 +14,8 @@ on:
       - "runtime/ronin_cpu/qwen35_ffn.h"
       - "runtime/ronin_cpu/qwen35_recurrent_layer.cpp"
       - "runtime/ronin_cpu/qwen35_recurrent_layer.h"
+      - "runtime/ronin_cpu/qwen35_attention_layer.cpp"
+      - "runtime/ronin_cpu/qwen35_attention_layer.h"
       - "runtime/ronin_cpu/qwen35_linear.cpp"
       - "runtime/ronin_cpu/qwen35_linear.h"
       - "runtime/ronin_cpu/qwen35_linear_test.cpp"
@@ -120,6 +122,7 @@ jobs:
             source/runtime/ronin_cpu/qwen35_linear.cpp \
             source/runtime/ronin_cpu/qwen35_ffn.cpp \
             source/runtime/ronin_cpu/qwen35_recurrent_layer.cpp \
+            source/runtime/ronin_cpu/qwen35_attention_layer.cpp \
             source/runtime/ronin_cpu/qwen35_ops.cpp \
             source/runtime/ronin_cpu/gguf_reader.cpp \
             -o "$RUNNER_TEMP/qwen35-load-smoke"
@@ -169,6 +172,8 @@ jobs:
           grep -q '^real_qwen35_ffn=PASS$' artifacts/qwen35-4b-load-smoke.txt
           grep -q '^real_qwen35_recurrent_layer_stateful_parity=PASS$' artifacts/qwen35-4b-load-smoke.txt
           grep -q '^real_qwen35_recurrent_layer=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^real_qwen35_full_attention_kv_cache=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^real_qwen35_full_attention=PASS$' artifacts/qwen35-4b-load-smoke.txt
 
       - uses: actions/upload-artifact@v4
         with:
