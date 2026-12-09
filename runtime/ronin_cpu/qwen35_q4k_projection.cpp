@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
 #include <limits>
 #include <vector>
 
@@ -402,13 +403,24 @@ bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
     std::vector<BlockQ8K> activations;
     quantize_q8k(input, k, activations);
     const auto* row_weights = reinterpret_cast<const BlockQ4K*>(weights.data);
+    const char* requested_kernel = std::getenv("RONIN_Q4K_KERNEL");
+    const bool request_auto = !requested_kernel ||
+                              std::strcmp(requested_kernel, "auto") == 0;
+    const bool request_vnni = request_auto ||
+                              std::strcmp(requested_kernel, "vnni") == 0;
+    const bool request_avx2 = request_auto ||
+                              std::strcmp(requested_kernel, "avx2") == 0 ||
+                              std::strcmp(requested_kernel, "avx2_4row") == 0;
+    const bool request_avx2_4row = requested_kernel &&
+                                   std::strcmp(requested_kernel, "avx2_4row") == 0;
     bool use_avx2 = false;
     bool use_vnni = false;
 #if defined(RONIN_Q4K_HAS_TARGETS)
     __builtin_cpu_init();
-    use_avx2 = !force_scalar && __builtin_cpu_supports("avx2") &&
-               __builtin_cpu_supports("fma");
-    use_vnni = !force_scalar && __builtin_cpu_supports("avx512f") &&
+    use_avx2 = !force_scalar && request_avx2 &&
+               __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+    use_vnni = !force_scalar && request_vnni &&
+               __builtin_cpu_supports("avx512f") &&
                __builtin_cpu_supports("avx512bw") &&
                __builtin_cpu_supports("avx512vl") &&
                __builtin_cpu_supports("avx512vnni");
@@ -421,7 +433,8 @@ bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
          group_index < static_cast<std::int64_t>(row_groups); ++group_index) {
         const std::size_t first_row = static_cast<std::size_t>(group_index) * 4;
 #if defined(RONIN_Q4K_HAS_TARGETS)
-        if (use_avx2 && !use_vnni && first_row + 3 < rows) {
+        if (use_avx2 && first_row + 3 < rows &&
+            (request_avx2_4row || !use_vnni)) {
             const BlockQ4K* row_weights_4[] = {
                 row_weights + (first_row + 0) * blocks_per_row,
                 row_weights + (first_row + 1) * blocks_per_row,
@@ -521,13 +534,24 @@ bool q4k_gemv_multi_f32(const gguf::TensorView* const* weights,
 
     std::vector<BlockQ8K> activations;
     quantize_q8k(input, k, activations);
+    const char* requested_kernel = std::getenv("RONIN_Q4K_KERNEL");
+    const bool request_auto = !requested_kernel ||
+                              std::strcmp(requested_kernel, "auto") == 0;
+    const bool request_vnni = request_auto ||
+                              std::strcmp(requested_kernel, "vnni") == 0;
+    const bool request_avx2 = request_auto ||
+                              std::strcmp(requested_kernel, "avx2") == 0 ||
+                              std::strcmp(requested_kernel, "avx2_4row") == 0;
+    const bool request_avx2_4row = requested_kernel &&
+                                   std::strcmp(requested_kernel, "avx2_4row") == 0;
     bool use_avx2 = false;
     bool use_vnni = false;
 #if defined(RONIN_Q4K_HAS_TARGETS)
     __builtin_cpu_init();
-    use_avx2 = !force_scalar && __builtin_cpu_supports("avx2") &&
-               __builtin_cpu_supports("fma");
-    use_vnni = !force_scalar && __builtin_cpu_supports("avx512f") &&
+    use_avx2 = !force_scalar && request_avx2 &&
+               __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+    use_vnni = !force_scalar && request_vnni &&
+               __builtin_cpu_supports("avx512f") &&
                __builtin_cpu_supports("avx512bw") &&
                __builtin_cpu_supports("avx512vl") &&
                __builtin_cpu_supports("avx512vnni");
@@ -543,7 +567,8 @@ bool q4k_gemv_multi_f32(const gguf::TensorView* const* weights,
          group_index < static_cast<std::int64_t>(row_groups); ++group_index) {
         const std::size_t first_row = static_cast<std::size_t>(group_index) * 4;
 #if defined(RONIN_Q4K_HAS_TARGETS)
-        if (use_avx2 && !use_vnni && first_row + 3 < total_rows) {
+        if (use_avx2 && first_row + 3 < total_rows &&
+            (request_avx2_4row || !use_vnni)) {
             const BlockQ4K* row_weights_4[4];
             float* row_outputs_4[4];
             for (std::size_t offset = 0; offset < 4; ++offset) {
