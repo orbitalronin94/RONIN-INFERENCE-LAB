@@ -81,13 +81,13 @@ This tests data reuse rather than merely widening SIMD. The subsequent three-rep
 
 ## Next experiments, ordered by expected leverage
 
-1. Integrate the reusable block-major packer into a model-load experiment without modifying the source GGUF; retain original tensor bytes or make the transformed cache disposable and versioned.
-2. Measure full-model pack/load time, peak RSS and steady-state decode on the same pinned Q4_K model and holdout as llama.cpp. Include the pack cost in cold-start and warm-query reports.
-3. Implement and benchmark a dedicated AVX-512 VNNI four-row kernel; the current evidence compares VNNI per-row against AVX2 shared-four-row, not like-for-like multi-row kernels.
-4. Measure exact-zero Q8_K block frequency in real activations from representative layers; retain exact-only skipping unless a quality-bounded near-zero approximation is explicitly evaluated.
-5. Integrate the reusable block-major packer into a model-load experiment without modifying the source GGUF; retain original tensor bytes or make the transformed cache disposable and versioned.
-6. Measure full-model pack/load time, peak RSS and steady-state decode on the same pinned Q4_K model and holdout as llama.cpp. Include pack cost in cold-start and warm-query reports.
-7. Keep prefetch disabled by default, then compare the selected kernel against pinned llama.cpp on the same runner/model/threads/prompts and add a small-core thread-count sweep.
+1. Integrate the validated GGUF `TensorView` pack adapter into an explicit model-load experiment; preserve the original read-only mapping and keep the packed copy disposable.
+2. Add a versioned transformed-weight cache keyed by source model hash, tensor identity, dimensions, Q4_K type and pack-layout version. Measure cache hit/miss, pack time, cold load, warm load and peak RSS.
+3. Exercise the adapter against real Q4_K matrices from the pinned Qwen3.5-4B GGUF, not only synthetic fixtures. Compare row-major and block-major projections with identical activations and output checksums.
+4. Collect exact-zero Q8_K activation-block frequency from real layers during prefill and decode. Keep exact skipping opt-in until observed sparsity and end-to-end benefit are established.
+5. Implement CPU/shape-aware selection between AVX2 shared-four-row and VNNI shared-four-row kernels; include thread-count and matrix-shape sweeps. Current measurements show AVX2 can beat VNNI materially on Intel runners.
+6. Integrate the chosen operator into the minimal GGUF execution path and compare logits/token parity, TTFT and decode against pinned llama.cpp on the same host/model/threads.
+7. Keep prefetch disabled by default; revisit only with cache-miss evidence and repeatable wins across CPU families.
 
 ## Promotion gates
 
