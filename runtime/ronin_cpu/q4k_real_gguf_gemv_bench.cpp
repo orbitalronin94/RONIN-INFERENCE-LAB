@@ -61,13 +61,13 @@ double checksum(const std::vector<float>& values) {
     return sum;
 }
 
-std::vector<float> run_ggml(const std::vector<block_q4_K>& weights,
+std::vector<float> run_ggml(const block_q4_K* weights,
                             const std::vector<block_q8_K>& activations,
                             int rows, int k, bool generic) {
     const int blocks = k / 256;
     std::vector<float> output(rows, 0.0f);
     for (int row = 0; row < rows; ++row) {
-        const auto* row_weights = weights.data() + static_cast<std::size_t>(row) * blocks;
+        const auto* row_weights = weights + static_cast<std::size_t>(row) * blocks;
         if (generic) {
             ggml_vec_dot_q4_K_q8_K_generic(
                 k, &output[row], sizeof(float), row_weights, sizeof(block_q4_K),
@@ -187,19 +187,49 @@ int main(int argc, char** argv) {
         return 16;
     }
 
-    std::vector<BlockQ4K> weights(count);
-    std::vector<block_q4_K> ggml_weights(count);
+    static_assert(sizeof(BlockQ4K) == sizeof(block_q4_K),
+                  "Ronin and GGML Q4_K block layouts must match");
+    const auto* ggml_weights =
+        reinterpret_cast<const block_q4_K*>(view->data);
+
+    // Directly transpose from the read-only mmap TensorView into the kernel's
+    // block-major layout. Do not materialize an intermediate row-major copy.
+    std::vector<BlockQ4K> weights;
+    std::array<double, kRepetitions> pack_samples{};
+    for (int rep = 0; rep < kRepetitions; ++rep) {
+        std::vector<BlockQ4K> packed;
+        const auto pack_start = std::chrono::steady_clock::now();
+        if (!ronin::gguf::pack_q4k_tensor_view_block_major(
+                *view, packed, &error)) {
+            std::cerr << "direct mmap Q4_K pack failed: " << error << '\n';
+            return 16;
+        }
+        pack_samples[rep] = elapsed_ms(pack_start);
+        if (rep == 0) weights = std::move(packed);
+    }
+    std::sort(pack_samples.begin(), pack_samples.end());
+
+    const std::size_t count = static_cast<std::size_t>(rows) * blocks;
+    if (weights.size() != count) {
+        std::cerr << "direct mmap pack returned unexpected block count\n";
+        return 16;
+    }
     std::vector<BlockQ4KPrepared> prepared(count);
-    const auto prepare_start = std::chrono::steady_clock::now();
-    std::memcpy(weights.data(), view->data, static_cast<std::size_t>(view->bytes));
-    std::memcpy(ggml_weights.data(), view->data, static_cast<std::size_t>(view->bytes));
+    const auto cold_prepare_start = std::chrono::steady_clock::now();
     for (std::size_t i = 0; i < count; ++i)
         prepare_q4k_block(weights[i], prepared[i]);
-    const double cold_prepare_ms = elapsed_ms(prepare_start);
-    const auto scale_start = std::chrono::steady_clock::now();
-    for (std::size_t i = 0; i < count; ++i)
-        prepare_q4k_block(weights[i], prepared[i]);
-    const double scale_prepare_ms = elapsed_ms(scale_start);
+    const double scale_prepare_ms = elapsed_ms(cold_prepare_start);
+    const double cold_pack_plus_scale_ms =
+        pack_samples[kRepetitions / 2] + scale_prepare_ms;
+
+    std::array<double, kRepetitions> scale_prepare_samples{};
+    for (int rep = 0; rep < kRepetitions; ++rep) {
+        const auto scale_start = std::chrono::steady_clock::now();
+        for (std::size_t i = 0; i < count; ++i)
+            prepare_q4k_block(weights[i], prepared[i]);
+        scale_prepare_samples[rep] = elapsed_ms(scale_start);
+    }
+    std::sort(scale_prepare_samples.begin(), scale_prepare_samples.end());
 
     std::mt19937 rng(0x51A7E2026);
     std::uniform_real_distribution<float> activation_dist(-1.0f, 1.0f);
@@ -250,13 +280,18 @@ int main(int argc, char** argv) {
     struct rusage usage {};
     getrusage(RUSAGE_SELF, &usage);
 
-    std::cout << "tensor,rows,K,blocks_per_row,source_bytes,prepared_bytes,"
-                 "cold_copy_plus_prepare_ms,scale_prepare_only_ms,peak_rss_kb,repetitions\n";
+    std::cout << "tensor,rows,K,blocks_per_row,source_bytes,packed_bytes,prepared_bytes,"
+                 "direct_mmap_pack_median_ms,direct_mmap_pack_p90_ms,"
+                 "scale_prepare_median_ms,cold_pack_plus_scale_ms,peak_rss_kb,repetitions\n";
     std::cout << '"' << tensor_name << '"' << ',' << rows << ',' << k << ','
               << blocks << ',' << view->bytes << ','
+              << weights.size() * sizeof(BlockQ4K) << ','
               << prepared.size() * sizeof(BlockQ4KPrepared) << ','
-              << std::fixed << std::setprecision(4) << cold_prepare_ms << ','
-              << scale_prepare_ms << ',' << usage.ru_maxrss << ','
+              << std::fixed << std::setprecision(4)
+              << pack_samples[kRepetitions / 2] << ','
+              << pack_samples[(9 * kRepetitions + 9) / 10 - 1] << ','
+              << scale_prepare_samples[kRepetitions / 2] << ','
+              << cold_pack_plus_scale_ms << ',' << usage.ru_maxrss << ','
               << kRepetitions << '\n';
     std::cout << "variant,median_ms,p90_ms,weighted_checksum\n";
     auto report = [](const char* name, const auto& samples, double sum) {
