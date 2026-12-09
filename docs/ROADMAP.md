@@ -50,6 +50,7 @@ Build a native, quantization-aware CPU inference runtime for modern language mod
 - A GGUF TensorView adapter now validates Q4_K type, 2-D [K,N] shape, 256-value block alignment, four-row alignment, canonical 144-byte blocks and exact payload byte count, then packs directly from mmap bytes into block-major storage without a source-layout vector. A real synthetic GGUF mmap → TensorView → block-major pack fixture passed the reader/oracle/sanitizer workflow (Actions 48337103078). It does not modify the source GGUF and is not yet wired into automatic model loading. Two independent three-runner 9 MiB pack A/B repeats passed with full-payload checksum equality (48339397577, 48339448498). Across the six runs, direct mmap packing took 0.386–1.899 ms median versus 6.343–10.913 ms for materialize-then-pack (about 5.0–16.6× faster), and peak RSS was consistently ~9 MiB lower. CSV artifacts are now retained correctly. This remains a synthetic loader-path result, not a full-model load claim; real Qwen3.5 GGUF tensor testing is the next experiment.
 - The pinned real Qwen3.5-4B Q4_K_M tensor benchmark passed on three 4-vCPU EPYC runners (Actions 48340901696; model SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`). For the 358 MB `token_embd.weight`, direct mmap packing was 2.10–2.12× faster than materialize+pack (129–155 ms vs 274–325 ms) and reduced peak RSS by ~341 MiB. For the 13.3 MB `blk.0.ffn_down.weight`, it was 7.98–9.77× faster (1.02–1.40 ms vs 9.99–11.72 ms) and reduced peak RSS by ~12.6 MiB. Eleven samples per variant; medians/p90 and matching full-payload checksums. This measures packing only, not model load or inference throughput.
 - Real Qwen3.5 `blk.0.ffn_down.weight` three-runner gate passed (Actions 48370970227; same pinned 4-vCPU host per A/B, 21 interleaved reps, 3 warmups). GGML x86 vs generic max abs 8.64e-7; Ronin full-row prepared max abs 8.34e-7. Prepared full-row AVX2 beat GGML x86 on all three CPUs: Xeon 6975P-C 0.7474→0.6567 ms (1.138×), EPYC 7763 0.9162→0.8481 ms (1.080×), EPYC 9V74 0.6874→0.5399 ms (1.273×). Median per-run speedup ratio 1.138×. The block-major four-row route remained slower. Row-major prepared-weight reorder cost 1.226–3.787 ms; extra copy 13.64 MB; total per-layer cold pack+scale+reorder 10.30–16.11 ms, implying ~109–231 repeated projections to amortize against the measured per-call savings. This is a real-weight single-layer result with synthetic Q8_K activations, not full-model tokens/s. Next gate: retain prepared row-major weights in a model cache, test more real layers, then integrate into R3 transformer execution.
+- **Direct mmap full-row preparation (Actions 48371682406):** the 13.27 MB real Qwen3.5 `blk.0.ffn_down.weight` was prepared straight from the canonical row-major mmap payload into the 13.64 MB prepared layout, with no block-major intermediate and no transpose. All three 4-vCPU runners passed the architecture-independent GEMV parity/CSV gates. Full-row medians: EPYC 7763 0.8824→0.8172 ms (1.080×); EPYC 9V45 replica A 0.4762→0.4552 ms (1.046×); EPYC 9V45 replica B 0.4538→0.4330 ms (1.048×). Max absolute full-row error remains below 8.4e-7. Direct mmap preparation first-pass cost was 0.62–1.06 ms, repeated median 0.45–0.87 ms; retained prepared copy 13.64 MB. This is still one real-weight layer with synthetic Q8_K activations, not model inference.
 - A bounded-scratch transpose pack was A/B-tested at tile sizes 16/64/256 on the same real tensors and three EPYC CPU SKUs (Actions 48342374123). All variants passed checksum parity but were consistently slower than direct source-major mmap packing: ~23–35% slower for the 358 MB embedding and ~74–195% slower for the 13.3 MB FFN projection. Keep direct source-major packing as default; do not promote the tiled candidate.
 - Compare native GGUF row layout against any prepacked/interleaved candidate, including memory overhead and load time.
 - Measure no-prefetch against 2/8/32-block prefetch across working sets and CPU families. Current evidence does not justify enabling prefetch by default; shared-activation wins are CPU/shape dependent.
@@ -71,13 +72,15 @@ Build a native, quantization-aware CPU inference runtime for modern language mod
 - Avoid full weight dequantization when fused execution is possible.
 - Exit: malformed-file tests and exact tensor extraction on fixtures.
 
-**R3 — Minimal transformer execution**
-- **First architecture selected: Qwen3-0.6B dense decoder** (standard decoder-only path: embeddings, RMSNorm, RoPE, GQA attention, KV cache, SwiGLU and output projection). It is the smallest current Qwen3 dense model and keeps the first vertical slice focused on a conventional transformer.
-- Keep the already-pinned Qwen3.5-4B Q4_K_M as the R5 full-model performance target. Do not mix its more complex/hybrid execution requirements into the first R3 implementation.
-- Operator order: GGUF tensor extraction/dtype handling → RMSNorm → RoPE → Q/K/V projection → GQA attention → KV-cache update/read → SwiGLU → output projection/logits.
-- Compare every intermediate tensor and final logits against the pinned llama.cpp reference; preserve a scalar oracle for each new operator before adding ISA-specific paths.
-- Validate full-prefill output against token-by-token cached decode, including cache positions, sequence boundaries and reset/reuse.
-- Exit: pinned small-model logits parity with documented numeric tolerances, greedy next-token agreement on a fixed prompt set, and sanitizer-clean operator/KV-cache tests.
+**R3 — Native Qwen3.5-4B execution (direct target; no smaller-model detour)**
+- The first complete model is the already-pinned `ggml-org/Qwen3.5-4B-GGUF` Q4_K_M artifact (revision `8d43d97`, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`). Text-only, batch 1, context 2,048 is the initial scope.
+- This is a hybrid Qwen3.5 decoder, not a conventional dense Transformer: 32 layers with 24 Gated DeltaNet recurrent linear-attention blocks and 8 gated full-attention/GQA blocks (3:1 schedule), SwiGLU in all blocks, tied token embedding/output, partial MRoPE, and a recurrent state plus a KV cache.
+- Frozen dimensions: hidden 2,560; FFN 9,216; vocabulary 248,320; full attention 16 Q / 4 KV heads, head dimension 256; rotary dimension 64; DeltaNet conv kernel 4, state/head dimension 128, 16 key groups, 32 value heads, inner width 4,096.
+- First implementation step: parse and validate the actual pinned GGUF metadata and tensor inventory with `qwen35_gguf_inspect.cpp`; CI gate is `.github/workflows/test-qwen35-4b-gguf.yml`. This is a loader-contract check, not model execution.
+- Implement in dependency order: mmap GGUF model/tensor registry and tokenizer → shared GEMV/GEMM, RMSNorm, activation/gating and reductions → DeltaNet convolution/recurrent state update → gated full-attention with partial MRoPE and GQA KV cache → hybrid graph/final norm/tied logits.
+- Compare every operator, per-layer output, recurrent state, attention output and final logits with the pinned llama.cpp reference. Preserve scalar oracles before ISA-specific paths.
+- Validate full prefill against token-by-token cached decode, sequence reset/reuse and context boundaries. Vision tower and MTP are explicitly outside the first text-inference milestone.
+- Exit: real Qwen3.5-4B GGUF load, deterministic logits/greedy next-token parity on a fixed prompt set, sanitizer-clean state/cache tests, then a complete 50-prompt run.
 
 **R4 — Runtime and scheduler**
 - Stable local CLI/API, model lifecycle, bounded memory, thread policy, cancellation and diagnostics.
@@ -196,10 +199,12 @@ Construir un runtime nativo de inferencia CPU, consciente de la cuantización, p
 - Evitar dequantizar todos los pesos cuando sea posible fusionar operaciones.
 - Salida: pruebas de archivos malformados y extracción exacta de tensores.
 
-**R3 — Ejecución Transformer mínima**
-- Elegir una arquitectura e implementar embeddings, RMSNorm, RoPE, atención, KV cache, MLP/SwiGLU y proyección de salida.
-- Comparar tensores intermedios y logits finales con una referencia fijada.
-- Salida: paridad de logits documentada en un modelo pequeño.
+**R3 — Ejecución nativa directa de Qwen3.5-4B**
+- El primer modelo completo será el GGUF Q4_K_M fijado de Qwen3.5-4B (revisión `8d43d97`, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`); inferencia de texto, batch 1 y contexto 2.048. No habrá desvío previo a un modelo pequeño.
+- Arquitectura híbrida de 32 capas: 24 bloques Gated DeltaNet recurrentes y 8 de atención completa con GQA, patrón 3:1; SwiGLU, MRoPE parcial y embeddings/salida compartidos.
+- Orden: lector GGUF/mmap y tokenizer → operadores comunes → convolución y estado recurrente DeltaNet → atención completa con RoPE parcial y KV cache → grafo híbrido, normalización final y logits.
+- Validar metadatos y tensores del GGUF real con `qwen35_gguf_inspect.cpp`; después comparar operadores, estados recurrentes, salidas por capa y logits con llama.cpp.
+- Excluir visión y MTP de la primera entrega de texto. Salida: logits y siguiente token greedy concordantes, pruebas de estado/cache limpias y ejecución completa del holdout de 50 prompts.
 
 **R4 — Runtime y planificador**
 - CLI/API local estable, ciclo de vida del modelo, memoria acotada, política de hilos, cancelación y diagnóstico.
