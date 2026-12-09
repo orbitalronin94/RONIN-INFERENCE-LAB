@@ -28,7 +28,7 @@ int main() {
         for (int i = 0; i < 128; ++i)
             p[16 + i] = static_cast<std::uint8_t>(nibble_dist(rng));
     }
-    std::vector<float> input(k), output(rows);
+    std::vector<float> input(k), output(rows), reference(rows);
     for (float& value : input) value = input_dist(rng);
 
     ronin::gguf::TensorView view;
@@ -37,14 +37,21 @@ int main() {
     view.ggml_type = 12;
     view.dimensions = {k, rows};
     std::string error;
-    if (!ronin::qwen35::q4k_gemv_f32(view, input.data(), output.data(), &error)) {
+    if (!ronin::qwen35::q4k_gemv_f32(view, input.data(), output.data(), false, &error) ||
+        !ronin::qwen35::q4k_gemv_f32(view, input.data(), reference.data(), true, &error)) {
         std::cerr << "Q4_K GEMV failed: " << error << '\n';
         return 1;
     }
-    for (float value : output) {
+    for (std::size_t i = 0; i < output.size(); ++i) {
+        const float value = output[i];
         if (!std::isfinite(value)) {
             std::cerr << "Q4_K GEMV produced non-finite output\n";
             return 2;
+        }
+        const double tolerance = 5e-3 * std::max(1.0, std::fabs(reference[i]));
+        if (std::fabs(static_cast<double>(value) - reference[i]) > tolerance) {
+            std::cerr << "AVX2/scalar Q4_K parity failed at row " << i << '\\n';
+            return 3;
         }
     }
     double checksum = 0.0;
