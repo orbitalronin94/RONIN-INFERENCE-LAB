@@ -26,6 +26,13 @@
 static_assert(sizeof(BlockQ4K) == sizeof(block_q4_K), "Q4_K block layout mismatch");
 static_assert(sizeof(BlockQ4KPrepared) == 148, "prepared Q4_K block layout mismatch");
 static_assert(sizeof(BlockQ8K) == sizeof(block_q8_K), "Q8_K block layout mismatch");
+static_assert(offsetof(BlockQ4K, d) == offsetof(block_q4_K, d), "Q4_K d offset mismatch");
+static_assert(offsetof(BlockQ4K, dmin) == offsetof(block_q4_K, dmin), "Q4_K dmin offset mismatch");
+static_assert(offsetof(BlockQ4K, scales) == offsetof(block_q4_K, scales), "Q4_K scales offset mismatch");
+static_assert(offsetof(BlockQ4K, qs) == offsetof(block_q4_K, qs), "Q4_K qs offset mismatch");
+static_assert(offsetof(BlockQ8K, d) == offsetof(block_q8_K, d), "Q8_K d offset mismatch");
+static_assert(offsetof(BlockQ8K, qs) == offsetof(block_q8_K, qs), "Q8_K qs offset mismatch");
+static_assert(offsetof(BlockQ8K, bsums) == offsetof(block_q8_K, bsums), "Q8_K bsums offset mismatch");
 
 namespace {
 constexpr int kRepetitions = 21;
@@ -53,7 +60,6 @@ double percentile(std::vector<double> values, double p) {
 void fill_activations(std::vector<BlockQ8K>& activations, std::uint64_t seed) {
     std::mt19937 rng(static_cast<std::uint32_t>(seed));
     std::uniform_int_distribution<int> qdist(-127, 127);
-    activations.resize(activations.size());
     for (auto& block : activations) {
         block.d = 0.015625f;
         for (auto& q : block.qs) q = static_cast<std::int8_t>(qdist(rng));
