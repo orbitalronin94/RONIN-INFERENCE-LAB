@@ -1,4 +1,5 @@
 #include "../runtime/ronin_cpu/gguf_reader.h"
+#include "../runtime/ronin_cpu/q4_k_gguf_layout.h"
 
 #include <cassert>
 #include <cstdint>
@@ -10,6 +11,11 @@
 #include <vector>
 
 using namespace ronin::gguf;
+
+struct Q4KTestBlock {
+    std::uint8_t bytes[144];
+};
+static_assert(sizeof(Q4KTestBlock) == 144, "Q4_K test block size");
 
 static void put_u8(std::vector<std::uint8_t>& b, std::uint8_t v) { b.push_back(v); }
 static void put_u32(std::vector<std::uint8_t>& b, std::uint32_t v) {
@@ -59,6 +65,27 @@ static std::vector<std::uint8_t> valid_fixture() {
     return b;
 }
 
+static std::vector<std::uint8_t> q4k_matrix_fixture() {
+    std::vector<std::uint8_t> b{'G','G','U','F'};
+    put_u32(b, 3);
+    put_u64(b, 1); // tensor count
+    put_u64(b, 0); // metadata count
+    put_string(b, "projection.weight");
+    put_u32(b, 2); // 2-D [K, N]
+    put_u64(b, 512); // two Q4_K blocks per output row
+    put_u64(b, 4);   // four output rows
+    put_u32(b, 12);  // GGML_TYPE_Q4_K
+    put_u64(b, 0);
+    while (b.size() % 32) b.push_back(0);
+    for (int row = 0; row < 4; ++row) {
+        for (int block = 0; block < 2; ++block) {
+            const std::uint8_t marker = static_cast<std::uint8_t>(row * 2 + block);
+            b.insert(b.end(), 144, marker);
+        }
+    }
+    return b;
+}
+
 static std::filesystem::path temp_path(const char* suffix) {
     return std::filesystem::temp_directory_path() /
            (std::string("ronin-gguf-reader-") + suffix + ".gguf");
@@ -105,6 +132,28 @@ int main() {
     assert(tensor_view->dimensions.at(0) == 256);
     MappedFile moved_mapping = std::move(mapping);
     assert(mapping.data() == nullptr && moved_mapping.data() != nullptr);
+
+    // Exercise the real mmap -> GGUF TensorView -> Q4_K block-major pack path.
+    const auto q4k_path = temp_path("q4k-matrix");
+    write_file(q4k_path, q4k_matrix_fixture());
+    const auto q4k_file = read_file(q4k_path.string(), &error);
+    assert(q4k_file.has_value() && q4k_file->tensors.size() == 1);
+    MappedFile q4k_mapping;
+    assert(q4k_mapping.open_readonly(q4k_path.string(), &error));
+    const auto q4k_view = map_tensor(
+        *q4k_file, q4k_mapping, q4k_file->tensors[0], &error);
+    assert(q4k_view.has_value() && q4k_view->bytes == 8 * 144);
+    std::vector<Q4KTestBlock> packed_blocks;
+    assert(pack_q4k_tensor_view_block_major(
+        *q4k_view, packed_blocks, &error));
+    assert(packed_blocks.size() == 8);
+    // Source is [row][K-block], destination is [K-block][row].
+    for (int block = 0; block < 2; ++block) {
+        for (int row = 0; row < 4; ++row) {
+            const std::uint8_t expected = static_cast<std::uint8_t>(row * 2 + block);
+            assert(packed_blocks[block * 4 + row].bytes[0] == expected);
+        }
+    }
 
     // Bad magic must fail deterministically.
     auto bad_magic = valid;
@@ -175,6 +224,7 @@ int main() {
     assert(!read_file(bad_block_path.string(), &error).has_value());
     assert(error.find("block size") != std::string::npos);
 
+    std::filesystem::remove(q4k_path);
     std::filesystem::remove(valid_path);
     std::filesystem::remove(bad_magic_path);
     std::filesystem::remove(truncated_path);
