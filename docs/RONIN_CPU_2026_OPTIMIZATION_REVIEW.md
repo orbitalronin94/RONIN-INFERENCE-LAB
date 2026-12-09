@@ -311,16 +311,16 @@ This remains a synthetic projection microbenchmark (4096 rows × 4096 K, Q4_K ×
 
 ### Follow-up interleaved tournament including the two-row candidate (2026-12-09)
 
-Run [48361102704](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48361102704) completed successfully on three 4-vCPU runners, with 31 repetitions and rotated interleaved order. All candidates, including the new full-K two-row shared-Q8 implementation, passed exact parity against the pinned GGML generic oracle and returned the same checksum. For the interleaved comparison:
+Run [48361102704](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48361102704) completed successfully on three 4-vCPU AMD runners, with 31 repetitions, three warmup rounds and rotated interleaved order. All candidates, including the full-K two-row shared-Q8 implementation, passed exact parity against the pinned GGML generic oracle and returned the same checksum. The actual runner models from the artifacts were two AMD EPYC 9V74 replicas and one AMD EPYC 9V45 (not Intel):
 
 | Runner | GGML x86 | Ronin v3 FP16 table | Ronin v5 F16C/scale-shuffle | Two-row shared-Q8 |
 |---|---:|---:|---:|---:|
-| AMD EPYC 9V74 | 7.8693 ns/block | 9.4418 (+20.0%) | **8.3775 (+6.5%)** | 10.6405 (+35.2%) |
-| Intel Xeon 6975P-C | 4.9640 ns/block | 5.1517 (+3.8%) | **4.9667 (+0.05%)** | 5.2952 (+6.7%) |
-| Intel Xeon Platinum 8370C | 6.3435 ns/block | 7.5420 (+18.9%) | **6.8242 (+7.6%)** | 8.4661 (+33.5%) |
+| AMD EPYC 9V74, replica A | 7.8693 ns/block | 9.4418 (+20.0%) | **8.3775 (+6.5%)** | 10.6405 (+35.2%) |
+| AMD EPYC 9V45 | 4.9640 ns/block | 5.1517 (+3.8%) | **4.9667 (+0.05%)** | 5.2952 (+6.7%) |
+| AMD EPYC 9V74, replica B | 6.3435 ns/block | 7.5420 (+18.9%) | **6.8242 (+7.6%)** | 8.4661 (+33.5%) |
 
-Percentages are Ronin latency relative to GGML x86; positive means slower. This confirms that v5 is the strongest candidate on these hosts, but it only reaches parity within measurement noise on the Xeon 6975P-C and remains slower on the other two. The two-row full-K/shared-Q8 candidate loses on all three runners (about 7–35% slower than GGML), so reject it as a performance direction and do not promote it.
+Percentages are Ronin latency relative to GGML x86; positive means slower. This more controlled four-way tournament did **not** reproduce the apparent wins from the earlier three-way/one-warmup run. V5 is the strongest Ronin candidate on these AMD hosts, but it is still slower than GGML on all three. The two-row full-K/shared-Q8 candidate loses on all three runners (about 7–35% slower), so reject it as a performance direction and do not promote it.
 
-The result also reinforces that a CPU-vendor-only selector is not enough: the best variant still varies by microarchitecture and workload, and the measured vendor-selected path did not beat GGML on any of the three runners. Keep the vendor selector experimental. Next work should profile instruction mix, scale unpack, integer dot accumulation, and register pressure on the strongest single-row path; avoid adding multi-row complexity without a demonstrated win.
+The result supports keeping v5 as the leading AMD candidate for further profiling, but not claiming that RoninCPU beats GGML. The CPU-vendor selector still needs a similarly interleaved Intel validation before any vendor-specific dispatch policy can be considered. Next work should profile instruction mix, scale unpack, integer dot accumulation and register pressure on the strongest single-row path.
 
-This is still a synthetic projection microbenchmark, not a full transformer layer or end-to-end inference. No tokens/s improvement is claimed.
+This remains a synthetic projection microbenchmark (4096 rows × 4096 K, Q4_K × Q8_K), not a full model layer or end-to-end inference measurement. No tokens/s or TTFT improvement is claimed.
