@@ -33,7 +33,7 @@ env:
 
 concurrency:
   group: ronin-q4k-real-gguf-gemv-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   compare:
