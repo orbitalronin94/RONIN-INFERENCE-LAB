@@ -40,7 +40,7 @@ edit("ggml/include/ggml-cpu.h", patch_cpu_header)
 def patch_quants_header(text):
     anchor = "void ggml_vec_dot_q4_K_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);"
     insert = """
-#if defined(__x86_64__) || defined(__i386__)
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
 void ggml_vec_dot_q4_K_q8_K_prepared_meta(int n, float * GGML_RESTRICT s,
     const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, const void * GGML_RESTRICT vmeta);
 #endif"""
@@ -176,7 +176,6 @@ void ggml_vec_dot_q4_K_q8_K_prepared_meta(
 }
 #endif
 """
-    dot = dot.replace("__SHUFFLE_TABLE__", r"""__SHUFFLE_TABLE__""")
     if "ggml_vec_dot_q4_K_q8_K_prepared_meta" not in text:
         text = text + "\n" + dot
     return text
@@ -210,7 +209,7 @@ bool ggml_cpu_q4k_prepared_available(void) {
                     vec_dot(ne00, &tmp[(ir0 - iir0) * num_rows_per_vec_dot], (num_rows_per_vec_dot > 1 ? 16 : 0), src0_row + ir0 * nb01, (num_rows_per_vec_dot > 1 ? nb01 * nr0_split : 0), src1_col, (num_rows_per_vec_dot > 1 ? src1_col_stride : 0), num_rows_per_vec_dot);
                 }"""
     replacement = """                for (int64_t ir0 = iir0; ir0 < iir0 + blck_0_split && ir0 < ir0_end_split; ++ir0) {
-#if defined(__x86_64__) || defined(__i386__)
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
                     const struct ggml_tensor * q4k_meta = (const struct ggml_tensor *) src0->extra;
                     if (type == GGML_TYPE_Q4_K && num_rows_per_vec_dot == 1 &&
                         q4k_meta != NULL && q4k_meta->type == GGML_TYPE_I8 && q4k_meta->data != NULL) {
