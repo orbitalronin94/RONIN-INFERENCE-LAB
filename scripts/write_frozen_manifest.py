@@ -46,7 +46,7 @@ def main() -> int:
         item for path in sorted(args.models_dir.glob("*.gguf"))
         if (item := describe(path)) is not None
     ]
-    cache_record = Path("artifacts/llm-smoke/preparation-cache.txt")
+    cache_record = Path(os.getenv("RONIN_CACHE_RECORD", "artifacts/llm-smoke/preparation-cache.txt"))
     cache_status = cache_record.read_text(encoding="utf-8").strip() if cache_record.exists() else None
     cmake_output = subprocess.run(["cmake", "--version"], text=True, capture_output=True, check=False).stdout.splitlines()
     manifest = {
@@ -66,7 +66,7 @@ def main() -> int:
         "runner": {
             "os": platform.platform(),
             "architecture": platform.machine(),
-            "cpu": platform.processor(),
+            "cpu": platform.processor() or os.getenv("RONIN_CPU_MODEL", ""),
             "cpu_model": os.getenv("RONIN_CPU_MODEL"),
             "cpu_isa_hash": os.getenv("RONIN_CPU_ISA_HASH"),
             "logical_cpus": os.cpu_count(),
