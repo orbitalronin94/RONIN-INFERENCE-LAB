@@ -54,6 +54,23 @@ int main() {
             return 3;
         }
     }
+    std::vector<float> dequantized(k);
+    if (!ronin::qwen35::q4k_dequantize_row_f32(view, 0, dequantized.data(), &error)) {
+        std::cerr << "Q4_K row dequantization failed: " << error << '\\n';
+        return 4;
+    }
+    double dequantized_dot = 0.0;
+    for (std::size_t i = 0; i < k; ++i)
+        dequantized_dot += static_cast<double>(dequantized[i]) * input[i];
+    if (std::fabs(dequantized_dot - output[0]) >
+        8e-3 * std::max(1.0, std::fabs(dequantized_dot))) {
+        std::cerr << "Q4_K row dequantization/GEMV consistency failed\\n";
+        return 5;
+    }
+    if (ronin::qwen35::q4k_dequantize_row_f32(view, rows, dequantized.data(), &error)) {
+        std::cerr << "Q4_K row dequantization accepted out-of-range row\\n";
+        return 6;
+    }
     double checksum = 0.0;
     for (std::size_t i = 0; i < output.size(); ++i)
         checksum += output[i] * (1.0 + static_cast<double>(i) * 0.01);
