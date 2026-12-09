@@ -80,8 +80,10 @@ summary = {
     "holdout_prompts_compared": len(common),
     "holdout_identical": len(identical),
     "holdout_mismatched_ids": mismatched,
-    "acceptance_rule": "decode >= 1.02x, prefill >= 0.98x, and all 10 deterministic smoke responses identical",
-    "merge_eligible": accepted,
+    "acceptance_rule": "decode >= 1.02x, prefill >= 0.98x, and every selected deterministic smoke response identical",
+    "short_gate_passed": accepted,
+    "merge_eligible": False,
+    "next_gate": "A short-gate win still requires the complete 50-prompt holdout and at least three independent runner executions before merge."
 }
 (root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 lines = [
@@ -102,7 +104,8 @@ lines += [
     f"- Median prefill speedup: **{prefill:.4f}x**",
     f"- Median decode speedup: **{decode:.4f}x**",
     f"- Deterministic smoke outputs identical: **{len(identical)}/{len(common)}**",
-    f"- Merge eligible: **{accepted}**",
+    f"- Short gate passed: **{accepted}**",
+    "- Merge eligible: **False** (full 50-prompt and three-runner gates remain).",
     "",
     "This is a pinned, same-runner, same-model A/B. It is not a win unless the acceptance rule passes.",
 ]
