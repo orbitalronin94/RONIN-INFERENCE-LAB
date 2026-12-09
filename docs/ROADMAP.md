@@ -66,11 +66,12 @@ The old Ronin GGUF reader, model registry and Qwen3.5 session remain useful as i
 - Keep benchmark workflows manual via `workflow_dispatch` while the architecture settles.
 - Preserve existing runs, logs, artifacts and historical measurements.
 - One active run already started before the trigger changes may continue; trigger changes do not terminate a running GitHub Actions job.
+- The completed native Qwen3.5 10-way tournament produced no win: best VNNI/4-thread result 3.06 tok/s versus llama.cpp 10.14 tok/s (0.302×). The custom native runtime is rejected as the production path; see [the measured report](QWEN35_NATIVE_DECODE_TOURNAMENT_2026-12-09.md).
 - No recurring or self-triggering benchmark loops.
 
 **M1 — Establish the upstream control build**
-- Run the manual-only `.github/workflows/bootstrap-upstream-base.yml` to import the complete pinned upstream history into a new branch named `ronin-upstream-base`, rooted at the exact upstream commit. This does not touch Ronin `main` or the research branch.
-- Verify the created branch head equals `756aea708a097e27c1aa437c4f1a2059c592ab8a`; only then create the Ronin development branch from that upstream base.
+- Run the manual-only `.github/workflows/bootstrap-upstream-base.yml` to import the complete pinned upstream history into `ronin-upstream-base`. Ronin's repository uses SHA-256 object IDs while upstream uses SHA-1, so the import rewrites Git object IDs with fast-export/fast-import while preserving the complete commit graph, trees and file contents.
+- Record both the original upstream SHA-1 pin `756aea708a097e27c1aa437c4f1a2059c592ab8a` and the translated 64-character Ronin SHA-256 branch head. Do not compare these IDs for equality. The workflow refuses to overwrite a different existing branch.
 - Build the normal CPU CLI/server using a fixed Release profile.
 - Record compiler, flags, CPU model, available ISA, logical/physical cores, memory and exact upstream SHA.
 - Confirm that the pinned source supports the target Qwen3.5-4B GGUF and its tokenizer/template path.
@@ -86,11 +87,13 @@ The old Ronin GGUF reader, model registry and Qwen3.5 session remain useful as i
 - **Exit:** three repeatable pristine-upstream runs with raw JSON/CSV artifacts and a stable baseline. Existing llama.cpp baseline results are historical reference, not a substitute for this new matched baseline.
 
 **M3 — Integrate one Ronin delta**
-- First candidate: the real-weight Q4_K full-row GEMV path.
-- Read the exact upstream GGML CPU operation selected for this tensor/shape/ISA before changing anything.
-- Implement the candidate behind the existing GGML operation/dispatch boundary; do not replace the loader, graph or model layer.
+- First candidate: a minimal AVX-512 VNNI Q4_K × Q8_K helper inside upstream's existing x86 `ggml_vec_dot_q4_K_q8_K` operation.
+- Keep the existing scheduler ABI, `nrows=1`, `nrc=1`, upstream AVX2 implementation and generic fallback unchanged. Cache CPU feature detection outside the per-row hot path.
+- Use `.github/workflows/benchmark-upstream-q4k-vnni.yml` for the manual paired pristine-vs-patched build, Qwen3.5 prefill/decode measurements and deterministic output smoke.
+- Keep the full-row prepared-GEMV/cache candidate as a second hypothesis only after this minimal patch is measured.
+- Read the exact upstream GGML CPU operation selected for this tensor/shape/ISA before changing anything; do not replace the loader, graph or model layer.
 - Keep upstream's kernel as the control and fallback. Keep scalar/oracle tests for numerical correctness.
-- Charge weight preparation, cache allocation, extra bytes and cold-start overhead to the candidate.
+- Charge weight preparation, cache allocation, extra bytes and cold-start overhead to any prepared-weight candidate.
 - **Exit:** identical output contract and tensor/logit agreement within an explicit tolerance; no unsupported-ISA execution; no extra copy unless amortized and measured.
 
 **M4 — Paired complete-model A/B**
@@ -213,7 +216,7 @@ El lector GGUF, el registro de modelos y la sesión Qwen3.5 nativos siguen siend
 - **Salida:** tres ejecuciones upstream limpias y repetibles con artefactos JSON/CSV en bruto. Los baselines antiguos de llama.cpp son referencia histórica, no sustituyen esta nueva medición pareada.
 
 **M3 — Integrar un único delta Ronin**
-- Primer candidato: GEMV Q4_K full-row con pesos reales.
+- Primer candidato: helper AVX-512 VNNI mínimo para Q4_K × Q8_K dentro de la operación x86 upstream `ggml_vec_dot_q4_K_q8_K`; el GEMV full-row preparado queda como segunda hipótesis.
 - Inspeccionar qué operación GGML CPU selecciona upstream realmente para ese tensor, forma e ISA.
 - Implementar el candidato detrás del límite de operación/dispatch GGML existente; no sustituir el loader, el grafo ni la capa de modelo.
 - Mantener el kernel upstream como control y fallback. Conservar pruebas escalares/oráculo para corrección numérica.
