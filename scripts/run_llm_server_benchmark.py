@@ -98,7 +98,6 @@ def stream_chat(base_url, messages, max_tokens, seed, timeout):
         "seed": seed,
         "max_tokens": max_tokens,
         "stream": True,
-        "stream_options": {"include_usage": True},
     }
     request = urllib.request.Request(
         base_url + "/v1/chat/completions",
@@ -266,7 +265,7 @@ def main():
         "--host", "127.0.0.1", "--port", str(port),
         "-t", str(args.threads), "-tb", str(args.threads),
         "--ctx-size", str(args.context_size), "--parallel", "1",
-        "--metrics",
+        "--alias", "ronin-local", "--metrics",
     ]
     (output / "server-command.json").write_text(json.dumps(server_command, indent=2) + "\n")
     server_log = output / "llama-server.log"
