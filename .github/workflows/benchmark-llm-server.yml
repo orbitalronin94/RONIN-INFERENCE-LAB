@@ -227,6 +227,8 @@ jobs:
         env:
           SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
           RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
+          RONIN_CPU_MODEL: ${{ steps.toolchain.outputs.cpu_model }}
+          RONIN_CPU_ISA_HASH: ${{ steps.toolchain.outputs.isa_hash }}
         run: |
           python scripts/write_frozen_manifest.py \
             --output artifacts/full-model/frozen-manifest.json \
