@@ -325,3 +325,36 @@ After correcting GDN's value-head mapping to GGML's `h % H_k`, **Actions 4838474
 | 2 | 0.3485 | 0.0595 | 0.0747 | Match (220) |
 
 Both tokens now select the same top-1 token as llama.cpp. This is a strong functional checkpoint, but not bitwise parity: non-zero logit differences remain and need to be characterized. The next comparison runs both Ronin scalar and AVX2/FMA paths against the same reference to separate kernel-rounding effects from shared graph/math differences. No full throughput claim against llama.cpp is made yet.
+
+
+## Milestone: first full 32-layer raw-token forward
+
+The session now chains all 32 real Qwen3.5 blocks in model order:
+- layers 0–2, 4–6, ...: 24 stateful Gated DeltaNet blocks;
+- layers 3, 7, ...: 8 causal GQA full-attention blocks with independent KV caches;
+- final RMSNorm and tied Q4_K embedding/output projection.
+
+It accepts a token ID, updates each layer's state, and emits all 248,320 logits. The first comparison workflow runs two consecutive raw token IDs through Ronin and pinned llama.cpp on the same Q4_K_M file.
+
+### Q8_0 arithmetic aligned to GGML
+
+The real GGUF inventory includes 152 Q8_0 matrices. Ronin previously multiplied dequantized Q8_0 weights directly by F32 activations, whereas llama.cpp quantizes the activation row to Q8_0 first. The dispatcher now mirrors that path:
+- 32-element activation blocks;
+- FP16-rounded activation scale;
+- round-to-nearest-away-from-zero Q8 values, matching GGML's Q8_0 quantizer;
+- integer Q8×Q8 dot followed by the two FP16 scales;
+- AVX2 integer-dot implementation with scalar fallback.
+
+**Actions 48386858724 — PASS**, pinned llama.cpp commit `756aea708a097e27c1aa437c4f1a2059c592ab8a`, AMD EPYC 9V45, 4 vCPU:
+- token 1 automatic MAE: 0.0888853 → **0.0672261** (24.4% reduction);
+- token 2 automatic MAE: 0.0594716 → **0.0584356**;
+- top-1 IDs match for both tokens (198 and 220).
+- scalar path also matches top-1 (token 1 MAE 0.0787201; token 2 MAE 0.0572525).
+
+This is evidence that matching the reference's activation quantization reduces drift. It is not bitwise parity, and two-token top-1 agreement is not a quality evaluation.
+
+### Numerical diagnostics in progress
+
+The reference harness now also asks llama.cpp for the final normalized hidden vector and compares it with Ronin's final normalized hidden state before the tied output head. This separates hidden-state drift from output-projection drift. The diagnostic run is pending; its result must be recorded before deciding the next numerical fix.
+
+**Boundary:** full raw-token forward + logits exists. Text tokenizer/BPE, Qwen chat template, greedy/sampling loop, streaming CLI, prefill batching, and the 50-question holdout against llama.cpp are still outstanding. No end-to-end tokens/s result has been measured.
