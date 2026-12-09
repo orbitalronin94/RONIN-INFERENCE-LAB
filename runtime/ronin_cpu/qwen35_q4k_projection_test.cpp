@@ -50,7 +50,7 @@ int main() {
         }
         const double tolerance = 5e-3 * std::max(1.0, std::fabs(reference[i]));
         if (std::fabs(static_cast<double>(value) - reference[i]) > tolerance) {
-            std::cerr << "AVX2/scalar Q4_K parity failed at row " << i << '\\n';
+            std::cerr << "AVX2/scalar Q4_K parity failed at row " << i << '\n';
             return 3;
         }
     }
@@ -60,6 +60,7 @@ int main() {
     std::cout << "q4k_gemv_rows=" << rows << '\n'
               << "q4k_gemv_k=" << k << '\n'
               << "q4k_gemv_checksum=" << checksum << '\n'
+              << "q4k_scalar_avx2_parity=PASS\n"
               << "q4k_projection_kernel=PASS\n";
     return 0;
 }
