@@ -136,25 +136,25 @@ jobs:
           git -C "$RUNNER_TEMP/llama-vnni" diff -- ggml/src/ggml-cpu/arch/x86/quants.c > artifacts/bench/q4k-vnni.patch
           test -s artifacts/bench/q4k-vnni.patch
 
-      - name: Build pristine upstream llama-bench and llama-cli
+      - name: Build pristine upstream llama-bench and llama-server
         run: |
           set -euo pipefail
           cmake -S "$RUNNER_TEMP/llama-baseline" -B "$RUNNER_TEMP/llama-baseline/build" \
             -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
             -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=ON \
-            -DLLAMA_BUILD_SERVER=OFF
+            -DLLAMA_BUILD_SERVER=ON
           cmake --build "$RUNNER_TEMP/llama-baseline/build" --config Release \
             --target llama-bench llama-server -j4
           test -x "$RUNNER_TEMP/llama-baseline/build/bin/llama-bench"
           test -x "$RUNNER_TEMP/llama-baseline/build/bin/llama-server"
 
-      - name: Build Ronin VNNI-patched llama-bench and llama-cli
+      - name: Build Ronin VNNI-patched llama-bench and llama-server
         run: |
           set -euo pipefail
           cmake -S "$RUNNER_TEMP/llama-vnni" -B "$RUNNER_TEMP/llama-vnni/build" \
             -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
             -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=ON \
-            -DLLAMA_BUILD_SERVER=OFF
+            -DLLAMA_BUILD_SERVER=ON
           cmake --build "$RUNNER_TEMP/llama-vnni/build" --config Release \
             --target llama-bench llama-server -j4
           test -x "$RUNNER_TEMP/llama-vnni/build/bin/llama-bench"
