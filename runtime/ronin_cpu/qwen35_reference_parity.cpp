@@ -54,6 +54,26 @@ void print_metrics(const char* path, std::size_t token_id, const Metrics& m, std
               << '\n';
 }
 
+void print_layer_metrics(const char* path, std::uint32_t token_id,
+                          std::size_t layer, const float* ronin,
+                          const float* reference, std::size_t count) {
+    double max_abs = 0.0;
+    double sum_abs = 0.0;
+    double sum_sq = 0.0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const double error = std::fabs(static_cast<double>(ronin[i]) - reference[i]);
+        max_abs = std::max(max_abs, error);
+        sum_abs += error;
+        sum_sq += error * error;
+    }
+    std::cout << "layer_path=" << path << " token_id=" << token_id
+              << " layer=" << layer
+              << " max_abs=" << max_abs
+              << " mae=" << sum_abs / static_cast<double>(count)
+              << " rmse=" << std::sqrt(sum_sq / static_cast<double>(count))
+              << '\\n';
+}
+
 void print_hidden_metrics(const char* path, std::uint32_t token_id,
                           const std::vector<float>& ronin,
                           const float* reference, std::size_t count) {
@@ -122,13 +142,16 @@ int main(int argc, char** argv) {
         llama_backend_free();
         return 6;
     }
+    for (std::uint32_t layer = 0; layer < 32; ++layer)
+        llama_set_embeddings_layer_inp(reference_context, layer, true);
 
     std::vector<float> ronin_logits;
     std::vector<float> ronin_hidden;
+    std::vector<float> ronin_layer_inputs;
     bool all_top1_match = true;
     for (const std::uint32_t token_id : tokens) {
         if (!ronin_session.forward_token(ronin_model, token_id, ronin_logits,
-                                          16, false, &error, &ronin_hidden)) {
+                                          16, false, &error, &ronin_hidden, &ronin_layer_inputs)) {
             std::cerr << "Ronin token forward failed: " << error << '\n';
             llama_free(reference_context);
             llama_model_free(reference_model);
@@ -158,11 +181,25 @@ int main(int argc, char** argv) {
         print_metrics("automatic", token_id, automatic_metrics, vocab_size);
         print_hidden_metrics("automatic", token_id, ronin_hidden,
                              reference_hidden, 2560);
+        for (std::size_t layer = 0; layer < 32; ++layer) {
+            const float* reference_layer = llama_get_embeddings_layer_inp(
+                reference_context, static_cast<std::uint32_t>(layer));
+            if (!reference_layer) {
+                std::cerr << "llama.cpp returned null layer input for layer " << layer << '\\n';
+                llama_free(reference_context);
+                llama_model_free(reference_model);
+                llama_backend_free();
+                return 11;
+            }
+            print_layer_metrics("automatic", token_id, layer,
+                ronin_layer_inputs.data() + layer * 2560, reference_layer, 2560);
+        }
 
         std::vector<float> scalar_logits;
         std::vector<float> scalar_hidden;
+        std::vector<float> scalar_layer_inputs;
         if (!ronin_scalar_session.forward_token(ronin_model, token_id, scalar_logits,
-                                                  16, true, &error, &scalar_hidden)) {
+                                                  16, true, &error, &scalar_hidden, &scalar_layer_inputs)) {
             std::cerr << "Ronin scalar token forward failed: " << error << '\n';
             llama_free(reference_context);
             llama_model_free(reference_model);
@@ -173,6 +210,12 @@ int main(int argc, char** argv) {
         print_metrics("scalar", token_id, scalar_metrics, vocab_size);
         print_hidden_metrics("scalar", token_id, scalar_hidden,
                              reference_hidden, 2560);
+        for (std::size_t layer = 0; layer < 32; ++layer) {
+            const float* reference_layer = llama_get_embeddings_layer_inp(
+                reference_context, static_cast<std::uint32_t>(layer));
+            print_layer_metrics("scalar", token_id, layer,
+                scalar_layer_inputs.data() + layer * 2560, reference_layer, 2560);
+        }
         all_top1_match = all_top1_match &&
             automatic_metrics.ronin_top1 == automatic_metrics.reference_top1 &&
             scalar_metrics.ronin_top1 == scalar_metrics.reference_top1;
