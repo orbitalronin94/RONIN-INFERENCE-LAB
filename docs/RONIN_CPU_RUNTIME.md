@@ -26,7 +26,7 @@
 - Q4_0 block fused-dequant dot-product microkernel with scalar reference, AVX2 and runtime-dispatched AVX-512 path; plus an isolated Q4_K × Q8_K AVX-512 VNNI dot-product prototype.
 - Correctness tests over deterministic and randomized blocks, with CPU feature detection before AVX-512 execution.
 - Microbenchmark reports ns/block and effective values/s for scalar, AVX2 and AVX-512; this is kernel-only, not tokens/s.
-- Q4_K × Q8_K VNNI prototype now passes parity and measured 6.72× over scalar on an Intel Xeon 6975P-C hosted runner; see [Q4_K VNNI report](RONIN_CPU_Q4K_VNNI.md). It remains a hot-cache microkernel, not an end-to-end result.
+- Q4_K × Q8_K AVX2 and VNNI prototypes now pass parity. On an Intel Xeon 6975P-C, VNNI measured 6.89× over scalar but only 1.04× over AVX2, so the wider SIMD path is not yet a meaningful win. See [Q4_K VNNI report](RONIN_CPU_Q4K_VNNI.md). It remains a hot-cache microkernel, not an end-to-end result.
 
 ### R1 — GGUF reader and operator graph
 - Minimal safe GGUF metadata/tensor reader; reject unsupported tensor types explicitly.
@@ -54,6 +54,6 @@ No claim that RoninCPU is faster until end-to-end decode tokens/s and TTFT impro
 
 ## First implementation
 
-The controlled three-repeat hosted-runner measurement is recorded in [RONIN_CPU_KERNEL_BASELINE.md](RONIN_CPU_KERNEL_BASELINE.md): AVX2 reached 5.61 ns/block vs 14.19 ns/block scalar (2.53× median kernel speedup, matching checksums). A runtime-dispatched AVX-512 variant has been measured. A second, Q4_K × Q8_K AVX-512 VNNI prototype now passes parity at 6.72× scalar on an Intel Xeon 6975P-C runner; it is documented separately. This remains a hot-cache synthetic Q4_0 microbenchmark, not an end-to-end inference speedup.
+The controlled three-repeat hosted-runner measurement is recorded in [RONIN_CPU_KERNEL_BASELINE.md](RONIN_CPU_KERNEL_BASELINE.md): AVX2 reached 5.61 ns/block vs 14.19 ns/block scalar (2.53× median kernel speedup, matching checksums). A runtime-dispatched AVX-512 variant has been measured. A second, Q4_K × Q8_K prototype now has scalar, AVX2 and AVX-512 VNNI paths. VNNI is only 4% faster than AVX2 in the first same-host comparison, so the next work is reducing scale decode and improving multi-block/memory behavior, not claiming a large SIMD gain. This remains a hot-cache synthetic Q4_0 microbenchmark, not an end-to-end inference speedup.
 
 `runtime/ronin_cpu/q4_0_gemv.cpp` is an isolated kernel experiment. It is not yet a GGUF loader, transformer runtime, or a replacement for llama.cpp.
