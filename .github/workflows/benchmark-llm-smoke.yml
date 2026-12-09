@@ -15,6 +15,9 @@ on:
       - "benchmarks/text-holdout-50.jsonl"
       - "configs/llm-matrix.yaml"
       - "docs/CPU_SMOKE_BENCHMARK.md"
+      - "docs/FROZEN-PREPARATION.md"
+      - "scripts/write_frozen_manifest.py"
+      - ".github/workflows/benchmark-llm-smoke.yml"
 permissions:
   contents: read
 
