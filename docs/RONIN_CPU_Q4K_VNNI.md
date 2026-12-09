@@ -32,7 +32,7 @@ The benchmark is hot-cache and block-level. A separate four-row A/B test on Inte
 
 ### Multi-row working-set matrix across three runners (2026-12-09)
 
-The [three-replica Actions matrix 48304689059](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304689059) measured 4, 16 and 64 output rows at 16 KiB, 256 KiB, 8 MiB, 64 MiB and 512 MiB working sets. Hosts: two AMD EPYC 9V74 runners (32 MiB L3) and one Intel Xeon 6973P-C (480 MiB L3). All 45 cases passed scalar/AVX2/shared-activation parity with matching checksums.
+The [three-replica Actions matrix 48304689059](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304689059) measured 4, 16 and 64 output rows at 16 KiB, 256 KiB, 8 MiB, 64 MiB and 512 MiB working sets. Hosts: two AMD EPYC 9V74 runners (32 MiB L3) and one Intel Xeon 6973P-C (480 MiB L3). Small cases looped until at least 65,536 output blocks were measured; each case used one warmup and three timed repetitions. All 45 cases passed scalar/AVX2/shared-activation parity with matching checksums.
 
 Speedup is individual-call latency divided by shared-kernel latency; values above 1 are faster:
 
@@ -86,7 +86,7 @@ El benchmark principal es de bloques y con datos en caché. En una prueba A/B in
 
 ### Matriz multifila de working sets en tres runners (2026-12-09)
 
-La [matriz de Actions en tres réplicas 48304689059](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304689059) midió 4, 16 y 64 filas con working sets de 16 KiB, 256 KiB, 8 MiB, 64 MiB y 512 MiB. Hosts: dos runners AMD EPYC 9V74 (L3 32 MiB) y un Intel Xeon 6973P-C (L3 480 MiB). Los 45 casos pasaron paridad escalar/AVX2/activaciones compartidas con checksums coincidentes.
+La [matriz de Actions en tres réplicas 48304689059](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304689059) midió 4, 16 y 64 filas con working sets de 16 KiB, 256 KiB, 8 MiB, 64 MiB y 512 MiB. Hosts: dos runners AMD EPYC 9V74 (L3 32 MiB) y un Intel Xeon 6973P-C (L3 480 MiB). Los casos pequeños se repitieron hasta medir al menos 65.536 bloques de salida; cada caso usó un calentamiento y tres repeticiones medidas. Los 45 casos pasaron paridad escalar/AVX2/activaciones compartidas con checksums coincidentes.
 
 La aceleración es latencia de llamadas individuales dividida por latencia del kernel compartido; valores superiores a 1 son más rápidos:
 
