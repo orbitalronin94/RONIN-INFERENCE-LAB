@@ -186,6 +186,7 @@ jobs:
           grep -q '^real_qwen35_full_attention_kv_cache=PASS$' artifacts/qwen35-4b-load-smoke.txt
           grep -q '^real_qwen35_full_attention=PASS$' artifacts/qwen35-4b-load-smoke.txt
           grep -q '^qwen35_full_32_layer_stateful_two_token_execution=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^qwen35_openmp_max_threads=4$' artifacts/qwen35-4b-load-smoke.txt
 
       - uses: actions/upload-artifact@v4
         with:
