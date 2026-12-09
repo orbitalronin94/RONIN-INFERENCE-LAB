@@ -31,6 +31,9 @@ on:
 permissions:
   contents: read
 
+env:
+  LLAMA_CPP_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+
 concurrency:
   group: ronin-full-model-server-${{ github.ref }}
   cancel-in-progress: true
@@ -57,18 +60,45 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Capture runner hardware
+      - name: Capture runner hardware and toolchain
+        id: toolchain
         run: |
           mkdir -p artifacts/full-model
           bash scripts/collect_system_info.sh | tee artifacts/full-model/system-info.txt
           lscpu | tee artifacts/full-model/lscpu.txt
           free -h | tee artifacts/full-model/memory.txt
+          compiler="$(c++ -dumpfullversion -dumpversion)"
+          cmake_version="$(cmake --version | head -n1 | tr ' ' '-')"
+          echo "compiler=$compiler" >> "$GITHUB_OUTPUT"
+          echo "cmake=$cmake_version" >> "$GITHUB_OUTPUT"
+          printf 'compiler=%s\ncmake=%s\n' "$compiler" "$cmake_version" > artifacts/full-model/toolchain.txt
 
-      - name: Build pinned llama-server and llama-bench
+      - name: Restore frozen llama.cpp source and build
+        id: llama-build-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .runtime/llama.cpp
+          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
+
+      - name: Fetch pinned llama.cpp only on cache miss
+        run: |
+          set -euo pipefail
+          if git -C .runtime/llama.cpp rev-parse HEAD >/dev/null 2>&1 && \
+             [[ "$(git -C .runtime/llama.cpp rev-parse HEAD)" == "$LLAMA_CPP_COMMIT" ]]; then
+            echo "Reusing exact frozen llama.cpp source/build tree."
+          else
+            rm -rf .runtime/llama.cpp
+            mkdir -p .runtime/llama.cpp
+            git -C .runtime/llama.cpp init
+            git -C .runtime/llama.cpp remote add origin https://github.com/ggml-org/llama.cpp.git
+            git -C .runtime/llama.cpp fetch --depth 1 origin "$LLAMA_CPP_COMMIT"
+            git -C .runtime/llama.cpp checkout --detach FETCH_HEAD
+          fi
+          printf 'llama_build_cache_hit=%s\n' '${{ steps.llama-build-cache.outputs.cache-hit }}' | tee artifacts/full-model/preparation-cache.txt
+
+      - name: Build pinned llama-server and llama-bench incrementally
         run: |
           set -o pipefail
-          git clone https://github.com/ggml-org/llama.cpp.git .runtime/llama.cpp
-          git -C .runtime/llama.cpp checkout 756aea708a097e27c1aa437c4f1a2059c592ab8a
           cmake -S .runtime/llama.cpp -B .runtime/llama.cpp/build \
             -DCMAKE_BUILD_TYPE=Release \
             -DGGML_NATIVE=ON \
@@ -86,11 +116,17 @@ jobs:
           grep -q -- '--alias' artifacts/full-model/server-help.txt
           .runtime/llama.cpp/build/bin/llama-bench --help >/dev/null
 
+      - name: Save verified llama.cpp build cache
+        if: steps.llama-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .runtime/llama.cpp
+          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
       - name: Run each complete model on the same host, loading it once
         env:
           RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
           MODEL_FILTER: ${{ github.event_name == 'pull_request' && 'qwen3.5-4b-instruct' || github.event.inputs.model || 'all' }}
-          RONIN_ENGINE_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+          RONIN_ENGINE_COMMIT: ${{ env.LLAMA_CPP_COMMIT }}
         shell: bash
         run: |
           set -uo pipefail
@@ -118,7 +154,7 @@ jobs:
               --output "$model_path"; then
               echo "$model_id: download_failed" | tee -a "$status_file"
               failed=1
-              rm -f "$model_path"
+              # Preserve each verified GGUF in this run frozen model pool.
               continue
             fi
 
@@ -151,6 +187,21 @@ jobs:
           cat "$status_file"
           exit "$failed"
 
+      - name: Write immutable preparation manifest
+        if: always()
+        env:
+          SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
+        run: |
+          python scripts/write_frozen_manifest.py \
+            --output artifacts/full-model/frozen-manifest.json \
+            --source-revision "$SOURCE_REVISION" \
+            --engine-revision "$LLAMA_CPP_COMMIT" \
+            --threads "$RONIN_THREADS" \
+            --holdout benchmarks/text-holdout-50.jsonl \
+            --models-dir models \
+            --binary .runtime/llama.cpp/build/bin/llama-server \
+            --compiler "$(c++ --version | head -n1)"
       - name: Upload full-model evidence
         if: always()
         uses: actions/upload-artifact@v4
