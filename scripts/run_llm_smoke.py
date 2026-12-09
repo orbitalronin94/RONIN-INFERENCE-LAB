@@ -173,7 +173,7 @@ def main():
                "-n", str(args.max_new_tokens), "-c", str(args.context_size),
                "-t", str(args.threads),
                "--temp", "0", "--seed", "424242",
-               "--no-display-prompt", "--simple-io", "--conversation", "--single-turn"]
+               "--no-display-prompt", "--simple-io"]
         # The pinned llama.cpp CLI supports -st; avoid legacy conversation
         # and reasoning switches that are absent from this pinned revision.
         cmd.append("-st")
