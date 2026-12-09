@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <cstring>
 #include <string>
 #include <vector>
 #include <sys/resource.h>
@@ -133,32 +134,56 @@ int main() {
         }
     }
 
-    std::array<double, kRepetitions> samples{};
+    std::array<double, kRepetitions> direct_samples{};
+    std::array<double, kRepetitions> materialize_samples{};
     std::uint64_t final_checksum = 0;
     for (int rep = 0; rep < kRepetitions; ++rep) {
         std::vector<Q4KBlockStorage> packed;
         start = std::chrono::steady_clock::now();
         if (!ronin::gguf::pack_q4k_tensor_view_block_major(
                 *view, packed, &error)) {
-            std::cerr << "timed pack failed: " << error << "\n";
+            std::cerr << "timed direct pack failed: " << error << "\\n";
             return 8;
         }
-        samples[rep] = elapsed_ms(start);
+        direct_samples[rep] = elapsed_ms(start);
         final_checksum = checksum(packed);
     }
-    std::sort(samples.begin(), samples.end());
+    std::sort(direct_samples.begin(), direct_samples.end());
+
+    std::uint64_t materialized_checksum = 0;
+    for (int rep = 0; rep < kRepetitions; ++rep) {
+        start = std::chrono::steady_clock::now();
+        std::vector<Q4KBlockStorage> row_major(
+            static_cast<std::size_t>(kRows) * kBlocksPerRow);
+        std::memcpy(row_major.data(), view->data, static_cast<std::size_t>(view->bytes));
+        std::vector<Q4KBlockStorage> packed;
+        if (!pack_q4k_row_major_to_block_major(
+                row_major, kRows, kBlocksPerRow, packed)) {
+            std::cerr << "materialize + pack failed\\n";
+            return 9;
+        }
+        materialize_samples[rep] = elapsed_ms(start);
+        materialized_checksum = checksum(packed);
+    }
+    std::sort(materialize_samples.begin(), materialize_samples.end());
+    if (final_checksum != materialized_checksum) {
+        std::cerr << "direct and materialized pack checksums differ\\n";
+        return 10;
+    }
 
     struct rusage usage {};
     getrusage(RUSAGE_SELF, &usage);
     std::cout << "cpu,rows,K,source_bytes,packed_bytes,fixture_write_ms,parse_ms,mmap_open_ms,"
-                 "pack_median_ms,pack_p90_ms,max_rss_kb,repetitions,checksum\n";
+                 "direct_pack_median_ms,direct_pack_p90_ms,materialize_plus_pack_median_ms,"
+                 "materialize_plus_pack_p90_ms,extra_source_vector_bytes,max_rss_kb,repetitions,checksum\\n";
     std::cout << "runner," << kRows << "," << kK << "," << view->bytes << ","
               << warmup.size() * sizeof(Q4KBlockStorage) << ","
               << std::fixed << std::setprecision(3) << fixture_write_ms << ","
               << parse_ms << "," << mmap_open_ms << ","
-              << samples[5] << "," << samples[9] << ","
-              << usage.ru_maxrss << "," << kRepetitions << ","
-              << final_checksum << "\n";
+              << direct_samples[5] << "," << direct_samples[9] << ","
+              << materialize_samples[5] << "," << materialize_samples[9] << ","
+              << view->bytes << "," << usage.ru_maxrss << "," << kRepetitions << ","
+              << final_checksum << "\\n";
 
     std::filesystem::remove(path);
     return 0;
