@@ -12,7 +12,7 @@ on:
       max_new_tokens:
         description: Maximum generated tokens per prompt
         required: true
-        default: "128"
+        default: "256"
         type: choice
         options: ["64", "128", "256"]
       threads:
@@ -156,14 +156,30 @@ jobs:
           path: .runtime/ik_llama.cpp
           key: ${{ runner.os }}-ronin-ikllama-${{ env.IK_LLAMA_CPP_COMMIT }}-${{ env.LLAMA_BUILD_PROFILE }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu_model }}-${{ steps.host.outputs.isa_hash }}
 
-      - name: Download and freeze one shared Qwen3.5 GGUF
+      - name: Restore frozen Qwen3.5 GGUF
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: ${{ runner.os }}-ronin-model-${{ env.MODEL_REPO }}-${{ env.MODEL_REVISION }}-${{ env.MODEL_FILE }}
+
+      - name: Download and verify shared Qwen3.5 GGUF on cache miss
         run: |
           set -euo pipefail
           mkdir -p models artifacts/two-engine
-          curl --fail --location --retry 4 --retry-delay 2 "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" --output "models/$MODEL_FILE"
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 4 --retry-delay 2 "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" --output "models/$MODEL_FILE"
+          fi
           (cd models && sha256sum "$MODEL_FILE" > "$MODEL_FILE.sha256" && sha256sum -c "$MODEL_FILE.sha256")
           cp "models/$MODEL_FILE.sha256" artifacts/two-engine/model.sha256
           stat -c 'model_bytes=%s' "models/$MODEL_FILE" | tee artifacts/two-engine/model-size.txt
+
+      - name: Save frozen Qwen3.5 GGUF cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: ${{ runner.os }}-ronin-model-${{ env.MODEL_REPO }}-${{ env.MODEL_REVISION }}-${{ env.MODEL_FILE }}
 
       - name: Run both engines against the exact same model and holdout
         env:
@@ -208,7 +224,7 @@ jobs:
               --threads "$RONIN_THREADS" \
               --max-items "$PROMPT_COUNT" \
               --max-new-tokens "$MAX_NEW_TOKENS" \
-              --context-size 2048 \
+              --context-size 4096 \
               --bench-prompt-tokens 256 \
               --bench-generation-tokens 64 \
               --bench-repetitions 2 \
