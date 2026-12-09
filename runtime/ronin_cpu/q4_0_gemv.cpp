@@ -32,25 +32,31 @@ static float dot_scalar(const BlockQ4_0& b, const float* x) {
 
 #if defined(__AVX2__)
 static float dot_avx2(const BlockQ4_0& b, const float* x) {
-    alignas(32) std::int8_t q[32];
-    for (int i = 0; i < 16; ++i) {
-        q[i] = static_cast<std::int8_t>((b.qs[i] & 0x0f) - 8);
-        q[i + 16] = static_cast<std::int8_t>((b.qs[i] >> 4) - 8);
+    const __m128i packed = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b.qs.data()));
+    const __m128i mask = _mm_set1_epi8(0x0f);
+    const __m256 scale = _mm256_set1_ps(b.scale);
+    const __m256i offset = _mm256_set1_epi32(8);
+    __m256 acc_lo = _mm256_setzero_ps();
+    __m256 acc_hi = _mm256_setzero_ps();
+
+    // Each 8-byte slice expands to eight low-nibble and eight high-nibble weights.
+    for (int chunk = 0; chunk < 2; ++chunk) {
+        const __m128i bytes = _mm_srli_si128(packed, chunk * 8);
+        const __m128i low_nibbles = _mm_and_si128(bytes, mask);
+        const __m128i high_nibbles = _mm_and_si128(_mm_srli_epi16(bytes, 4), mask);
+        const __m256i qlo_i32 = _mm256_sub_epi32(_mm256_cvtepu8_epi32(low_nibbles), offset);
+        const __m256i qhi_i32 = _mm256_sub_epi32(_mm256_cvtepu8_epi32(high_nibbles), offset);
+        const __m256 qlo = _mm256_mul_ps(_mm256_cvtepi32_ps(qlo_i32), scale);
+        const __m256 qhi = _mm256_mul_ps(_mm256_cvtepi32_ps(qhi_i32), scale);
+        acc_lo = _mm256_fmadd_ps(qlo, _mm256_loadu_ps(x + chunk * 8), acc_lo);
+        acc_hi = _mm256_fmadd_ps(qhi, _mm256_loadu_ps(x + 16 + chunk * 8), acc_hi);
     }
 
-    const __m256 scale = _mm256_set1_ps(b.scale);
-    __m256 acc = _mm256_setzero_ps();
-    for (int i = 0; i < 32; i += 8) {
-        const __m128i qi8 = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(q + i));
-        const __m256i qi32 = _mm256_cvtepi8_epi32(qi8);
-        const __m256 qf = _mm256_mul_ps(_mm256_cvtepi32_ps(qi32), scale);
-        const __m256 xv = _mm256_loadu_ps(x + i);
-        acc = _mm256_fmadd_ps(qf, xv, acc);
-    }
-    alignas(32) float lanes[8];
-    _mm256_store_ps(lanes, acc);
+    alignas(32) float lanes_lo[8], lanes_hi[8];
+    _mm256_store_ps(lanes_lo, acc_lo);
+    _mm256_store_ps(lanes_hi, acc_hi);
     float sum = 0.0f;
-    for (float v : lanes) sum += v;
+    for (int i = 0; i < 8; ++i) sum += lanes_lo[i] + lanes_hi[i];
     return sum;
 }
 #endif
