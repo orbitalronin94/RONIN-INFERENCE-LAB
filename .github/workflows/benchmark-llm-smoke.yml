@@ -23,6 +23,7 @@ permissions:
 
 env:
   LLAMA_CPP_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  LLAMA_BUILD_PROFILE: full-tools-v1
 
 concurrency:
   group: ronin-llm-smoke-${{ github.ref }}
@@ -71,7 +72,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .runtime/llama.cpp
-          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
+          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ env.LLAMA_BUILD_PROFILE }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
+          restore-keys: |
+            ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
 
       - name: Fetch pinned llama.cpp only on cache miss
         run: |
@@ -99,14 +102,16 @@ jobs:
             -DLLAMA_BUILD_TESTS=OFF \
             -DLLAMA_BUILD_TOOLS=ON \
             -DLLAMA_BUILD_EXAMPLES=ON
-          cmake --build .runtime/llama.cpp/build --config Release --target llama-cli llama-bench -j 4
+          cmake --build .runtime/llama.cpp/build --config Release --target llama-cli llama-server llama-bench -j 4
           test -x .runtime/llama.cpp/build/bin/llama-cli
+          test -x .runtime/llama.cpp/build/bin/llama-server
           test -x .runtime/llama.cpp/build/bin/llama-bench
           .runtime/llama.cpp/build/bin/llama-cli --version 2>&1 | tee artifacts/llm-smoke/engine-version.txt
           .runtime/llama.cpp/build/bin/llama-cli --help 2>&1 | tee artifacts/llm-smoke/llama-cli-help.txt
           grep -q -- '-st' artifacts/llm-smoke/llama-cli-help.txt
           grep -q -- '--simple-io' artifacts/llm-smoke/llama-cli-help.txt
           grep -q -- '--no-display-prompt' artifacts/llm-smoke/llama-cli-help.txt
+          .runtime/llama.cpp/build/bin/llama-server --help >/dev/null
           .runtime/llama.cpp/build/bin/llama-bench --help >/dev/null
 
       - name: Save verified llama.cpp build cache
@@ -114,7 +119,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .runtime/llama.cpp
-          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
+          key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ env.LLAMA_BUILD_PROFILE }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
 
       - name: Run all pinned models serially on the same CPU runner
         env:
