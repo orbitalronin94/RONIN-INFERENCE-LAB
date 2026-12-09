@@ -70,7 +70,7 @@ void print_hidden_metrics(const char* path, std::uint32_t token_id,
               << " hidden_max_abs=" << max_abs
               << " hidden_mae=" << sum_abs / static_cast<double>(count)
               << " hidden_rmse=" << std::sqrt(sum_sq / static_cast<double>(count))
-              << '\\n';
+              << '\n';
 }
 }
 
