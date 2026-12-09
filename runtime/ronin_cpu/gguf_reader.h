@@ -43,10 +43,10 @@ struct File {
 };
 
 struct ReadOptions {
-    std::uint64_t max_tensors = 1'000'000;
-    std::uint64_t max_metadata_entries = 1'000'000;
+    std::uint64_t max_tensors = 100'000;
+    std::uint64_t max_metadata_entries = 100'000;
     std::uint64_t max_string_bytes = 1ULL << 20;
-    std::uint64_t max_array_elements = 1ULL << 26;
+    std::uint64_t max_array_elements = 1'000'000;
     std::uint32_t max_dimensions = 4;
     std::uint32_t max_alignment = 1U << 20;
 };
