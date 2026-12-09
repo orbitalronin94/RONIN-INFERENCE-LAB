@@ -107,7 +107,9 @@ jobs:
           cmake --build .runtime/llama.cpp/build --config Release --target llama-server llama-bench -j 4
           test -x .runtime/llama.cpp/build/bin/llama-server
           test -x .runtime/llama.cpp/build/bin/llama-bench
-          .runtime/llama.cpp/build/bin/llama-server --help > artifacts/two-engine/llama-server-help.txt 2>&1
+          .runtime/llama.cpp/build/bin/llama-server --help > artifacts/two-engine/llama-server-help.txt 2>&1 || true
+          grep -q -- "--ctx-size" artifacts/two-engine/llama-server-help.txt
+          grep -q -- "--parallel" artifacts/two-engine/llama-server-help.txt
 
       - name: Save llama.cpp build cache
         if: steps.llama-cache.outputs.cache-hit != 'true'
@@ -140,7 +142,9 @@ jobs:
           cmake --build .runtime/ik_llama.cpp/build --config Release --target llama-server llama-bench -j 4
           test -x .runtime/ik_llama.cpp/build/bin/llama-server
           test -x .runtime/ik_llama.cpp/build/bin/llama-bench
-          .runtime/ik_llama.cpp/build/bin/llama-server --help > artifacts/two-engine/ik-llama-server-help.txt 2>&1
+          .runtime/ik_llama.cpp/build/bin/llama-server --help > artifacts/two-engine/ik-llama-server-help.txt 2>&1 || true
+          grep -q -- "--ctx-size" artifacts/two-engine/ik-llama-server-help.txt
+          grep -q -- "--parallel" artifacts/two-engine/ik-llama-server-help.txt
 
       - name: Save ik_llama.cpp build cache
         if: steps.ik-cache.outputs.cache-hit != 'true'
@@ -168,6 +172,7 @@ jobs:
         run: |
           set -euo pipefail
           model="models/$MODEL_FILE"
+          failed=0
           declare -A servers=(
             [llama.cpp]="$GITHUB_WORKSPACE/.runtime/llama.cpp/build/bin"
             [ik_llama.cpp]="$GITHUB_WORKSPACE/.runtime/ik_llama.cpp/build/bin"
