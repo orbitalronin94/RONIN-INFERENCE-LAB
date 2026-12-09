@@ -92,6 +92,16 @@ def main():
     (out / "llama-bench.exit-code.txt").write_text(str(code) + "\n", encoding="utf-8")
     if code != 0:
         raise SystemExit(f"llama-bench failed ({code}); see raw artifact")
+    bench_rows = []
+    try:
+        start, end = bench_output.find("["), bench_output.rfind("]")
+        if start >= 0 and end > start:
+            bench_rows = json.loads(bench_output[start:end + 1])
+    except json.JSONDecodeError:
+        bench_rows = []
+    (out / "llama-bench.json").write_text(
+        json.dumps(bench_rows, indent=2) + "\n", encoding="utf-8"
+    )
     manifest["llama_bench_wall_seconds"] = bench_seconds
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
@@ -131,6 +141,14 @@ def main():
         "threads": args.threads,
         "prompt_count": len(outputs),
         "successful_prompts": sum(r["exit_code"] == 0 for r in outputs),
+        "llama_bench": [
+            {
+                "test": r.get("test"), "threads": r.get("n_threads"),
+                "prompt_tokens": r.get("n_prompt"), "generation_tokens": r.get("n_gen"),
+                "tokens_per_second": r.get("avg_ts"), "stddev_tokens_per_second": r.get("stddev_ts")
+            }
+            for r in bench_rows
+        ],
         "mean_prefill_tokens_per_second": (
             sum(r["prefill_tokens_per_second"] for r in outputs if r["prefill_tokens_per_second"] is not None)
             / max(1, sum(r["prefill_tokens_per_second"] is not None for r in outputs))
