@@ -356,3 +356,24 @@ Run [48362859724](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/
 Percentages are latency relative to GGML x86; positive means slower. This independent sample confirms the v6 broadcast ablation loses to v5 on all three CPUs (about 6.4–13.2% slower), including Intel. Reject v6. The v5 scale-shuffle path is still the best Ronin candidate in this sample, but remains 2.1–6.8% slower than GGML x86. v3 is also behind. The two-row shared-Q8 negative control remains substantially slower (13.1–13.2 ns/block).
 
 This closes the current F16C-vs-shuffle question: retain v5 as an experimental candidate; do not promote v6 or claim a RoninCPU win. The benchmark remains synthetic and does not establish model-level throughput or tokens/s.
+
+
+### Pre-unpacked Q4_K scale metadata: first cross-vendor win over GGML x86 (2026-12-09)
+
+Commit `1becbf6f34358749c926e2d7f83239c22788e7a3fea5922a7ddca417afc36bcd` adds an experimental prepared-block representation. At model/weight preparation time, it expands the packed Q4_K scale/min metadata once per block; the hot row kernel then loads the prepared 16 bytes instead of re-running the packed 6-bit scale/min extraction. The Q4 payload remains unchanged. This adds 4 bytes per 144-byte source block (+2.78% weight storage); for the synthetic 4096×4096 matrix, 9,437,184 bytes becomes 9,699,328 bytes.
+
+Actions run **48363720323** completed on three independent 4-vCPU GitHub runners, using 31 timed repetitions and an interleaved comparison against pinned llama.cpp commit `756aea708a097e27c1aa437c4f1a2059c592ab8a`. All candidates passed exact output parity against the generic GGML oracle and returned checksum `-7200220.217`.
+
+| Runner CPU | GGML x86 median | Ronin v5 | Ronin v7 prepared | v7 latency improvement |
+|---|---:|---:|---:|---:|
+| AMD EPYC 7763 | 0.5319 ms | 0.5577 ms | **0.4729 ms** | **11.1%** |
+| AMD EPYC 9V74 | 0.4124 ms | 0.4525 ms | **0.3838 ms** | **6.9%** |
+| Intel Xeon 6975P-C | 0.4838 ms | 0.5055 ms | **0.4635 ms** | **4.2%** |
+
+The prepared path is the first Ronin full-row candidate in this tournament to beat the pinned GGML x86 projection on all three tested CPU instances. The v5 path remains behind GGML on all three. v6 and the two-row path remain rejected. The result is promising, but it is a three-runner synthetic projection result, not a claim that RoninCPU is faster on all x86 CPUs or that full-model inference has improved.
+
+Preparation took 3.81–4.77 ms per 4096×4096 matrix. Based on the measured per-call savings versus GGML x86, the one-time preparation cost amortizes after approximately **81–188 repeated projections** of that same matrix (host-dependent). This is only a derived microbenchmark break-even: a real runtime must include model-load time, transformed-weight cache hits/misses, aggregate memory overhead and the number of times each matrix is reused. Keep the prepared layout experimental until those costs are measured in the loader and complete model path.
+
+The workflow also emitted a no-inline assembly diagnostic for the preparation and v7 functions. It confirms the prepared kernel loads the expanded scale/min bytes and retains the F16C/scale-shuffle arithmetic; the diagnostic build intentionally disables inlining and is not the assembly used for timed measurements.
+
+**Next gate:** add a real-GGUF layer benchmark that prepares representative Q4_K tensors once, runs repeated decode-like GEMVs, and reports cold pack, warm-cache reuse, peak RSS and exact output parity against pinned GGML. Then integrate only if the end-to-end break-even is positive at realistic token counts. No tokens/s or TTFT claim is made here.
