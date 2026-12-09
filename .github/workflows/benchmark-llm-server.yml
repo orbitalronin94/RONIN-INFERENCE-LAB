@@ -33,6 +33,8 @@ permissions:
 
 env:
   LLAMA_CPP_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  MODEL_FILTER: ${{ github.event_name == 'pull_request' && 'qwen3.5-4b-instruct' || (github.event_name == 'push' && 'qwen3.5-4b-instruct') || github.event.inputs.model || 'all' }}
+  MODEL_CACHE_REVISION: 8d43d97
 
 concurrency:
   group: ronin-full-model-server-${{ github.ref }}
@@ -51,10 +53,21 @@ jobs:
           curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/source.tar.gz"
           tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
 
-      - name: Install build dependencies
+      - name: Install build dependencies only when missing
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build git
+          missing=0
+          for tool in c++ cmake ninja git; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "Missing runner tool: $tool"
+              missing=1
+            fi
+          done
+          if [[ "$missing" == 1 ]]; then
+            sudo apt-get update
+            sudo apt-get install -y build-essential cmake ninja-build git
+          else
+            echo "Runner image already contains the pinned build toolchain."
+          fi
 
       - uses: actions/setup-python@v5
         with:
@@ -122,10 +135,16 @@ jobs:
         with:
           path: .runtime/llama.cpp
           key: ${{ runner.os }}-ronin-llama-${{ env.LLAMA_CPP_COMMIT }}-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}
+      - name: Restore pinned Qwen3.5 GGUF cache
+        id: model-cache
+        if: env.MODEL_FILTER == 'qwen3.5-4b-instruct'
+        uses: actions/cache/restore@v4
+        with:
+          path: models
+          key: ${{ runner.os }}-ronin-model-qwen3.5-4b-instruct-${{ env.MODEL_CACHE_REVISION }}
       - name: Run each complete model on the same host, loading it once
         env:
           RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
-          MODEL_FILTER: ${{ github.event_name == 'pull_request' && 'qwen3.5-4b-instruct' || (github.event_name == 'push' && 'qwen3.5-4b-instruct') || github.event.inputs.model || 'all' }}
           RONIN_ENGINE_COMMIT: ${{ env.LLAMA_CPP_COMMIT }}
         shell: bash
         run: |
