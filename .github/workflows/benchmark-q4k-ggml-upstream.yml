@@ -1,6 +1,8 @@
 name: RoninCPU vs pinned upstream GGML Q4_K projection
 
 on:
+  push:
+    branches: [tournament/upstream-q4k-vnni-once]
   workflow_dispatch:
 
 permissions:
