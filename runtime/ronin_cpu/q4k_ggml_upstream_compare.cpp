@@ -125,14 +125,30 @@ std::vector<float> run_ronin_block_major_shared4(const Projection& p) {
     return out;
 }
 
-bool same(const std::vector<float>& a, const std::vector<float>& b) {
-    if (a.size() != b.size()) return false;
-    for (std::size_t i = 0; i < a.size(); ++i) {
-        const float tolerance = 5e-3f * std::max(1.0f, std::fabs(a[i]));
-        if (!std::isfinite(a[i]) || !std::isfinite(b[i]) ||
-            std::fabs(a[i] - b[i]) > tolerance) return false;
+bool same(const char* label, const std::vector<float>& a, const std::vector<float>& b) {
+    if (a.size() != b.size()) {
+        std::cerr << label << ": output size mismatch " << a.size() << " vs " << b.size() << '\\n';
+        return false;
     }
-    return true;
+    double max_abs = 0.0;
+    double max_rel = 0.0;
+    std::size_t first_bad = a.size();
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const double diff = std::fabs(static_cast<double>(a[i]) - b[i]);
+        const double scale = std::max(1.0, std::fabs(static_cast<double>(a[i])));
+        max_abs = std::max(max_abs, diff);
+        max_rel = std::max(max_rel, diff / scale);
+        const double tolerance = 5e-3 * scale;
+        if ((!std::isfinite(a[i]) || !std::isfinite(b[i]) || diff > tolerance) &&
+            first_bad == a.size()) first_bad = i;
+    }
+    std::cerr << label << ": max_abs=" << max_abs << " max_rel=" << max_rel;
+    if (first_bad != a.size()) {
+        std::cerr << " first_bad_row=" << first_bad
+                  << " ggml=" << a[first_bad] << " ronin=" << b[first_bad];
+    }
+    std::cerr << '\\n';
+    return first_bad == a.size();
 }
 
 template <typename Fn>
