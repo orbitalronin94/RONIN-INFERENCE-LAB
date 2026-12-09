@@ -45,7 +45,7 @@ bool causal_depthwise_conv1d_step_f32(
     const std::size_t history_width = kernel_size - 1;
     for (std::size_t channel = 0; channel < channels; ++channel) {
         const float* w = weights + channel * kernel_size;
-        const float* h = history_width ? history + channel * history_width : nullptr;
+        float* h = history_width ? history + channel * history_width : nullptr;
         float sum = 0.0f;
         for (std::size_t tap = 0; tap < kernel_size; ++tap) {
             const float sample = tap < history_width ? h[tap] : input[channel];
