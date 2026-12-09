@@ -324,3 +324,20 @@ Percentages are Ronin latency relative to GGML x86; positive means slower. This 
 The result supports keeping v5 as the leading AMD candidate for further profiling, but not claiming that RoninCPU beats GGML. The CPU-vendor selector still needs a similarly interleaved Intel validation before any vendor-specific dispatch policy can be considered. Next work should profile instruction mix, scale unpack, integer dot accumulation and register pressure on the strongest single-row path.
 
 This remains a synthetic projection microbenchmark (4096 rows × 4096 K, Q4_K × Q8_K), not a full model layer or end-to-end inference measurement. No tokens/s or TTFT improvement is claimed.
+
+
+### F16C conversion vs scale-shuffle ablation (2026-12-09)
+
+Run [48362430068](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48362430068) compiled and passed on three AMD runners (two EPYC 9V45 replicas and one EPYC 7763), using 31 timed repetitions and three warmup rounds with a five-way rotated interleaved comparison. The new v6 candidate isolates hardware F16C conversion while broadcasting each unpacked Q4_K scale, instead of using v5's byte-shuffle scale replication. All five candidates passed exact output parity against the pinned GGML generic oracle and returned checksum `-7200220.217`.
+
+| Runner | GGML x86 | v3 FP16 table | v5 F16C + scale shuffle | v6 F16C + scale broadcast |
+|---|---:|---:|---:|---:|
+| AMD EPYC 9V45 replica A | 4.9857 ns/block | 5.2928 (+6.2%) | **5.0867 (+2.0%)** | 5.3128 (+6.6%) |
+| AMD EPYC 9V45 replica B | 4.5879 ns/block | 5.0457 (+10.0%) | **4.8793 (+6.4%)** | 5.2429 (+14.3%) |
+| AMD EPYC 7763 | 8.5087 ns/block | 9.2621 (+8.9%) | **8.6058 (+1.1%)** | 9.4129 (+10.6%) |
+
+Percentages are Ronin latency relative to GGML x86; positive means slower. v6 is 4.4–9.4% slower than v5 on all three runners. The scale-shuffle path is therefore worth retaining over the simpler broadcast ablation; **reject v6 as a performance candidate**. v5 remains the strongest Ronin candidate in this AMD sample, but it still trails GGML x86 by 1.1–6.4%. This run does not include Intel, so no Intel dispatch conclusion follows from it.
+
+The five-way comparison also repeats the two-row shared-Q8 result as a negative control: it is 10.6–15.8 ns/block here, far behind both GGML and the single-row candidates. Do not select it.
+
+This is still a synthetic Q4_K × Q8_K projection microbenchmark, not a real model layer or end-to-end inference. No tokens/s or TTFT gain is claimed.
