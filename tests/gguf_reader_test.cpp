@@ -102,7 +102,7 @@ int main() {
     assert(tensor_view->bytes == 144);
     assert(tensor_view->ggml_type == 12);
     assert(tensor_view->data == mapping.data() + parsed->data_offset);
-    assert(tensor_view->dimensions && tensor_view->dimensions->at(0) == 256);
+    assert(tensor_view->dimensions.at(0) == 256);
     MappedFile moved_mapping = std::move(mapping);
     assert(mapping.data() == nullptr && moved_mapping.data() != nullptr);
 
