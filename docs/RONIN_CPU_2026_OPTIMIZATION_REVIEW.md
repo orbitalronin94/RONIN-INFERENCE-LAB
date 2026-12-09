@@ -81,12 +81,12 @@ This tests data reuse rather than merely widening SIMD. The subsequent three-rep
 
 ## Next experiments, ordered by expected leverage
 
-1. Complete repeated A/B measurements for 1-, 2- and 4-accumulator Q4_K AVX2 candidates. Capture CPU model, compiler, flags, median/p90 and checksums.
-2. Add a multi-row GEMV benchmark (1, 4 and 8 output rows) so quant scale/min decode and activation reads can be amortized across rows.
-3. Add working-set modes: L1/L2-resident, LLC-resident and streaming beyond LLC. Include randomized traversal to avoid accidentally measuring a tiny hot set.
-4. Add explicit prefetch-distance experiments only after profiling cache misses; retain a no-prefetch baseline.
-5. Compare against the pinned llama.cpp implementation on the same runner, same model, same threads and same prompts.
-6. Extend the canonical GGML oracle with sanitizer coverage and explicit extreme-scale/edge-case fixtures.
+1. Build a full 4096×4096 Q4_K projection benchmark with explicit row-tile sizes and working sets; distinguish true matrix tiling from repeatedly calling the four-row primitive.
+2. Prototype a Q4_K prepacked/interleaved weight layout and measure pack time, extra resident bytes, load time and steady-state GEMV separately. Keep AVX2 and VNNI layouts separate if one common representation is not optimal.
+3. Repeat shape/CPU A/B measurements with stable per-CPU medians and p90; the latest matrix shows that shared-activation wins are not universal across EPYC 7763 and Xeon 8573C.
+4. Keep prefetch optional and disabled by default until it beats the best no-prefetch kernel on repeated large-working-set measurements across multiple CPU families.
+5. Compare the selected kernel against pinned llama.cpp on the same runner, model, threads and prompts.
+6. Finish sanitizer/edge-case validation and test the selector's scalar/AVX2/VNNI fallback order on hosts without those features where available.
 7. Integrate the experimental operator into a minimal GGUF execution path and require logits/token parity before any end-to-end claim.
 
 ## Promotion gates
@@ -139,3 +139,17 @@ Cache classification depends on the CPU: 64 MiB fits inside the 480 MiB L3 of th
 
 
 Implementation detail: the 16- and 64-row cases are not dedicated 16/64-row kernels; they repeatedly invoke the existing four-row shared-activation kernel over larger output-row groups. The measured gain therefore supports evaluating batched use of the 4-row primitive, not claiming a separate 16/64-row implementation.
+
+### Prefetch and runner-portability matrix (2026-12-09)
+
+Commit `39a3d05e75cf8b4c9e0cf132624d5908137e0a17cc7bb7d8acb21afd4bc56208` added a no-prefetch control and manual prefetch distances of 2, 8 and 32 Q4_K blocks. Run **48331793640** completed successfully on three 4-vCPU GitHub-hosted runners: two Intel Xeon Platinum 8573C hosts (260 MiB L3) and one AMD EPYC 7763 host (32 MiB L3). It covers 4/16/64 output rows and 16 KiB, 256 KiB, 8 MiB, 64 MiB and 512 MiB working sets. Each measured cell uses a warmup and three timed samples; the median is reported. Scalar, individual AVX2, shared-activation AVX2 and all three prefetch variants passed scalar parity with matching checksums.
+
+**Decision: do not enable manual prefetch by default.** The EPYC 7763 replica showed no-prefetch shared-activation as the fastest of the shared variants in every 64 MiB and 512 MiB case; all three prefetch distances were slower there. The two Xeon 8573C replicas showed occasional small wins for a prefetch distance over the shared no-prefetch path, but the winning distance changed with row count and working set. At 512 MiB, the shared-activation path itself remained slower than individual row calls on all three replicas, even when prefetch reduced some of that regression. Thus prefetch did not establish a portable win over the best non-prefetch baseline.
+
+The broader shared-activation result also changes with host: the EPYC 7763 replica regressed against individual AVX2 calls in all 15 row/working-set combinations (including a large 16-row 64 MiB regression); the Xeon 8573C replicas were mixed and more favorable in L1/L2 cases. This is a material portability warning, not a reason to discard the primitive: keep it experimental and select by measured shape/CPU only after repeated validation. The 3-replica run is evidence of CPU-SKU sensitivity, not a model-level result.
+
+Raw per-replica CSVs are attached to Actions run [48331793640](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48331793640). The runner labels and CPU cache topology are captured alongside each CSV.
+
+### Per-kernel CPU dispatch selector (2026-12-09)
+
+Commit `a01afd0db242b8d2e5c0b41ef125463fb65180d139f768ca32f1be886ffe2d9f` adds a testable selector for the Q4_K × Q8_K block-dot prototype: AVX-512 VNNI when all required features are detected, otherwise AVX2, otherwise scalar. The selector is separate from CPUID detection so fallback ordering can be unit-tested without executing unsupported instructions. This is deliberately **per-kernel dispatch**, not a claim that the not-yet-built full runtime already dispatches every operator. The follow-up validation adds explicit selector tests, deterministic zero/subnormal/max-finite/scale-extreme fixtures, and an ASan/UBSan run. Promotion depends on that workflow passing.
