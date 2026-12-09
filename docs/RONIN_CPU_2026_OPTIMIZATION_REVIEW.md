@@ -274,20 +274,20 @@ The current Q4_K × Q8_K block dot already avoids a temporary FP32/INT8 weight m
 
 The first direct upstream comparison exposed a large gap: on a 4096×4096 Q4_K × Q8_K projection, the original RoninCPU block-dot row path was about 2.2–2.9× slower than the pinned GGML AVX2 kernel. The upstream implementation keeps SIMD accumulators live across the full K row and reduces only once; RoninCPU initially reduced after every 256-value block.
 
-The fused full-row AVX2 path plus a fast FP16 conversion closed most of that gap. The latest three-runner comparison (Actions **48357647436**, 11 timed repetitions per variant, identical quantized inputs, pinned llama.cpp commit `756aea708a097e27c1aa437c4f1a2059c592ab8a`) compared the table-based v3 kernel, a hardware-F16C variant, a vectorized scale-shuffle variant, and the VNNI candidate:
+The fused full-row AVX2 path plus a fast FP16 conversion closed most of that gap. The latest A/B (Actions **48359569709**) used **31 timed repetitions** per variant, identical quantized inputs, and pinned llama.cpp commit `756aea708a097e27c1aa437c4f1a2059c592ab8a`:
 
-| Runner | GGML x86 | RoninCPU v3 FP16 table | v3 vs GGML | F16C v4 | Scale-shuffle v5 |
+| Runner | GGML x86 | RoninCPU v3 FP16 table | v3 vs GGML | RoninCPU v5 scale-shuffle | v5 vs GGML |
 |---|---:|---:|---:|---:|---:|
-| AMD EPYC 9V45, replica A | 0.2900 ms | 0.3302 ms | 13.9% slower | 0.3352 ms | **0.3238 ms** |
-| Intel Xeon 6975P-C | 0.4809 ms | **0.4754 ms** | 1.1% faster* | 0.5109 ms | 0.5150 ms |
-| AMD EPYC 9V45, replica B | 0.2945 ms | 0.3216 ms | 9.2% slower | 0.3329 ms | **0.3132 ms** |
+| AMD EPYC 9V74, replica A | 0.4155 ms | 0.4906 ms | 18.1% slower | **0.4494 ms** | 8.2% slower |
+| AMD EPYC 9V74, replica B | 0.5175 ms | 0.6252 ms | 20.8% slower | **0.5501 ms** | 6.3% slower |
+| Intel Xeon 6975P-C | 0.4838 ms | **0.4748 ms** | 1.9% faster* | 0.4999 ms | 3.3% slower |
 
-`*` The 1.1% Intel difference is within the range where additional repetitions and another host are needed; it is not a general victory claim.
+`*` The 1.9% Intel margin is small and comes from one runner; it is not a general victory claim.
 
-All candidates passed parity against GGML's generic Q4_K arithmetic oracle and produced matching checksums. The F16C-only v4 path did not beat the table-based v3 path. The scale-shuffle v5 variant improved the EPYC results by about 2–3% relative to v3, but regressed by about 8% relative to v3 on the Intel runner. This is a CPU-dependent trade-off, not a universal replacement.
+All candidates passed parity against GGML's generic Q4_K arithmetic oracle and produced matching checksums. The result is now clearly CPU-dependent: the scale-shuffle v5 path is about 8–12% faster than v3 on the two AMD replicas, while v3 is about 5% faster than v5 on Intel. A CPU-vendor-selected fused-row candidate (AMD → v5, otherwise v3) has been added to the experimental harness and is awaiting a fresh three-runner validation (Actions **48360084796**). This is a prototype policy, not yet runtime dispatch for a complete model.
 
-The full-row AVX-512 VNNI candidate was much slower than GGML on all three runners (about 2.1–2.2× slower) and also lost to RoninCPU's AVX2 full-row path. The separate VNNI block-dot A/B (Actions **48356466194**) likewise failed to close the gap. For Q4_K, the tested AVX2 full-row implementation is currently the best RoninCPU candidate; do not dispatch to VNNI merely because the ISA is available. The experimental selector has therefore been changed to prefer AVX2 when present, retaining VNNI only as a fallback experiment.
+The tested full-row AVX-512 VNNI candidate was about 2.3–2.4× slower than GGML where available, and lost badly to the AVX2 full-row candidates. The separate VNNI block-dot A/B (Actions **48356466194**) showed the same direction. The experimental Q4_K selector now prefers AVX2 when present; VNNI remains a fallback experiment rather than a default chosen by ISA width.
 
-A full-K four-row kernel that reuses each Q8_K activation load across four output rows has now been added to the experimental branch. Its correctness and performance comparison against the same pinned GGML implementation is pending (Actions **48358673902**). It is the next candidate with a plausible structural advantage over the one-row upstream dot product.
+A full-K four-row kernel that attempted to share Q8_K activation loads across four output rows was also tested (Actions **48358918053**). It was 18–33% slower than the best one-row fused path on the three runners, so it has been removed from the candidate code. Sharing activation loads is not sufficient if register pressure and per-row accumulation costs outweigh the saved loads.
 
 These are synthetic projection/kernel measurements, not model-level or tokens/s results. The fused-row work remains an experimental branch/PR, not a production operator. The promotion gate remains: real GGUF layer tensors, output parity, repeatable same-host measurements, and ultimately full-model prefill/decode/TTFT against llama.cpp.
