@@ -1,0 +1,97 @@
+name: CPU LLM smoke benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      threads:
+        description: CPU threads for the inference smoke
+        required: true
+        default: "4"
+        type: choice
+        options: ["1", "2", "4"]
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/benchmark-llm-smoke.yml"
+      - "scripts/run_llm_smoke.py"
+      - "benchmarks/text-holdout-50.jsonl"
+      - "configs/llm-smoke.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-llm-smoke-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cpu-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout branch ref (not synthetic event SHA)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build curl
+
+      - name: Record runner hardware
+        run: |
+          mkdir -p artifacts/llm-smoke
+          bash scripts/collect_system_info.sh | tee artifacts/llm-smoke/system-info.txt
+          lscpu | tee artifacts/llm-smoke/lscpu.txt
+          free -h | tee artifacts/llm-smoke/memory.txt
+
+      - name: Build pinned llama.cpp CPU runtime
+        run: |
+          git clone https://github.com/ggml-org/llama.cpp.git .runtime/llama.cpp
+          git -C .runtime/llama.cpp checkout ad10e73
+          cmake -S .runtime/llama.cpp -B .runtime/llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=ON \
+            -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=ON
+          cmake --build .runtime/llama.cpp/build --config Release --target llama-cli llama-bench -j 4
+          .runtime/llama.cpp/build/bin/llama-cli --version | tee artifacts/llm-smoke/engine-version.txt
+
+      - name: Download and verify pinned Qwen2.5 0.5B Q4_K_M
+        run: |
+          mkdir -p models
+          curl --fail --location --retry 4 --retry-delay 2 \
+            "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/21ef230/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf" \
+            --output models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf
+          echo "6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653  models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf" | sha256sum --check
+
+      - name: Run throughput and holdout smoke
+        env:
+          RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
+        run: |
+          python scripts/run_llm_smoke.py \
+            --model models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf \
+            --llama-cli .runtime/llama.cpp/build/bin/llama-cli \
+            --llama-bench .runtime/llama.cpp/build/bin/llama-bench \
+            --holdout benchmarks/text-holdout-50.jsonl \
+            --threads "$RONIN_THREADS" \
+            --max-items 5 \
+            --max-new-tokens 96 \
+            --output artifacts/llm-smoke
+
+      - name: Upload benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-llm-smoke-${{ github.run_id }}
+          path: artifacts/llm-smoke/
+          if-no-files-found: warn
+          retention-days: 30
