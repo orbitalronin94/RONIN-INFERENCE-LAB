@@ -198,6 +198,16 @@ std::vector<float> run_ronin_avx2_fused_row_v5_shuffle(const Projection& p) {
     return out;
 }
 
+std::vector<float> run_ronin_avx2_fused_row_v6_f16c_broadcast(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int row = 0; row < kRows; ++row) {
+        out[row] = dot_q4k_q8k_avx2_row_v6_f16c_broadcast(
+            p.row_major.data() + static_cast<std::size_t>(row) * kBlocks,
+            p.activations.data(), kBlocks);
+    }
+    return out;
+}
+
 std::vector<float> run_ronin_avx2_fused_2row_shared_q8(const Projection& p) {
     std::vector<float> out(kRows, 0.0f);
     for (int row = 0; row < kRows; row += 2) {
@@ -305,14 +315,14 @@ void measure(const char* name, double pack_ms, Fn fn) {
               << ',' << (p90_ms * 1e6 / output_blocks)
               << ',' << std::setprecision(3) << checksum << '\n';
 }
-template <typename Run>
-void measure_interleaved_q4k(const std::array<const char*, 4>& names,
+template <std::size_t N, typename Run>
+void measure_interleaved_q4k(const std::array<const char*, N>& names,
                              double pack_ms, Run run_variant) {
-    std::array<std::array<double, kRepetitions>, 4> samples{};
-    std::array<double, 4> checksums{};
+    std::array<std::array<double, kRepetitions>, N> samples{};
+    std::array<double, N> checksums{};
     // Three warmup rounds, also rotated, before collecting timed samples.
     for (int warmup = 0; warmup < 3; ++warmup) {
-        for (int offset = 0; offset < 4; ++offset) {
+        for (int offset = 0; offset < static_cast<int>(N); ++offset) {
             const int variant = (warmup + offset) % 4;
             (void) run_variant(variant);
         }
@@ -330,7 +340,7 @@ void measure_interleaved_q4k(const std::array<const char*, 4>& names,
             checksums[variant] = std::accumulate(output.begin(), output.end(), 0.0);
         }
     }
-    for (int variant = 0; variant < 4; ++variant) {
+    for (int variant = 0; variant < static_cast<int>(N); ++variant) {
         auto sorted = samples[variant];
         std::sort(sorted.begin(), sorted.end());
         const double median_ms = sorted[kRepetitions / 2];
@@ -385,7 +395,11 @@ int main() {
     const auto ronin_fused_row_v3 = run_ronin_avx2_fused_row_v3_table(p);
     const auto ronin_fused_2row = run_ronin_avx2_fused_2row_shared_q8(p);
     std::vector<float> ronin_fused_row_v5;
-    if (has_f16c) ronin_fused_row_v5 = run_ronin_avx2_fused_row_v5_shuffle(p);
+    std::vector<float> ronin_fused_row_v6;
+    if (has_f16c) {
+        ronin_fused_row_v5 = run_ronin_avx2_fused_row_v5_shuffle(p);
+        ronin_fused_row_v6 = run_ronin_avx2_fused_row_v6_f16c_broadcast(p);
+    }
     std::vector<float> ronin_vnni;
     if (has_vnni) ronin_vnni = run_ronin_vnni_fused_row_major(p);
     const auto ronin_block = run_ronin_block_major_individual(p);
@@ -398,12 +412,13 @@ int main() {
     const bool fused_row_v3_ok = same("Ronin AVX2 FP16-table full-row vs GGML generic", ggml_generic, ronin_fused_row_v3);
     const bool fused_2row_ok = same("Ronin AVX2 full-K two-row shared-Q8 vs GGML generic", ggml_generic, ronin_fused_2row);
     const bool fused_row_v5_ok = !has_f16c || same("Ronin AVX2 F16C+scale-shuffle full-row vs GGML generic", ggml_generic, ronin_fused_row_v5);
+    const bool fused_row_v6_ok = !has_f16c || same("Ronin AVX2 F16C+broadcast-scale full-row vs GGML generic", ggml_generic, ronin_fused_row_v6);
     const auto& ronin_vendor_selected = prefer_v5 ? ronin_fused_row_v5 : ronin_fused_row_v3;
     const bool vendor_selected_ok = same("Ronin AVX2 vendor-selected full-row vs GGML generic", ggml_generic, ronin_vendor_selected);
     const bool vnni_ok = !has_vnni || same("Ronin AVX-512 VNNI full-row vs GGML generic", ggml_generic, ronin_vnni);
     const bool block_ok = same("Ronin AVX2 block vs GGML generic", ggml_generic, ronin_block);
     const bool shared_ok = same("Ronin AVX2 shared4 vs GGML generic", ggml_generic, ronin_shared);
-    if (!x86_ok || !scalar_ok || !row_ok || !fused_row_ok || !fused_row_v2_ok || !fused_row_v3_ok || !fused_2row_ok || !fused_row_v5_ok || !vendor_selected_ok || !vnni_ok || !block_ok || !shared_ok) {
+    if (!x86_ok || !scalar_ok || !row_ok || !fused_row_ok || !fused_row_v2_ok || !fused_row_v3_ok || !fused_2row_ok || !fused_row_v5_ok || !fused_row_v6_ok || !vendor_selected_ok || !vnni_ok || !block_ok || !shared_ok) {
         std::cerr << "upstream GGML / RoninCPU projection parity failed\n";
         return 2;
     }
@@ -416,21 +431,37 @@ int main() {
     measure("llama_cpp_pinned_ggml_generic", 0.0, [&] { return run_ggml_generic(p); });
     measure("llama_cpp_pinned_ggml_x86", 0.0, [&] { return run_ggml_upstream(p); });
     std::cout << "interleaved_variant,pack_ms,median_ms,p90_ms,median_ns_per_output_block,p90_ns_per_output_block,checksum\n";
-    measure_interleaved_q4k(
-        {"ggml_x86", "ronin_v3_fp16_table", "ronin_v5_scale_shuffle", "ronin_2row_shared_q8"}, 0.0,
-        [&](int variant) -> std::vector<float> {
-            if (variant == 0) return run_ggml_upstream(p);
-            if (variant == 1) return run_ronin_avx2_fused_row_v3_table(p);
-            if (variant == 2) return run_ronin_avx2_fused_row_v5_shuffle(p);
-            return run_ronin_avx2_fused_2row_shared_q8(p);
-        });
+    if (has_f16c) {
+        measure_interleaved_q4k(
+            {"ggml_x86", "ronin_v3_fp16_table", "ronin_v5_scale_shuffle",
+             "ronin_v6_f16c_broadcast", "ronin_2row_shared_q8"}, 0.0,
+            [&](int variant) -> std::vector<float> {
+                if (variant == 0) return run_ggml_upstream(p);
+                if (variant == 1) return run_ronin_avx2_fused_row_v3_table(p);
+                if (variant == 2) return run_ronin_avx2_fused_row_v5_shuffle(p);
+                if (variant == 3) return run_ronin_avx2_fused_row_v6_f16c_broadcast(p);
+                return run_ronin_avx2_fused_2row_shared_q8(p);
+            });
+    } else {
+        measure_interleaved_q4k(
+            {"ggml_x86", "ronin_v3_fp16_table", "ronin_v5_scale_shuffle",
+             "ronin_2row_shared_q8"}, 0.0,
+            [&](int variant) -> std::vector<float> {
+                if (variant == 0) return run_ggml_upstream(p);
+                if (variant == 1) return run_ronin_avx2_fused_row_v3_table(p);
+                if (variant == 2) return run_ronin_avx2_fused_row_v5_shuffle(p);
+                return run_ronin_avx2_fused_2row_shared_q8(p);
+            });
+    }
     measure("ronincpu_avx2_row_major_block_dot", 0.0, [&] { return run_ronin_row_major(p); });
     measure("ronincpu_avx2_row_major_fused_full_row_v1", 0.0, [&] { return run_ronin_avx2_fused_row_major(p); });
     measure("ronincpu_avx2_row_major_fused_full_row_v2", 0.0, [&] { return run_ronin_avx2_fused_row_v2(p); });
     measure("ronincpu_avx2_row_major_fused_full_row_v3_fp16_table", 0.0, [&] { return run_ronin_avx2_fused_row_v3_table(p); });
     measure("ronincpu_avx2_row_major_fused_2row_full_k_shared_q8", 0.0, [&] { return run_ronin_avx2_fused_2row_shared_q8(p); });
-    if (has_f16c)
+    if (has_f16c) {
         measure("ronincpu_avx2_row_major_fused_full_row_v5_f16c_scale_shuffle", 0.0, [&] { return run_ronin_avx2_fused_row_v5_shuffle(p); });
+        measure("ronincpu_avx2_row_major_fused_full_row_v6_f16c_broadcast", 0.0, [&] { return run_ronin_avx2_fused_row_v6_f16c_broadcast(p); });
+    }
     measure("ronincpu_avx2_vendor_selected_fused_full_row", 0.0, [&] {
         return prefer_v5 ? run_ronin_avx2_fused_row_v5_shuffle(p)
                          : run_ronin_avx2_fused_row_v3_table(p);
