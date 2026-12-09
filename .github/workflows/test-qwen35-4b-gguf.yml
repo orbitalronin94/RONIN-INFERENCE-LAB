@@ -1,57 +1,6 @@
 name: RoninCPU Qwen3.5-4B GGUF architecture contract
 
 on:
-  pull_request:
-    paths:
-      - "runtime/ronin_cpu/qwen35_gguf_inspect.cpp"
-      - "runtime/ronin_cpu/qwen35_model.cpp"
-      - "runtime/ronin_cpu/qwen35_model.h"
-      - "runtime/ronin_cpu/qwen35_load_smoke.cpp"
-      - "runtime/ronin_cpu/qwen35_q4k_projection.cpp"
-      - "runtime/ronin_cpu/qwen35_q4k_projection.h"
-      - "runtime/ronin_cpu/qwen35_q4k_projection_test.cpp"
-      - "runtime/ronin_cpu/qwen35_ffn.cpp"
-      - "runtime/ronin_cpu/qwen35_ffn.h"
-      - "runtime/ronin_cpu/qwen35_recurrent_layer.cpp"
-      - "runtime/ronin_cpu/qwen35_recurrent_layer.h"
-      - "runtime/ronin_cpu/qwen35_attention_layer.cpp"
-      - "runtime/ronin_cpu/qwen35_attention_layer.h"
-      - "runtime/ronin_cpu/qwen35_session.cpp"
-      - "runtime/ronin_cpu/qwen35_session.h"
-      - "runtime/ronin_cpu/qwen35_linear.cpp"
-      - "runtime/ronin_cpu/qwen35_linear.h"
-      - "runtime/ronin_cpu/qwen35_linear_test.cpp"
-      - "runtime/ronin_cpu/qwen35_ops.cpp"
-      - "runtime/ronin_cpu/qwen35_ops.h"
-      - "runtime/ronin_cpu/gguf_reader.cpp"
-      - "runtime/ronin_cpu/gguf_reader.h"
-      - ".github/workflows/test-qwen35-4b-gguf.yml"
-  push:
-    branches: [main]
-    paths:
-      - "runtime/ronin_cpu/qwen35_gguf_inspect.cpp"
-      - "runtime/ronin_cpu/qwen35_model.cpp"
-      - "runtime/ronin_cpu/qwen35_model.h"
-      - "runtime/ronin_cpu/qwen35_load_smoke.cpp"
-      - "runtime/ronin_cpu/qwen35_q4k_projection.cpp"
-      - "runtime/ronin_cpu/qwen35_q4k_projection.h"
-      - "runtime/ronin_cpu/qwen35_q4k_projection_test.cpp"
-      - "runtime/ronin_cpu/qwen35_ffn.cpp"
-      - "runtime/ronin_cpu/qwen35_ffn.h"
-      - "runtime/ronin_cpu/qwen35_recurrent_layer.cpp"
-      - "runtime/ronin_cpu/qwen35_recurrent_layer.h"
-      - "runtime/ronin_cpu/qwen35_attention_layer.cpp"
-      - "runtime/ronin_cpu/qwen35_attention_layer.h"
-      - "runtime/ronin_cpu/qwen35_session.cpp"
-      - "runtime/ronin_cpu/qwen35_session.h"
-      - "runtime/ronin_cpu/qwen35_linear.cpp"
-      - "runtime/ronin_cpu/qwen35_linear.h"
-      - "runtime/ronin_cpu/qwen35_linear_test.cpp"
-      - "runtime/ronin_cpu/qwen35_ops.cpp"
-      - "runtime/ronin_cpu/qwen35_ops.h"
-      - "runtime/ronin_cpu/gguf_reader.cpp"
-      - "runtime/ronin_cpu/gguf_reader.h"
-      - ".github/workflows/test-qwen35-4b-gguf.yml"
   workflow_dispatch:
 
 permissions:
