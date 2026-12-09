@@ -68,5 +68,6 @@ jobs:
           name: ronincpu-gguf-pack-${{ matrix.replica }}
           path: |
             artifacts/
+            source/artifacts/
           if-no-files-found: error
           retention-days: 30
