@@ -1,0 +1,30 @@
+name: Purge invalid benchmark artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_id:
+        description: GitHub Actions artifact ID to delete after reviewing its contents
+        required: true
+        type: string
+
+permissions:
+  actions: write
+
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate artifact ID
+        env:
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+        run: |
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]] || { echo "artifact_id must be numeric"; exit 1; }
+      - name: Delete selected artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+        run: |
+          gh api --method DELETE "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID"
+          echo "Deleted artifact $ARTIFACT_ID"
