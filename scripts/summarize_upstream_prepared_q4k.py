@@ -117,7 +117,7 @@ prepared_rss = prepared_holdout.get("peak_child_rss_mb")
 rss_delta = (prepared_rss - baseline_rss) if baseline_rss is not None and prepared_rss is not None else None
 
 # Loader log reports the metadata-only sidecar size and preparation time.
-prep_pattern = re.compile(r"prepared (\\d+) Q4_K scale/min sidecars, ([0-9.]+) MiB, in ([0-9.]+) ms")
+prep_pattern = re.compile(r"prepared (\d+) Q4_K scale/min sidecars, ([0-9.]+) MiB, in ([0-9.]+) ms")
 prep_records = []
 for path in list((root / "bench").glob("pair*-prepared.json")) + [root / "holdout-prepared" / "llama-bench.raw.txt", root / "holdout-prepared" / "server.log"]:
     if path.exists():
@@ -175,7 +175,7 @@ summary = {
     "merge_eligible": False,
     "next_gate": "A short-gate win still requires the complete 50-prompt holdout and at least three independent runner executions before merge.",
 }
-(root / "summary.json").write_text(json.dumps(summary, indent=2) + "\\n", encoding="utf-8")
+(root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
 lines = [
     "# Upstream Q4_K prepared-metadata paired result",
@@ -204,5 +204,5 @@ lines += [
     "",
     "The sidecar stores 16 scale/min bytes per Q4_K block; canonical GGUF Q4 payload bytes remain unchanged.",
 ]
-(root / "summary.md").write_text("\\n".join(lines) + "\\n", encoding="utf-8")
+(root / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 print((root / "summary.md").read_text())
