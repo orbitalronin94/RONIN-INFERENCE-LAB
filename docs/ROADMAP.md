@@ -245,10 +245,10 @@ Registrar commit y estado dirty; CPU/ISA/núcleos/RAM; SO/compilador/flags; ruta
 - Workflow persistente de cuatro modelos GGUF con llama-server integrado (PR #24); ejecución principal Actions 48308553999 en curso. Es una referencia llama.cpp, no ejecución de modelos con RoninCPU.
 - Siguientes puertas: mmap/lectura de payloads GGUF; tokenizer/chat template; operadores y primera arquitectura; paridad de tensores intermedios/logits frente a llama.cpp.
 
-- Comparación directa del kernel Q4_K × Q8_K con GGML upstream fijado (Actions 48357647436, 3 runners, 11 repeticiones): la mejor ruta RoninCPU medida es AVX2 full-row con FP16 table. Quedó 13,9% y 9,2% por detrás de GGML en dos AMD EPYC 9V45; en un Intel Xeon 6975P-C quedó 1,1% por delante, diferencia todavía demasiado pequeña para declarar una victoria general. Todos los candidatos pasaron paridad frente al oráculo genérico GGML y checksum idéntico.
-- El candidato full-row AVX-512 VNNI fue 2,1–2,2× más lento que GGML en los tres runners y perdió frente al full-row AVX2 de RoninCPU. El dispatch experimental ahora prefiere AVX2 cuando está disponible; VNNI queda como experimento/fallback, no como selección por defecto.
-- F16C no mejoró la variante de tabla FP16. El scale-shuffle SIMD mejoró alrededor de 2–3% en EPYC, pero empeoró en Intel; no se promociona como sustitución universal. Un kernel AVX2 full-K de cuatro filas que comparte las cargas Q8_K está en evaluación (Actions 48358673902); todavía no se atribuye ninguna mejora.
-- Estos resultados son de proyección sintética/kernel, no de inferencia integral ni tokens/s. R5 sigue pendiente de ejecutar RoninCPU sobre el mismo GGUF y holdout que llama.cpp.
+- Comparación directa Q4_K × Q8_K contra GGML upstream fijado (Actions 48359569709, 3 runners, 31 repeticiones): la ruta AVX2 full-row con scale-shuffle v5 fue 6,3–8,2% más lenta que GGML en dos AMD EPYC 9V74; la ruta FP16-table v3 quedó 1,9% por delante en un Intel Xeon 6975P-C (margen pequeño, no victoria general). Todos los candidatos pasaron paridad frente al oráculo genérico GGML y checksums idénticos.
+- El resultado depende de CPU: v5 fue 8–12% más rápido que v3 en AMD, mientras v3 fue aproximadamente 5% más rápido que v5 en Intel. Se añadió un selector experimental por fabricante (AMD → v5; otros → v3), pendiente de validación independiente de tres runners (Actions 48360084796).
+- El full-row AVX-512 VNNI fue 2,3–2,4× más lento que GGML donde estuvo disponible. El selector Q4_K experimental prefiere AVX2 cuando está disponible; VNNI queda como fallback experimental, no como selección por defecto.
+- El kernel full-K de cuatro filas que intentaba compartir cargas Q8_K fue 18–33% más lento que el mejor full-row y se descartó (Actions 48358918053). Estos resultados son de proyección sintética/kernel, no de inferencia integral ni tokens/s; R5 sigue pendiente de ejecutar RoninCPU sobre el mismo GGUF y holdout que llama.cpp.
 
 ### Límites del proyecto
 
