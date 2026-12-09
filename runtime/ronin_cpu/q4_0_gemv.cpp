@@ -84,16 +84,24 @@ int main(int argc, char** argv) {
 
     volatile float sink = 0.0f;
     auto bench = [&](auto kernel, const char* name) {
-        const auto start = std::chrono::steady_clock::now();
-        float sum = 0.0f;
-        for (int i = 0; i < iterations; ++i) sum += kernel(block, x.data());
-        const auto stop = std::chrono::steady_clock::now();
-        sink = sum;
-        const double ns = std::chrono::duration<double, std::nano>(stop - start).count() / iterations;
+        (void) kernel(block, x.data()); // warmup
+        std::array<double, 3> samples{};
+        float checksum = 0.0f;
+        for (int rep = 0; rep < 3; ++rep) {
+            const auto start = std::chrono::steady_clock::now();
+            float sum = 0.0f;
+            for (int i = 0; i < iterations; ++i) sum += kernel(block, x.data());
+            const auto stop = std::chrono::steady_clock::now();
+            samples[rep] = std::chrono::duration<double, std::nano>(stop - start).count() / iterations;
+            checksum += sum;
+        }
+        std::sort(samples.begin(), samples.end());
+        sink = checksum;
         std::cout << name << ",iterations=" << iterations
-                  << ",ns_per_block=" << ns
-                  << ",blocks_per_second=" << (1e9 / ns)
-                  << ",checksum=" << sum << "\n";
+                  << ",repetitions=3,median_ns_per_block=" << samples[1]
+                  << ",p90_ns_per_block=" << samples[2]
+                  << ",median_blocks_per_second=" << (1e9 / samples[1])
+                  << ",checksum=" << checksum << "\\n";
     };
 
     bench(dot_scalar, "scalar");
