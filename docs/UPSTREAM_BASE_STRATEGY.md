@@ -41,6 +41,19 @@ Retain only independently validated deltas that can be integrated behind existin
 
 Do not maintain a parallel GGUF reader, tokenizer, scheduler, sampler, graph engine or server unless a concrete upstream limitation justifies it.
 
+## Speed-only engineering rule (2026-12-09)
+
+**No performance regression is allowed into the llama.cpp fork.** This is a hard merge gate, not a preference.
+
+- Do not change upstream code merely to add a Ronin feature, abstraction, cache, dispatch path or alternative kernel.
+- A candidate may exist on an isolated experiment branch, but it is not part of the maintained runtime until a paired benchmark proves it faster.
+- First require correctness and build stability. Then require a positive speed result on the exact workload the change targets. Finally require no unacceptable regression in the other workload (prefill vs decode), startup/load time, p50/p95 latency or peak RSS.
+- Include setup, packing, preparation, synchronization, cache misses and extra memory in the candidate's total cost. Report warm-only numbers separately and never use them as the sole promotion basis.
+- If the confidence interval overlaps zero, the result is inconclusive: do not merge. Repeat or discard.
+- If a patch is faster only on a documented CPU/ISA family, keep it behind safe dispatch and retain upstream fallback; do not make it the universal default.
+- Remove any candidate that fails the full-model speed gate, even if its microbenchmark wins.
+- Roadmap work continues in parallel through profiling, reproducible baselines, test coverage, upstream sync and documentation; none of those tasks authorizes a slower runtime patch.
+
 ## First integration target
 
 Qwen3.5-4B Q4_K_M, exact model revision and SHA-256 already recorded in the benchmark manifests.
@@ -51,26 +64,31 @@ Qwen3.5-4B Q4_K_M, exact model revision and SHA-256 already recorded in the benc
 4. If the short gate wins, run the full 50-prompt holdout and collect TTFT, p50/p95 latency, load time and peak RSS.
 5. Keep the patch only if correctness passes and the complete workload improves. Include dispatch, packing/preparation and memory costs; no microbenchmark-only promotion.
 
-The first candidate is now a minimal AVX-512 VNNI implementation inside upstream's existing x86 `ggml_vec_dot_q4_K_q8_K` operation. It preserves the scheduler ABI, `nrows=1`, `nrc=1`, upstream AVX2 path and generic fallback; runtime feature detection is cached outside the row hot path. The manual paired workflow `.github/workflows/benchmark-upstream-q4k-vnni.yml` builds pristine and patched upstream variants and compares full-model Qwen3.5 prefill/decode plus deterministic output smoke. The prepared full-row GEMV/cache path remains a later candidate. Do not assume AVX-512/VNNI wins over AVX2; measurements decide.
+The current best candidate is the prepared-scale AVX2 full-row V7 path, not VNNI. Two separate three-runner kernel tournaments show a repeatable warm projection win: the first run measured 1.062×–1.102×; the repeat measured 1.051×–1.083×. Both retained checksum parity. Preparation costs about 3.1–5.4 ms and adds 262,144 bytes for the tested synthetic tensor. This is sufficient to justify a full-model experiment, but **not** to integrate the patch into the maintained runtime. VNNI is rejected (about 2.5× slower than upstream). The next task is to determine whether V7 can be integrated with safe tensor lifetime/cache handling and still improve complete Qwen3.5 inference after all costs.
 
 ## Experiment policy
 
-- One model, one runner, sequential A/B, 4 threads initially.
-- One hypothesis per change; no 10-way matrix or parallel tournament.
-- Workflows run only by `workflow_dispatch` while the new path stabilizes.
-- Keep a clean upstream build and a Ronin-patched build as separate artifacts.
-- Report median and p90 from at least five interleaved repetitions after warmup.
-- Preserve failures and raw CSV; never promote a change from a kernel ratio alone.
+- One pinned upstream SHA, one model, same runner/toolchain/threads, and clean upstream as the immutable control.
+- Hypotheses are tested in isolated patches, each derived independently from the same upstream SHA. A bounded manual tournament is allowed; no self-triggering loops or uncontrolled fan-out.
+- Only hypotheses with positive, repeatable kernel/projection evidence proceed to full-model testing. Failed hypotheses are closed, not combined.
+- Combine only individually winning patches, then re-run the complete paired gate; synergy is not assumed.
+- Workflows run only by `workflow_dispatch`; keep a single controlled experiment active at a time unless the explicit tournament requires a small fixed matrix.
+- Keep clean upstream and candidate builds/artifacts separate.
+- Report median, p90, variance and paired per-run deltas from at least five interleaved repetitions after warmup.
+- Preserve failures and raw artifacts. No patch is promoted from a kernel ratio alone.
 
 ## Acceptance gate
 
 A Ronin patch is mergeable only when:
-1. upstream and patched builds compile from pinned commits;
+1. upstream and patched builds compile from the same pinned source and toolchain;
 2. tensor/logit or generated-token correctness meets the declared tolerance;
 3. the 50-prompt holdout completes without failures;
-4. full-model prefill/decode, TTFT, p50/p95 and peak RSS are reported;
-5. the gain survives at least three independent runner executions or is clearly scoped to one CPU family;
-6. the patch is smaller and easier to maintain than the upstream subsystem it replaces.
+4. full-model prefill/decode, TTFT, p50/p95, load/cold-start and peak RSS are reported;
+5. the paired complete-model result shows a statistically credible speed increase in its target workload, with no material regression in the other workload or end-to-end latency;
+6. the gain survives at least three independent runner executions or is explicitly scoped to a CPU family/ISA;
+7. all preparation, packing, cache and memory costs are included;
+8. the patch is small, maintainable and has a safe upstream fallback.
+A failed or inconclusive candidate is not merged.
 
 ## Castellano
 
@@ -90,13 +108,13 @@ GGUF y mmap, tokenizer, chat templates, arquitectura y grafo, KV cache/estado re
 
 Solo kernels Q4_K/Q8_K, GEMV full-row y reutilización de activaciones, preparación directa desde mmap y dispatch que demuestren ventaja frente a la implementación real de upstream. Se integran en las operaciones GGML existentes; no mantenemos subsistemas duplicados.
 
-### Primer experimento
+### Regla de velocidad obligatoria\n\nNo se cambia el runtime upstream salvo para hacerlo más rápido de forma medida. Cada hipótesis vive en una rama aislada desde el mismo SHA; las que pierden o no muestran una victoria clara se eliminan. Un resultado caliente no basta: se contabilizan preparación, copias, caché, arranque, memoria y efecto en el modelo completo. Solo se combinan hipótesis que ya hayan ganado por separado, y la combinación debe volver a superar el A/B integral. El roadmap puede avanzar con profiling, tests, baseline y documentación sin introducir parches de rendimiento no demostrados.\n\n### Primer experimento
 
-Qwen3.5-4B Q4_K_M. Compilar upstream limpio, integrar un único delta Ronin y repetir A/B secuencial en el mismo runner. Primera hipótesis: helper AVX-512 VNNI mínimo dentro de `ggml_vec_dot_q4_K_q8_K`, manteniendo ABI, AVX2 y fallback genérico. El GEMV Q4_K full-row preparado queda como segunda hipótesis. Si el gate corto gana, ejecutar el holdout completo de 50 prompts y contabilizar preparación, memoria y carga.
+Qwen3.5-4B Q4_K_M. Compilar upstream limpio, integrar un único delta Ronin y repetir A/B secuencial en el mismo runner. El candidato actual es V7 AVX2 full-row con escalas preparadas: dos torneos independientes en tres runners muestran una ventaja caliente repetible de aproximadamente 5–10%, con checksums coincidentes. Preparar cuesta 3,1–5,4 ms y añade 262.144 bytes para el tensor sintético probado. Esto habilita el experimento integral, no su integración automática. VNNI queda descartado: su implementación actual pierde frente a upstream. El V7 solo entra en llama.cpp mantenido si el A/B de Qwen3.5 completo demuestra más velocidad neta tras incluir preparación, caché, memoria y arranque.
 
 ### Regla de aceptación
 
-Una mejora solo se conserva si compila, pasa corrección, completa el holdout y mejora tokens/s integral, TTFT/latencias y/o RSS en mediciones repetidas. Un microbenchmark no basta.
+Solo se conserva un cambio si compila, pasa corrección y aumenta la velocidad integral medida. No se aceptan regresiones de prefill/decode, latencia, arranque o memoria que anulen la ganancia. Un microbenchmark no basta. Las hipótesis que pierden se eliminan; solo se combinan ganadoras y la combinación debe volver a superar upstream.
 
 El torneo nativo Qwen3.5 de diez variantes terminó sin victoria: la mejor configuración VNNI/4 hilos dio 3,06 tok/s frente a 10,14 tok/s de llama.cpp (0,302×). Se descarta el runtime nativo como ruta de producción; no es una prueba del nuevo kernel VNNI integrado en upstream. Ver [el informe medido](QWEN35_NATIVE_DECODE_TOURNAMENT_2026-12-09.md).
 
