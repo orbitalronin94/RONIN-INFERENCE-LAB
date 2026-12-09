@@ -185,8 +185,9 @@ Registrar commit y estado dirty; CPU/ISA/núcleos/RAM; SO/compilador/flags; ruta
 - Q4_0 AVX2: 2,53× frente al microbenchmark escalar del proyecto en AMD EPYC 7763.
 - Q4_K × Q8_K: AVX2 6,62× y AVX-512 VNNI 6,89× frente al microbenchmark escalar del proyecto en Intel Xeon 6975P-C.
 - Paridad independiente con la aritmética genérica GGML: PASS en 10.000 pares de bloques aleatorios (run 48299588931).
-- GEMV AVX2 de cuatro filas compartiendo activaciones: 16,3757 ns/bloque de salida frente a 18,7138 ns en cuatro llamadas separadas (12,5% menos latencia mediana, un host Intel Xeon 6975P-C).
-- Son microbenchmarks con datos en caché. No demuestran velocidad integral de modelos ni una ventaja frente a llama.cpp.
+- GEMV AVX2 compartiendo activaciones: la matriz de 3 runners (AMD EPYC 9V74 ×2, Intel Xeon 6973P-C ×1) muestra speedups de 1,008–1,228× para 16/64 filas en working sets de 16 KiB a 512 MiB; 4 filas conserva dos pequeñas regresiones en el Intel. Dependencia de CPU/filas: aún experimental.
+- Son microbenchmarks de kernels con working sets L1/L2/LLC/512 MiB. No demuestran velocidad integral de modelos ni una ventaja frente a llama.cpp.
+- Benchmark persistente de modelos completos con llama-server/llama-bench ya integrado; ejecución principal de cuatro modelos en Actions run 48304488390 (en curso al actualizar este documento).
 - Siguientes puertas: sanitizers, working sets L1/L2/LLC/streaming, repetición en varios hosts y ruta GGUF mínima con paridad de logits.
 
 ### Límites del proyecto
