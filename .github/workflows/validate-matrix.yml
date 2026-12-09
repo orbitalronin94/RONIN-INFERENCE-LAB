@@ -25,7 +25,7 @@ jobs:
         run: python scripts/validate_holdouts.py
       - name: Validate YAML matrices
         run: |
-          python -m pip install --disable-pip-version-check pyyaml
+          python -m pip install --disable-pip-version-check pyyaml jsonschema
           python - <<'PY'
           import yaml
           for p in ["configs/llm-matrix.yaml", "configs/image-matrix.yaml"]:
@@ -35,5 +35,7 @@ jobs:
               assert data["engines"] if "engines" in data else data["runtimes"]
               print(f"OK: {p}")
           PY
+      - name: Validate versioned contracts and negative cases
+        run: python scripts/validate_contracts.py
       - name: Capture runner hardware
         run: bash scripts/collect_system_info.sh
