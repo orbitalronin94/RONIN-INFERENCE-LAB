@@ -26,6 +26,9 @@ bool pack_q4k_tensor_view_block_major(const TensorView& tensor,
         return false;
     };
     constexpr std::uint64_t kQ4KBlockElements = 256;
+    constexpr std::uint64_t kQ4KBlockBytes = 144;
+    static_assert(sizeof(Block) == kQ4KBlockBytes,
+                  "Q4_K block-major packing requires 144-byte Q4_K blocks");
     if (tensor.data == nullptr) return fail("Q4_K tensor view has no data");
     if (tensor.ggml_type != kGgmlTypeQ4K)
         return fail("tensor type is not GGML_TYPE_Q4_K");
