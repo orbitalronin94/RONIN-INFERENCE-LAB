@@ -2,6 +2,7 @@
 
 #include "gguf_reader.h"
 
+#include <cstddef>
 #include <string>
 
 namespace ronin::qwen35 {
