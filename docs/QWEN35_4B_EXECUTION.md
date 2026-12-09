@@ -280,3 +280,16 @@ The 24 recurrent and 8 full-attention block paths now have a real-GGUF execution
 ### GGUF normalization convention
 
 The runtime applies `rms_norm_f32(x, weight)` as a direct multiply by the stored GGUF vector. This is intentional: Qwen3.5's HF RMSNorm is zero-centered (`x * (1 + w_hf)`), while llama.cpp's GGUF conversion stores the shifted scale in the GGUF norm tensor. Applying another `+1` in Ronin would double-shift the scale. The Gated DeltaNet `ssm_norm.weight` is a separate, non-zero-centered gated norm and is also multiplied directly before SiLU(Z).
+
+
+## Milestone: one full 32-layer token forward
+
+Added `qwen35_session.{h,cpp}`. It now:
+- dequantizes one Q4_K token-embedding row directly from the mapped GGUF;
+- dispatches all 24 recurrent and 8 full-attention layers in architecture order, with persistent per-layer recurrent and KV state;
+- applies the final RMSNorm;
+- uses the tied Q4_K token-embedding matrix as the output head and computes all 248,320 logits.
+
+**Actions 48382488322 — PASS**, AMD EPYC 9V74 (4 vCPU): token ID 1 traversed all 32 blocks and produced 248,320 finite logits in **883.027 ms**. Argmax token ID: 198. This is a raw-token forward pass, not tokenized text generation; the one-token result does not yet establish model quality or numerical equivalence to llama.cpp.
+
+A second-token test is being added now to exercise the complete hybrid state across consecutive full-model forwards. The next correctness gate is direct logit comparison with the pinned llama.cpp implementation.
