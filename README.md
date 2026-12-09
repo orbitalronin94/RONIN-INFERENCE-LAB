@@ -50,9 +50,9 @@ Rank quality and speed separately. Report prefill/decode tokens/s, TTFT, total l
 
 The repository now includes a first **pilot** workflow: [CPU LLM smoke benchmark](.github/workflows/benchmark-llm-smoke.yml). Run it from GitHub Actions → CPU LLM smoke benchmark → Run workflow, selecting 1, 2 or 4 threads.
 
-The pilot pins:
-- Runtime: [llama.cpp commit `ad10e73`](https://github.com/ggml-org/llama.cpp/commit/ad10e73).
-- Model: [Qwen2.5-0.5B-Instruct Q4_K_M](https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF), downloaded at immutable revision `21ef230` and SHA-256 verified before use.
+The pilot now targets a current 4B model rather than treating the earlier 0.5B Qwen2.5 smoke-control as a quality candidate. The pilot pins:
+- Runtime: [llama.cpp](https://github.com/ggml-org/llama.cpp), immutable commit [`756aea708a097e27c1aa437c4f1a2059c592ab8a`](https://github.com/ggml-org/llama.cpp/commit/756aea708a097e27c1aa437c4f1a2059c592ab8a).
+- Model: [Qwen3.5-4B Q4_K_M](https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF), immutable model revision `8d43d97`; SHA-256 is calculated and retained in each run artifact.
 - Performance: `llama-bench`, 512 prompt tokens, 128 generated tokens, 3 repetitions.
 - Quality smoke: five deterministic prompts sampled across holdout categories; raw outputs and references are stored separately in the artifact, and references are never sent to the model.
 
