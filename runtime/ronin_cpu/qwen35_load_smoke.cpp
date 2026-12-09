@@ -13,6 +13,9 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#if defined(_OPENMP)
+#include <omp.h>
+#endif
 
 int main(int argc, char** argv) {
     if (argc != 2) {
@@ -392,6 +395,24 @@ int main(int argc, char** argv) {
               << "real_qwen35_full_attention_repetitions=" << attention_repetitions << '\n'
               << "real_qwen35_full_attention_kv_cache=PASS\n"
               << "real_qwen35_full_attention=PASS\n";
+
+#if defined(_OPENMP)
+    const int configured_omp_threads = omp_get_max_threads();
+    omp_set_num_threads(1);
+    ronin::qwen35::Qwen35Session single_thread_session;
+    std::vector<float> single_thread_logits;
+    const auto single_thread_start = std::chrono::steady_clock::now();
+    if (!single_thread_session.forward_token(model, 1, single_thread_logits,
+                                               16, false, &error)) {
+        std::cerr << "single-thread full Qwen3.5 token execution failed: " << error << '\\n';
+        return 39;
+    }
+    const double single_thread_token_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - single_thread_start).count();
+    omp_set_num_threads(configured_omp_threads);
+    std::cout << "qwen35_openmp_max_threads=" << configured_omp_threads << '\\n'
+              << "qwen35_full_32_layer_single_thread_ms=" << single_thread_token_ms << '\\n';
+#endif
 
     ronin::qwen35::Qwen35Session full_session;
     std::vector<float> full_logits;
