@@ -177,6 +177,21 @@ A repeat on a second three-runner matrix, **48333483862**, passed the same parit
 
 The repeated matrix therefore covers four distinct CPU SKUs across the two runs (EPYC 7763, EPYC 9V74, Xeon 6975P-C and Xeon 8573C), with the shared layout faster in all six runner executions. Tile 512 was stable across the second matrix; the 8573C tile-1024 p90 was noisy, so no universal tile size is selected. The reusable pack/unpack helper also passed round-trip and invalid-shape tests under the normal validation suite and ASan/UBSan in run **48333454593**.
 
+### AVX2 vs VNNI shared-four-row kernel and exact-zero skipping (2026-12-09)
+
+Commit `0021abe6090c57f5d82e80fee75e9e21381c6548c12e949ff95ee1deebc5fddf` adds a four-row VNNI kernel that reuses each Q8_K activation slice across four output rows. The independent GGML oracle test was extended to validate all four outputs against the reference over 10,000 randomized blocks, only executing the function when CPUID confirms the complete VNNI feature set. Run **48335965401** passed.
+
+Run **48335866917** measured AVX2 and VNNI four-row variants side by side:
+- EPYC 7763: no VNNI available; AVX2 4-row, tile 256 = 24.420 ns/block.
+- EPYC 9V74: AVX2 4-row, tile 256 = 19.071 ns; VNNI 4-row, tile 512 = 18.873 ns (~1.0% faster). VNNI tile 4096 regressed sharply to 33.558 ns.
+- Xeon 6975P-C: AVX2 4-row, tile 512 = 17.201 ns; VNNI 4-row, tile 4096 = 19.411 ns and best VNNI tile 256 = 19.457 ns (~13.1% slower than AVX2 tile 512).
+
+Checksums matched. **Do not select the widest ISA blindly.** Keep per-row VNNI dispatch available, but prefer the AVX2 shared-four-row path as the portable default until a CPU/shape-aware selector has repeated evidence; on VNNI-capable CPUs the best implementation can still be AVX2.
+
+The same run measured exact-zero Q8_K block skipping, with parity checked against the scalar oracle. On EPYC 9V74, 25% zero blocks improved 19.086 → 14.317 ns/block (~25.0%), and 50% improved 19.039 → 9.578 ns (~49.7%). On Xeon 6975P-C, 25% improved 17.532 → 13.216 ns (~24.6%), and 50% improved 17.386 → 8.614 ns (~50.4%). EPYC 7763 showed a noisy 25% baseline (43.280 ns no-skip vs 23.900 ns skip), so that cell is not a clean cross-host estimate; at 50%, it improved 24.580 → 12.405 ns (~49.5%). At 0% sparsity, skipping provides no benefit and timings are noisy. Only exact all-zero Q8_K blocks are skipped; no near-zero threshold or real-model sparsity claim is made.
+
+A follow-up benchmark revision raises each timing sample set from 5 to 11 repetitions and uses the median and nearest-rank p90, rather than treating the maximum of five samples as a stable p90. Its three-runner repeat is in progress under Actions run **48336115395**.
+
 This is the strongest evidence so far for testing a prepacked block-major layout: it improved the same 4096×4096 shape on four distinct CPU SKUs, unlike the inconsistent small-block prefetch experiment. It remains a single-thread synthetic projection benchmark. The next gates are to include the transformation in a model-load path, measure aggregate model load/RSS, exercise real GGUF tensor layouts and compare end-to-end decode against pinned llama.cpp. Do not silently rewrite the user's GGUF or claim the matrix result is a model speedup.
 
 ### Exact-zero Q8_K activation skipping and dispatch comparison (2026-12-09)
