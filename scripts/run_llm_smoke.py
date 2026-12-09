@@ -173,8 +173,9 @@ def main():
                "-n", str(args.max_new_tokens), "-c", str(args.context_size),
                "-t", str(args.threads),
                "--temp", "0", "--seed", "424242",
-               "--no-display-prompt", "--simple-io", "--conversation", "--single-turn"]
-        cmd.extend(["-cnv", "-st", "--reasoning", "off", "--reasoning-budget", "0"])
+               "--no-display-prompt", "--simple-io"]
+        # The pinned CLI exposes -st, not legacy conversation/reasoning switches.
+        cmd.append("-st")
         code, raw, diagnostics, elapsed = run_cli(cmd, timeout=900)
         safe_raw = sanitize_model_output(raw)
         response_text = extract_response(safe_raw, prompt)
