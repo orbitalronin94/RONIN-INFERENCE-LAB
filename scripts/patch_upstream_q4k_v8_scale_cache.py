@@ -23,11 +23,9 @@ def edit(rel, old, new, label):
 # 1) Public CPU helper used by llama.cpp's model loader to prepare the sidecar.
 edit(
     "ggml/include/ggml-cpu.h",
-    "    // Prepare the 16-byte-per-block Q4_K scale/min cache used by the CPU V8 dot path.
-    GGML_BACKEND_API void ggml_cpu_q4k_scale_cache_prepare(const struct ggml_tensor * weights, struct ggml_tensor * cache);
-
-    GGML_BACKEND_API void ggml_cpu_init(void);",
-    "    GGML_BACKEND_API void ggml_cpu_q4k_scale_cache_prepare(const struct ggml_tensor * weights, struct ggml_tensor * cache);\n"
+    "    GGML_BACKEND_API void ggml_cpu_init(void);",
+    "    // Prepare the 16-byte-per-block Q4_K scale/min cache used by the CPU V8 dot path.\\n"
+    "    GGML_BACKEND_API void ggml_cpu_q4k_scale_cache_prepare(const struct ggml_tensor * weights, struct ggml_tensor * cache);\\n\\n"
     "    GGML_BACKEND_API void ggml_cpu_init(void);",
     "declare scale-cache preparation API",
 )
