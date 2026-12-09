@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <chrono>
+#include <iostream>
 #include <cstddef>
 #include <limits>
 #include <string>
@@ -127,6 +129,7 @@ bool full_attention_layer_step_f32(
     std::vector<float> attention_residual(kHidden);
     std::vector<float> scores(state.token_count + 1);
 
+    const auto projection_start = std::chrono::steady_clock::now();
     if (!rms_norm_f32(input, reinterpret_cast<const float*>(attn_norm->data),
                       normalized.data(), kHidden, kRmsEpsilon))
         return fail("full-attention input RMSNorm failed");
@@ -135,6 +138,9 @@ bool full_attention_layer_step_f32(
         !linear_f32(*v_weights, normalized.data(), v.data(), force_scalar, error))
         return false;
 
+    const double projections_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - projection_start).count();
+    const auto attention_start = std::chrono::steady_clock::now();
     // Q projection is packed [Q_head | G_head] for each head, not [all Q | all G].
     const float* q_norm_weights = reinterpret_cast<const float*>(q_norm->data);
     const float* k_norm_weights = reinterpret_cast<const float*>(k_norm->data);
@@ -188,14 +194,27 @@ bool full_attention_layer_step_f32(
             out[d] *= sigmoid(g[d]);
     }
 
+    const double attention_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - attention_start).count();
+    const auto output_projection_start = std::chrono::steady_clock::now();
     if (!linear_f32(*out_weights, attention.data(), attention_output.data(),
                     force_scalar, error))
         return false;
+    const double output_projection_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - output_projection_start).count();
     for (std::size_t i = 0; i < kHidden; ++i)
         attention_residual[i] = input[i] + attention_output[i];
+    const auto ffn_start = std::chrono::steady_clock::now();
     if (!ffn_block_f32(*post_norm, *ffn_gate, *ffn_up, *ffn_down,
                        attention_residual.data(), output, force_scalar, error))
         return false;
+    const double ffn_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - ffn_start).count();
+    std::cerr << "attention_profile layer=" << layer_index
+              << " projections_ms=" << projections_ms
+              << " attention_ms=" << attention_ms
+              << " output_projection_ms=" << output_projection_ms
+              << " ffn_ms=" << ffn_ms << '\\n';
     if (error) error->clear();
     return true;
 }
