@@ -1,0 +1,165 @@
+#include "q4_k_gguf_layout.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <string>
+#include <vector>
+#include <sys/resource.h>
+#include <unistd.h>
+
+namespace {
+constexpr int kRows = 4096;
+constexpr int kK = 4096;
+constexpr int kBlocksPerRow = kK / 256;
+constexpr int kRepetitions = 11;
+
+struct Q4KBlockStorage {
+    std::uint8_t bytes[144];
+};
+static_assert(sizeof(Q4KBlockStorage) == 144, "Q4_K block storage size");
+
+void put_u32(std::ostream& out, std::uint32_t value) {
+    for (int i = 0; i < 4; ++i) out.put(static_cast<char>(value >> (8 * i)));
+}
+void put_u64(std::ostream& out, std::uint64_t value) {
+    for (int i = 0; i < 8; ++i) out.put(static_cast<char>(value >> (8 * i)));
+}
+void put_string(std::ostream& out, const std::string& value) {
+    put_u64(out, value.size());
+    out.write(value.data(), static_cast<std::streamsize>(value.size()));
+}
+
+bool create_fixture(const std::filesystem::path& path) {
+    std::ofstream out(path, std::ios::binary);
+    if (!out) return false;
+    out.write("GGUF", 4);
+    put_u32(out, 3);
+    put_u64(out, 1); // tensor count
+    put_u64(out, 0); // metadata count
+    put_string(out, "projection.weight");
+    put_u32(out, 2);
+    put_u64(out, kK);
+    put_u64(out, kRows);
+    put_u32(out, ronin::gguf::kGgmlTypeQ4K);
+    put_u64(out, 0); // relative data offset
+    while (static_cast<std::uint64_t>(out.tellp()) % 32 != 0) out.put('\0');
+
+    Q4KBlockStorage block{};
+    for (int row = 0; row < kRows; ++row) {
+        for (int k_block = 0; k_block < kBlocksPerRow; ++k_block) {
+            const auto marker = static_cast<std::uint8_t>(
+                (row * kBlocksPerRow + k_block) & 0xff);
+            std::fill(std::begin(block.bytes), std::end(block.bytes), marker);
+            out.write(reinterpret_cast<const char*>(&block), sizeof(block));
+        }
+    }
+    return static_cast<bool>(out);
+}
+
+std::uint64_t checksum(const std::vector<Q4KBlockStorage>& blocks) {
+    std::uint64_t hash = 1469598103934665603ULL;
+    for (const auto& block : blocks) {
+        for (std::uint8_t byte : block.bytes) {
+            hash ^= byte;
+            hash *= 1099511628211ULL;
+        }
+    }
+    return hash;
+}
+
+double elapsed_ms(std::chrono::steady_clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count();
+}
+} // namespace
+
+int main() {
+    const auto path = std::filesystem::temp_directory_path() /
+        ("ronincpu-q4k-pack-" + std::to_string(static_cast<long long>(getpid())) + ".gguf");
+
+    auto start = std::chrono::steady_clock::now();
+    if (!create_fixture(path)) {
+        std::cerr << "failed to create synthetic GGUF fixture\n";
+        return 1;
+    }
+    const double fixture_write_ms = elapsed_ms(start);
+
+    std::string error;
+    start = std::chrono::steady_clock::now();
+    const auto file = ronin::gguf::read_file(path.string(), &error);
+    const double parse_ms = elapsed_ms(start);
+    if (!file || file->tensors.size() != 1) {
+        std::cerr << "GGUF parse failed: " << error << "\n";
+        return 2;
+    }
+
+    ronin::gguf::MappedFile mapping;
+    start = std::chrono::steady_clock::now();
+    if (!mapping.open_readonly(path.string(), &error)) {
+        std::cerr << "mmap failed: " << error << "\n";
+        return 3;
+    }
+    const double mmap_open_ms = elapsed_ms(start);
+    const auto view = ronin::gguf::map_tensor(*file, mapping, file->tensors[0], &error);
+    if (!view) {
+        std::cerr << "TensorView failed: " << error << "\n";
+        return 4;
+    }
+
+    std::vector<Q4KBlockStorage> warmup;
+    if (!ronin::gguf::pack_q4k_tensor_view_block_major(
+            *view, warmup, &error)) {
+        std::cerr << "warmup pack failed: " << error << "\n";
+        return 5;
+    }
+    if (warmup.size() != static_cast<std::size_t>(kRows) * kBlocksPerRow) {
+        std::cerr << "unexpected packed block count\n";
+        return 6;
+    }
+    for (int block = 0; block < kBlocksPerRow; ++block) {
+        for (int row = 0; row < kRows; ++row) {
+            const auto expected = static_cast<std::uint8_t>(
+                (row * kBlocksPerRow + block) & 0xff);
+            if (warmup[static_cast<std::size_t>(block) * kRows + row].bytes[0] != expected) {
+                std::cerr << "packed layout order mismatch\n";
+                return 7;
+            }
+        }
+    }
+
+    std::array<double, kRepetitions> samples{};
+    std::uint64_t final_checksum = 0;
+    for (int rep = 0; rep < kRepetitions; ++rep) {
+        std::vector<Q4KBlockStorage> packed;
+        start = std::chrono::steady_clock::now();
+        if (!ronin::gguf::pack_q4k_tensor_view_block_major(
+                *view, packed, &error)) {
+            std::cerr << "timed pack failed: " << error << "\n";
+            return 8;
+        }
+        samples[rep] = elapsed_ms(start);
+        final_checksum = checksum(packed);
+    }
+    std::sort(samples.begin(), samples.end());
+
+    struct rusage usage {};
+    getrusage(RUSAGE_SELF, &usage);
+    std::cout << "cpu,rows,K,source_bytes,packed_bytes,fixture_write_ms,parse_ms,mmap_open_ms,"
+                 "pack_median_ms,pack_p90_ms,max_rss_kb,repetitions,checksum\n";
+    std::cout << "runner," << kRows << "," << kK << "," << view->bytes << ","
+              << warmup.size() * sizeof(Q4KBlockStorage) << ","
+              << std::fixed << std::setprecision(3) << fixture_write_ms << ","
+              << parse_ms << "," << mmap_open_ms << ","
+              << samples[5] << "," << samples[9] << ","
+              << usage.ru_maxrss << "," << kRepetitions << ","
+              << final_checksum << "\n";
+
+    std::filesystem::remove(path);
+    return 0;
+}
