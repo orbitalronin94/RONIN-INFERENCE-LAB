@@ -272,7 +272,7 @@ def main():
         bench_rows, bench_seconds = run_bench(args.llama_bench, model, args.threads, output)
     except Exception as error:
         bench_error = f"{type(error).__name__}: {error}"[:2000]
-        (output / "llama-bench.error.txt").write_text(bench_error + "\\n", encoding="utf-8")
+        (output / "llama-bench.error.txt").write_text(bench_error + "\n", encoding="utf-8")
     manifest["llama_bench_wall_seconds"] = round(bench_seconds, 3) if bench_seconds is not None else None
 
     port = choose_port()
@@ -391,6 +391,7 @@ def main():
         "llama_bench_wall_seconds": round(bench_seconds, 3) if bench_seconds is not None else None,
         "llama_bench_exit_code": int((output / "llama-bench.exit-code.txt").read_text().strip()) if (output / "llama-bench.exit-code.txt").exists() else None,
         "llama_bench_error": bench_error,
+        "llama_bench_warning": (output / "llama-bench.warning.txt").read_text(encoding="utf-8").strip() if (output / "llama-bench.warning.txt").exists() else None,
         "llama_bench": [
             {
                 "test": row.get("test"), "threads": row.get("n_threads"),
