@@ -415,6 +415,8 @@ std::optional<std::uint64_t> tensor_storage_bytes(const TensorInfo& tensor, std:
         case 14: layout = {256, 210}; break; // Q6_K
         case 15: layout = {256, 292}; break; // Q8_K
         default:
+            if (error) *error = "unsupported GGML tensor type " +
+                std::to_string(tensor.ggml_type) + " for tensor " + tensor.name;
             return std::nullopt;
     }
     if (tensor.dimensions.empty()) {
