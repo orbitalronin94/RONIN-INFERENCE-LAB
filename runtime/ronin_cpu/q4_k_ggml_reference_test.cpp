@@ -132,6 +132,13 @@ int main() {
         return 6;
     }
 #endif
+    if (select_q4k_4row(CpuFeatures{false, false}) != dot_q4k_q8k_scalar_4row ||
+        std::strcmp(selected_q4k_4row_backend(CpuFeatures{false, false}), "scalar4") != 0 ||
+        select_q4k_4row(CpuFeatures{true, false}) != dot_q4k_q8k_avx2_4row ||
+        select_q4k_4row(CpuFeatures{true, true}) != dot_q4k_q8k_avx2_4row) {
+        std::cerr << "shape-aware four-row dispatch selection failed\\n";
+        return 13;
+    }
     std::mt19937 rng(0x51A7E);
     std::uniform_int_distribution<int> byte_dist(0, 255);
     std::uniform_int_distribution<int> activation_dist(-127, 127);
@@ -199,16 +206,10 @@ int main() {
                 return 2;
             }
         }
-        if (vnni) {
-            const float got = dot_q4k_q8k_vnni(q4, q8);
-            if (std::fabs(ref - got) > tolerance) {
-                std::cerr << "GGML reference/VNNI mismatch case=" << c << "\n";
-                return 3;
-            }
-        }
-        if (vnni) {
+        if (avx2 || vnni) {
             std::array<BlockQ4K, 4> weights{};
             std::array<float, 4> outputs{};
+            std::array<float, 4> scalar_outputs{};
             for (int row = 0; row < 4; ++row) {
                 weights[row] = q4;
                 for (auto& value : weights[row].scales)
@@ -216,15 +217,31 @@ int main() {
                 for (auto& value : weights[row].qs)
                     value = static_cast<std::uint8_t>(byte_dist(rng));
             }
-            dot_q4k_q8k_vnni_4row(weights.data(), q8, outputs.data());
+            const auto selected_four_row = select_q4k_4row(CpuFeatures{avx2, vnni});
+            selected_four_row(weights.data(), q8, outputs.data());
+            dot_q4k_q8k_scalar_4row(weights.data(), q8, scalar_outputs.data());
             for (int row = 0; row < 4; ++row) {
                 const float row_ref = ggml_reference_one(weights[row], q8);
                 const float row_tol = 2e-5f * std::max(1.0f, std::fabs(row_ref));
                 if (!std::isfinite(row_ref) ||
-                    std::fabs(row_ref - outputs[row]) > row_tol) {
-                    std::cerr << "GGML reference/VNNI-4row mismatch case="
+                    std::fabs(row_ref - outputs[row]) > row_tol ||
+                    std::fabs(row_ref - scalar_outputs[row]) > row_tol) {
+                    std::cerr << "GGML reference/selected-4row mismatch case="
                               << c << " row=" << row << "\\n";
                     return 8;
+                }
+            }
+            if (vnni) {
+                dot_q4k_q8k_vnni_4row(weights.data(), q8, outputs.data());
+                for (int row = 0; row < 4; ++row) {
+                    const float row_ref = ggml_reference_one(weights[row], q8);
+                    const float row_tol = 2e-5f * std::max(1.0f, std::fabs(row_ref));
+                    if (!std::isfinite(row_ref) ||
+                        std::fabs(row_ref - outputs[row]) > row_tol) {
+                        std::cerr << "GGML reference/VNNI-4row mismatch case="
+                                  << c << " row=" << row << "\\n";
+                        return 14;
+                    }
                 }
             }
         }
