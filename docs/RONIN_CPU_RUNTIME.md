@@ -32,7 +32,7 @@
 
 **R1 — Multi-block/multi-row GEMV:** L1/L2/LLC/512 MiB working-set matrix completed on three runners (run 48304689059); same-host comparison against upstream llama.cpp kernels, sanitizers and real model-layer tests remain pending.
 
-**R2 — GGUF and tensor layer:** GGUF v2/v3 metadata/tensor-descriptor reader (PR #25) and read-only mmap/zero-copy tensor views (PR #26) are integrated, with bounds, alignment and known storage-size checks. Tensor operators, tokenizer/chat template, attention/KV cache and an architecture-specific forward pass remain pending.
+**R2 — GGUF and tensor layer:** GGUF v2/v3 metadata/tensor-descriptor reader (PR #25) and read-only mmap/zero-copy tensor views (PR #26) are integrated. The reader now checks tensor bounds, alignment, checked byte-size arithmetic, rejects unsupported storage types and overlapping payload ranges. A Q4_K TensorView adapter packs directly from mmap to block-major storage. On the pinned Qwen3.5-4B Q4_K_M artifact, direct packing beat materialize+pack by 2.1× for the 358 MB embedding tensor and 8.0–9.8× for a 13.3 MB FFN projection on three 4-vCPU EPYC runners (Actions 48340901696); this is a loader-path result, not inference throughput. Full automatic model loading, tensor operators, tokenizer/chat template, attention/KV cache and an architecture-specific forward pass remain pending.
 
 **R3 — Minimal model execution:** select one architecture; implement embeddings, normalization, positional encoding, attention, KV cache, MLP and output projection; compare intermediate tensors and final logits.
 
@@ -82,7 +82,7 @@ Only describe RoninCPU as faster than a baseline after end-to-end comparisons sh
 
 **R1 — GEMV multibloque/multifila:** matriz de working sets L1/L2/LLC/512 MiB completada en tres runners (run 48304689059); faltan comparación en el mismo host contra kernels upstream de llama.cpp, sanitizers y pruebas con capas reales.
 
-**R2 — GGUF y capa tensorial:** lector GGUF v2/v3 de metadatos/descriptores (PR #25) y vistas mmap de solo lectura/sin copia (PR #26) integrados, con límites, alineación y tamaños conocidos. Siguen pendientes los operadores, tokenizer/chat template, atención/KV cache y el forward pass de una arquitectura.
+**R2 — GGUF y capa tensorial:** lector GGUF v2/v3 de metadatos/descriptores (PR #25) y vistas mmap de solo lectura/sin copia (PR #26) integrados. El lector comprueba límites, alineación y overflow en el cálculo de bytes, y rechaza tipos de almacenamiento desconocidos y rangos de payload solapados. Un adaptador Q4_K TensorView empaqueta directamente desde mmap a block-major. En el artefacto fijado Qwen3.5-4B Q4_K_M, el empaquetado directo superó a materializar+empaquetar 2,1× en el embedding de 358 MB y 8,0–9,8× en una proyección FFN de 13,3 MB, en tres runners EPYC de 4 vCPU (Actions 48340901696); es un resultado de la ruta de carga, no de throughput de inferencia. Siguen pendientes la carga automática completa, operadores tensoriales, tokenizer/chat template, atención/KV cache y el forward pass de una arquitectura.
 
 **R3 — Ejecución mínima de modelos:** elegir una arquitectura; implementar embeddings, normalización, codificación posicional, atención, KV cache, MLP y proyección de salida; comparar tensores intermedios y logits finales.
 
