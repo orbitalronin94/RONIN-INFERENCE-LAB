@@ -34,4 +34,56 @@ bool swiglu_f32(const float* gate, const float* up, float* output,
     return true;
 }
 
+
+bool gated_delta_net_step_f32(
+    const float* query, const float* key, const float* value,
+    const float* gate_log_decay, const float* beta,
+    float* state, float* output,
+    std::size_t value_heads, std::size_t key_dim, std::size_t value_dim,
+    float query_scale) noexcept {
+    if (!query || !key || !value || !gate_log_decay || !beta ||
+        !state || !output || value_heads == 0 || key_dim == 0 ||
+        value_dim == 0 || !std::isfinite(query_scale) || query_scale <= 0.0f)
+        return false;
+
+    for (std::size_t head = 0; head < value_heads; ++head) {
+        if (!std::isfinite(gate_log_decay[head]) ||
+            gate_log_decay[head] > 0.0f ||
+            !std::isfinite(beta[head]) ||
+            beta[head] < 0.0f || beta[head] > 1.0f)
+            return false;
+    }
+
+    for (std::size_t head = 0; head < value_heads; ++head) {
+        const float decay = std::exp(gate_log_decay[head]);
+        const float* q = query + head * key_dim;
+        const float* k = key + head * key_dim;
+        const float* v = value + head * value_dim;
+        float* s = state + head * key_dim * value_dim;
+        float* out = output + head * value_dim;
+
+        // S <- exp(g) S
+        for (std::size_t i = 0; i < key_dim * value_dim; ++i)
+            s[i] *= decay;
+
+        // delta <- beta * (v - S^T k)
+        for (std::size_t j = 0; j < value_dim; ++j) {
+            float prediction = 0.0f;
+            for (std::size_t i = 0; i < key_dim; ++i)
+                prediction += s[i * value_dim + j] * k[i];
+            const float delta = beta[head] * (v[j] - prediction);
+
+            // S <- S + k delta^T; o <- S^T q
+            float result = 0.0f;
+            for (std::size_t i = 0; i < key_dim; ++i) {
+                float& cell = s[i * value_dim + j];
+                cell += k[i] * delta;
+                result += cell * q[i];
+            }
+            out[j] = result * query_scale;
+        }
+    }
+    return true;
+}
+
 } // namespace ronin::qwen35
