@@ -293,3 +293,13 @@ Added `qwen35_session.{h,cpp}`. It now:
 **Actions 48382488322 — PASS**, AMD EPYC 9V74 (4 vCPU): token ID 1 traversed all 32 blocks and produced 248,320 finite logits in **883.027 ms**. Argmax token ID: 198. This is a raw-token forward pass, not tokenized text generation; the one-token result does not yet establish model quality or numerical equivalence to llama.cpp.
 
 A second-token test is being added now to exercise the complete hybrid state across consecutive full-model forwards. The next correctness gate is direct logit comparison with the pinned llama.cpp implementation.
+
+
+### Two-token full-model state validation
+
+**Actions 48383511619 — PASS**, AMD EPYC 9V74 (4 vCPU): the same session advanced token IDs 1 then 2 through all 32 blocks without resetting recurrent or attention state. Both forwards returned all 248,320 finite logits.
+- First token: **867.674 ms**.
+- Second stateful decode token: **751.167 ms**.
+- Both output argmax IDs were 198 for this synthetic two-token input.
+
+The second token is faster because the model's mmap pages and kernels are warm. These are raw token IDs, not a natural-language prompt. The roughly 1.33 tokens/s decode-step rate is an initial baseline for this implementation, not a claimed win over llama.cpp. The direct two-token logit parity workflow against pinned llama.cpp is now being brought online.
