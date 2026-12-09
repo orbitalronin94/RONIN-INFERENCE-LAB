@@ -258,6 +258,66 @@ static float dot_q4k_q8k_avx2_unroll4(const BlockQ4K& x, const BlockQ8K& y) {
            dmin * static_cast<float>(sum_min);
 }
 
+
+__attribute__((target("avx2")))
+static void dot_q4k_q8k_avx2_4row(const BlockQ4K* weights,
+                                  const BlockQ8K& activations,
+                                  float* outputs) {
+    const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
+    __m256i accum[4] = {
+        _mm256_setzero_si256(), _mm256_setzero_si256(),
+        _mm256_setzero_si256(), _mm256_setzero_si256()
+    };
+    std::int64_t sum_min[4] = {0, 0, 0, 0};
+
+    // Load each activation slice once, then reuse it for four output rows.
+    for (int pair = 0; pair < 4; ++pair) {
+        const std::int8_t* q8 = activations.qs.data() + pair * 64;
+        const __m256i q8_low = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(q8));
+        const __m256i q8_high = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(q8 + 32));
+        const int group0 = pair * 2;
+        const int group1 = group0 + 1;
+        const int q8_sum0 = static_cast<int>(activations.bsums[group0 * 2]) +
+                            static_cast<int>(activations.bsums[group0 * 2 + 1]);
+        const int q8_sum1 = static_cast<int>(activations.bsums[group1 * 2]) +
+                            static_cast<int>(activations.bsums[group1 * 2 + 1]);
+
+        for (int row = 0; row < 4; ++row) {
+            std::uint8_t scale0, min0, scale1, min1;
+            get_scale_min_k4(group0, weights[row].scales.data(), &scale0, &min0);
+            get_scale_min_k4(group1, weights[row].scales.data(), &scale1, &min1);
+            const __m256i packed = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(weights[row].qs.data() + pair * 32));
+            const __m256i q4_low = _mm256_and_si256(packed, nibble_mask);
+            const __m256i q4_high = _mm256_and_si256(
+                _mm256_srli_epi16(packed, 4), nibble_mask);
+            __m256i dot_low = _mm256_maddubs_epi16(q4_low, q8_low);
+            __m256i dot_high = _mm256_maddubs_epi16(q4_high, q8_high);
+            dot_low = _mm256_madd_epi16(
+                _mm256_set1_epi16(static_cast<std::int16_t>(scale0)), dot_low);
+            dot_high = _mm256_madd_epi16(
+                _mm256_set1_epi16(static_cast<std::int16_t>(scale1)), dot_high);
+            accum[row] = _mm256_add_epi32(
+                accum[row], _mm256_add_epi32(dot_low, dot_high));
+            sum_min[row] += static_cast<std::int64_t>(min0) * q8_sum0;
+            sum_min[row] += static_cast<std::int64_t>(min1) * q8_sum1;
+        }
+    }
+
+    for (int row = 0; row < 4; ++row) {
+        alignas(32) std::int32_t lanes[8];
+        _mm256_store_si256(reinterpret_cast<__m256i*>(lanes), accum[row]);
+        std::int64_t sum_scaled = 0;
+        for (int lane = 0; lane < 8; ++lane) sum_scaled += lanes[lane];
+        const float d = activations.d * fp16_to_fp32(weights[row].d);
+        const float dmin = -activations.d * fp16_to_fp32(weights[row].dmin);
+        outputs[row] = d * static_cast<float>(sum_scaled) +
+                       dmin * static_cast<float>(sum_min[row]);
+    }
+}
+
 __attribute__((target("avx512f,avx512bw,avx512dq,avx512vnni")))
 static float dot_q4k_q8k_vnni(const BlockQ4K& x, const BlockQ8K& y) {
     const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
@@ -379,6 +439,20 @@ int main(int argc, char** argv) {
             }
         }
     }
+    if (has_avx2) {
+        for (int base = 0; base < kCases; base += 4) {
+            float got[4];
+            dot_q4k_q8k_avx2_4row(q4.data() + base, q8[base], got);
+            for (int row = 0; row < 4; ++row) {
+                const float ref = dot_q4k_q8k_scalar(q4[base + row], q8[base]);
+                if (std::fabs(ref - got[row]) > 1e-3f * std::max(1.0f, std::fabs(ref))) {
+                    std::cerr << "Q4_K AVX2 4-row parity failure at case "
+                              << base + row << "\\n";
+                    return 2;
+                }
+            }
+        }
+    }
     if (has_vnni) {
         for (int c = 0; c < kCases; ++c) {
             const float ref = dot_q4k_q8k_scalar(q4[c], q8[c]);
@@ -417,9 +491,43 @@ int main(int argc, char** argv) {
                   << ",checksum=" << checksum << "\n";
     };
 
+
+    auto bench_four_rows = [&](bool batched) {
+        std::array<double, 3> samples{};
+        float checksum = 0.0f;
+        for (int rep = 0; rep < 3; ++rep) {
+            const auto start = std::chrono::steady_clock::now();
+            float sum = 0.0f;
+            for (int i = 0; i < iterations; ++i) {
+                const int base = ((i * 4 + rep * 4) & (kCases - 1));
+                float out[4];
+                if (batched) {
+                    dot_q4k_q8k_avx2_4row(q4.data() + base, q8[base], out);
+                } else {
+                    for (int row = 0; row < 4; ++row)
+                        out[row] = dot_q4k_q8k_avx2(q4[base + row], q8[base]);
+                }
+                sum += out[0] + out[1] + out[2] + out[3];
+            }
+            const auto stop = std::chrono::steady_clock::now();
+            samples[rep] = std::chrono::duration<double, std::nano>(stop - start).count() /
+                           (iterations * 4);
+            checksum += sum;
+        }
+        std::sort(samples.begin(), samples.end());
+        std::cout << (batched ? "q4k_q8k_avx2_4row_shared_activation" :
+                                "q4k_q8k_avx2_4row_individual")
+                  << ",iterations=" << iterations
+                  << ",repetitions=3,median_ns_per_output_block=" << samples[1]
+                  << ",p90_ns_per_output_block=" << samples[2]
+                  << ",median_output_blocks_per_second=" << (1e9 / samples[1])
+                  << ",checksum=" << checksum << "\\n";
+    };
     bench(dot_q4k_q8k_scalar, "q4k_q8k_scalar");
 #if defined(RONIN_X86_TARGETS)
     if (has_avx2) {
+        bench_four_rows(false);
+        bench_four_rows(true);
         bench(dot_q4k_q8k_avx2, "q4k_q8k_avx2");
         bench(dot_q4k_q8k_avx2_unroll2, "q4k_q8k_avx2_unroll2");
         bench(dot_q4k_q8k_avx2_unroll4, "q4k_q8k_avx2_unroll4");
