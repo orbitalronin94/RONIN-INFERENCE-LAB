@@ -66,6 +66,9 @@ seed: 424242
 
 models:
   - id: qwen3.5-4b-instruct
+    parameters: 4.0B
+    q4_file_size_gb: 3.03
+    architecture: dense-transformer
     repo: ggml-org/Qwen3.5-4B-GGUF
     file: Qwen3.5-4B-Q4_K_M.gguf
     tier: compact-main
@@ -87,6 +90,9 @@ models:
     license: apache-2.0
     enabled: false
   - id: granite-4.2-3b-instruct
+    parameters: 3.4B
+    q4_file_size_gb: 2.24
+    architecture: dense-transformer
     repo: ibm-granite/granite-4.2-3b-GGUF
     file: granite-4.2-3b-Q4_K_M.gguf
     tier: compact-main
@@ -98,6 +104,9 @@ models:
     enabled: true
     notes: "Official IBM Granite 4.2 3B GGUF, immutable repo revision c40945d. File hash recorded in each run artifact."
   - id: ministral-3-3b-instruct
+    parameters: 3.4B-language-plus-0.4B-vision
+    q4_file_size_gb: 2.15
+    architecture: dense-transformer-plus-vision-encoder
     repo: mistralai/Ministral-3-3B-Instruct-2512-GGUF
     file: Ministral-3-3B-Instruct-2512-Q4_K_M.gguf
     tier: compact-main
@@ -109,6 +118,9 @@ models:
     enabled: false
     notes: "Official Mistral GGUF, 3.4B language model plus 0.4B vision encoder; text-only lane initially, vision excluded from CPU comparison."
   - id: lfm2-2.6b-instruct
+    parameters: 2.6B
+    q4_file_size_gb: 1.56
+    architecture: hybrid-convolution-attention
     repo: LiquidAI/LFM2-2.6B-GGUF
     file: LFM2-2.6B-Q4_K_M.gguf
     tier: compact-main
