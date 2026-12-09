@@ -80,8 +80,8 @@ jobs:
       - name: Compile exact upstream-vs-RoninCPU projection harness
         run: |
           set -euo pipefail
-          GGML_CPU_LIB="$(find .runtime/ggml-build -name 'libggml-cpu.a' -print -quit)"
-          GGML_BASE_LIB="$(find .runtime/ggml-build -name 'libggml-base.a' -print -quit)"
+          GGML_CPU_LIB="$(find .runtime/llama.cpp/build -name 'libggml-cpu.a' -print -quit)"
+          GGML_BASE_LIB="$(find .runtime/llama.cpp/build -name 'libggml-base.a' -print -quit)"
           test -n "$GGML_CPU_LIB"
           test -n "$GGML_BASE_LIB"
           c++ -O3 -std=c++17 -fno-tree-vectorize \
