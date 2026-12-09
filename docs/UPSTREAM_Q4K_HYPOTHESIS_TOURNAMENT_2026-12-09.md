@@ -55,7 +55,7 @@ A second completed three-runner run [48412789821](https://github.com/orbitalroni
 | EPYC 7763 | 0.6516 ms | 0.6202 ms | 1.051× |
 | EPYC 9V74 | 0.4321 ms | 0.3990 ms | 1.083× |
 
-Median repeat speedup: **1.054×**. All three checksums still match. This second sample is more conservative than the first and supports a repeatable warm-kernel improvement of roughly 5–8%, not a whole-model claim. Preparation in this run was about 3.05–4.92 ms, The full prepared sidecar is about 9.70 MB per tested tensor; the earlier +262,144-byte delta did not account for the original mapped tensor remaining present. The first and second runs therefore agree on direction, but full-model integration still needs a separate measured win.
+Median repeat speedup: **1.054×**. All three checksums still match. This second sample is more conservative than the first and supports a repeatable warm-kernel improvement of roughly 5–8%, not a whole-model claim. Preparation in this run was about 3.05–4.92 ms. The full prepared sidecar is about 9.70 MB per tested tensor; the earlier +262,144-byte delta did not account for the original mapped tensor remaining present. The first and second runs therefore agree on direction, but full-model integration still needs a separate measured win.
 
 ## Third synthetic repeat and independent block-parity test
 
