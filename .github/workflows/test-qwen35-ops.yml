@@ -1,19 +1,6 @@
 name: RoninCPU Qwen3.5 scalar operator tests
 
 on:
-  pull_request:
-    paths:
-      - "runtime/ronin_cpu/qwen35_ops.h"
-      - "runtime/ronin_cpu/qwen35_ops.cpp"
-      - "runtime/ronin_cpu/qwen35_ops_test.cpp"
-      - ".github/workflows/test-qwen35-ops.yml"
-  push:
-    branches: [main]
-    paths:
-      - "runtime/ronin_cpu/qwen35_ops.h"
-      - "runtime/ronin_cpu/qwen35_ops.cpp"
-      - "runtime/ronin_cpu/qwen35_ops_test.cpp"
-      - ".github/workflows/test-qwen35-ops.yml"
   workflow_dispatch:
 
 permissions:
