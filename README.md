@@ -1,74 +1,112 @@
-# RONIN INFERENCE LAB
+# RoninCPU
 
-Reproducible CPU-first benchmark suite and spec-driven foundation for a provider-neutral local-model assistant, web-research agent and opt-in training-data factory.
+**A CPU inference runtime built from the kernels up.**  
+**Un runtime de inferencia CPU construido desde los kernels hacia arriba.**
 
-**Target compute:** GitHub-hosted CPU runners for ephemeral batch inference and evaluation. Actual hardware and quotas are recorded per run; there is no assumption of a persistent or unlimited free server.
+[English](#english) · [Castellano](#castellano)
 
-## Project north star
+## English
 
-Build a polished web assistant that can run open-weight models through replaceable runtimes, research the live web with inspectable citations, and—only with explicit user consent—turn carefully curated interactions into high-quality datasets for training our own models.
+RoninCPU is an open-source-by-default engineering project to build a native CPU inference runtime for quantized language models. We start where performance is won or lost: quantized dot products, fused dequantization, GEMV, memory movement and CPU-specific kernel dispatch.
 
-The web app, durable control plane, queue and storage are separate from ephemeral GitHub Actions workers. Runners execute bounded jobs; they are not public web servers or persistent databases.
+This repository is no longer primarily a wrapper comparison or assistant prototype. Its central deliverable is an independently engineered runtime, measured against pinned external baselines.
 
-## Source of truth: master roadmap
+### Current evidence — kernel microbenchmarks only
 
-**[Read the complete roadmap, architecture, interface contracts, checkpoints, acceptance gates and strict Spec-Driven Development policy](docs/ROADMAP.md).**
+| Prototype | Host | Scalar | Optimized path | Ratio |
+|---|---|---:|---:|---:|
+| Q4_0 block dot | AMD EPYC 7763 | 14.19 ns/block | AVX2 5.61 ns/block | 2.53× |
+| Q4_K × Q8_K block dot | Intel Xeon 6975P-C | 127.871 ns/block | AVX2 19.310 ns; VNNI 18.559 ns | 6.62× / 6.89× |
 
-The roadmap is normative. Features are not complete until their tests pass and evidence is linked. Work is tracked by checkpoint IDs CP-00 through CP-10; the roadmap distinguishes implemented, specified and unstarted work.
+These are hot-cache microkernel measurements against this project's scalar reference. They are **not** end-to-end inference speedups and do not yet establish an advantage over llama.cpp's optimized kernel. VNNI is only 1.04× faster than AVX2 in the reported Q4_K test.
 
-## Technical lanes
 
-- **LLM inference:** current model tournament (Qwen3.5 4B, Granite 4.2 3B, LFM2 2.6B, MiniCPM5 15B) on pinned llama.cpp; ik_llama.cpp, mistral.rs, llama-rs, Candle and OpenVINO GenAI are additional runtime lanes. RoninCPU is an experimental SIMD kernel lab, not yet a full model runtime.
-- **Image inference:** Diffusers/PyTorch CPU baseline; OpenVINO/Optimum Intel where the exact checkpoint is supported.
-- **Web research:** provider-neutral search/open/extract tools, SearXNG/DDGS baseline and optional hosted providers; static extraction with browser fallback. See [web research architecture](docs/WEB_RESEARCH_ARCHITECTURE.md).
-- **Training-data flywheel:** explicit opt-in → privacy/provenance checks → quality evaluation → human curation → versioned SFT/preference/tool-use datasets. Raw logs are never training data by default.
 
-## Benchmark protocol
+### New correctness and GEMV evidence — 2026-12-09
 
-See [experiment matrix](docs/EXPERIMENT_MATRIX.md), [LLM matrix](configs/llm-matrix.yaml), [image matrix](configs/image-matrix.yaml), [web research config](configs/web-research.yaml) and `benchmarks/`.
+The Q4_K × Q8_K scalar, AVX2 and VNNI paths now pass an independent arithmetic oracle adapted from the pinned upstream GGML generic implementation: **10,000 randomized block pairs**, run 48299588931. A four-row shared-activation AVX2 kernel measured 16.3757 ns/output block versus 18.7138 ns for four independent calls (12.5% lower median latency) on an Intel Xeon 6975P-C runner. This remains a hot-cache microbenchmark, not model-level evidence. See [2026 optimization review](docs/RONIN_CPU_2026_OPTIMIZATION_REVIEW.md).
 
-Rank quality and speed separately. Report prefill/decode tokens/s, TTFT, total latency, peak RSS and quality. The balanced ranking applies a minimum quality floor; cost per runner minute is informational only.
+### Mission and engineering rules
 
-## Constraints and honesty
+- Build the kernel, tensor, model-execution and runtime layers ourselves.
+- Keep a scalar reference and independently validate optimized paths against canonical GGML implementations.
+- Detect CPU features at runtime; retain safe fallbacks.
+- Benchmark on identical hardware, model hashes, prompts, contexts and thread settings.
+- Publish raw evidence, failures and limitations. Never turn a microbenchmark ratio into a model-level claim.
+- Keep the CPU core free and open under the MIT License. Commercial services and separately distributed proprietary products may use separate terms; see the licensing policy.
 
-- Hosted runners are ephemeral and subject to quotas, concurrency and job-duration limits.
-- Model downloads/caches and artifacts do not create persistent compute.
-- A durable control plane, queue, database and artifact storage are required for interactive use.
-- No result is benchmarked until an actual run produces evidence.
-- Missing metrics are null, never zero; failures and OOMs remain in the record.
-- Public holdouts are reproducible but not blind.
-- Training contribution is OFF by default and requires explicit consent.
+### Roadmap
 
-## Quick start
+1. **R0 — Kernel correctness:** canonical GGML parity, randomized fixtures and sanitizer checks.
+2. **R1 — GEMV:** multi-block/multi-row kernels and cache/streaming benchmarks against llama.cpp.
+3. **R2 — GGUF/tensors:** defensive GGUF reader and tensor layer.
+4. **R3 — Model execution:** one architecture, intermediate tensor and logits parity.
+5. **R4 — Runtime:** CLI/API, scheduler, memory limits and diagnostics.
+6. **R5 — End-to-end:** prefill/decode tokens/s, TTFT, latency and RSS on identical workloads.
 
-1. Read the [master roadmap](docs/ROADMAP.md).
-2. Read the [experiment matrix](docs/EXPERIMENT_MATRIX.md).
-3. Run `python scripts/validate_holdouts.py`.
-4. Run the repository validation workflow before changing benchmark/config contracts.
+See [the bilingual roadmap](docs/ROADMAP.md), [runtime architecture](docs/RONIN_CPU_RUNTIME.md), and [Q4_K benchmark report](docs/RONIN_CPU_Q4K_VNNI.md).
 
-## Current CPU compact-model tournament
+### Repository map
 
-The repository now includes a **four-model, 50-question CPU tournament**: [CPU model tournament](.github/workflows/benchmark-llm-smoke.yml). It runs all candidates serially on the same GitHub-hosted CPU runner. Run it from GitHub Actions → CPU model tournament → Run workflow, selecting 1, 2 or 4 threads.
+- runtime/ronin_cpu/ — native CPU kernels
+- benchmarks/ — benchmark workloads and fixtures
+- tests/ — correctness and contract tests
+- configs/ — pinned model and experiment definitions
+- docs/ — bilingual architecture, roadmap and evidence
 
-The active Q4_K_M candidates are:
-- Runtime: [llama.cpp](https://github.com/ggml-org/llama.cpp), immutable commit [`756aea708a097e27c1aa437c4f1a2059c592ab8a`](https://github.com/ggml-org/llama.cpp/commit/756aea708a097e27c1aa437c4f1a2059c592ab8a).
-- [Qwen3.5-4B Q4_K_M](https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF), revision `8d43d97`.
-- [Granite 4.2 3B Q4_K_M](https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF), revision `c40945d`.
-- [LFM2 2.6B Q4_K_M](https://huggingface.co/LiquidAI/LFM2-2.6B-GGUF), revision `a759abd`; hybrid architecture, interpreted separately from dense transformers.
-- [MiniCPM5 15B / 2.5B active Q4_K_M](https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B-GGUF), revision `9f0e57b2c67d789c4d746ea10090653fa37886c9`; sparse MoE stress test, fixed 2048-token context.
+### Licensing
 
-Each downloaded file's SHA-256 is calculated and retained in its run artifact. The recorded hash is a per-run integrity identifier, not an independently published upstream checksum. The first run completed the three llama-bench tests but the holdout harness failed because it passed an unsupported long CLI flag; see docs/CPU_SMOKE_BENCHMARK.md for measured results and failure analysis. The fix and 15B model are now queued for rerun.
-- Performance: `llama-bench`, 512 prompt tokens, 128 generated tokens, 3 repetitions.
-- Quality holdout: all 50 deterministic Spanish prompts; the CLI uses the model's instruct chat template and references are never sent to the model.
+The RoninCPU core is MIT-licensed. The MIT grant applies to the files and components covered by the repository's LICENSE file. Commercial hosted services, managed deployments, support, proprietary orchestration, and separately distributed products may be offered under separate commercial agreements. A commercial agreement cannot retroactively withdraw MIT rights already granted to recipients of MIT-licensed code. Third-party dependencies and model weights retain their own licenses.
 
-Artifacts include runner hardware, engine version, model hash, raw throughput output, structured benchmark JSON, sanitized prompt responses and a summary. No quality ranking is published until evaluator calibration and blind/human scoring pass the quality floor.
+See LICENSE and docs/COMMERCIAL-LICENSING.md.
 
-## RoninCPU experimental runtime
+---
 
-The custom CPU kernel lab implements scalar, AVX2 and runtime-dispatched AVX-512 Q4_0 block dot products. In a controlled three-repeat hot-cache microbenchmark on an Intel Xeon Platinum 8573C hosted runner, AVX-512 measured 4.36 ns/block vs 9.11 ns/block AVX2 and 18.69 ns/block scalar (4.29× vs scalar, 2.09× vs AVX2; matching checksums). An earlier AMD EPYC 7763 run measured AVX2 at 2.53× vs scalar; the two hosts are not directly comparable. This is **not** an end-to-end inference speedup. See [runtime research and roadmap](docs/RONIN_CPU_RUNTIME.md) and [kernel baseline](docs/RONIN_CPU_KERNEL_BASELINE.md).
+## Castellano
 
-See [CPU benchmark protocol](docs/CPU_SMOKE_BENCHMARK.md) for the exact run contract and limitations.
+RoninCPU es un proyecto de ingeniería con vocación de código abierto para construir un runtime nativo de inferencia CPU para modelos de lenguaje cuantizados. Empezamos por la capa donde se gana o se pierde rendimiento: productos escalares cuantizados, dequantización fusionada, GEMV, movimiento de memoria y selección de kernels según la CPU.
 
-## Repository status
+Este repositorio deja de ser principalmente una comparativa de wrappers o un prototipo de asistente. Su objetivo central es desarrollar un runtime independiente y medirlo frente a referencias externas fijadas.
 
-The repository contains benchmark specifications, candidate matrices and validation scaffolding. These are preparation artifacts, not proof that models have been benchmarked, a web app has been deployed or training has begun. Check workflow runs and linked artifacts for verified progress.
+### Evidencia actual — solo microbenchmarks de kernels
+
+| Prototipo | Host | Escalar | Ruta optimizada | Relación |
+|---|---|---:|---:|---:|
+| Producto por bloque Q4_0 | AMD EPYC 7763 | 14,19 ns/bloque | AVX2 5,61 ns/bloque | 2,53× |
+| Producto por bloque Q4_K × Q8_K | Intel Xeon 6975P-C | 127,871 ns/bloque | AVX2 19,310 ns; VNNI 18,559 ns | 6,62× / 6,89× |
+
+Son mediciones de microkernels con datos en caché frente a la referencia escalar del proyecto. **No** son mejoras de inferencia integral ni demuestran todavía una ventaja frente al kernel optimizado de llama.cpp. En la prueba Q4_K publicada, VNNI solo es 1,04× más rápido que AVX2.
+
+### Misión y reglas de ingeniería
+
+- Construir nuestras propias capas de kernel, tensores, ejecución de modelos y runtime.
+- Mantener una referencia escalar y validar las rutas optimizadas de forma independiente contra implementaciones canónicas de GGML.
+- Detectar capacidades de CPU en tiempo de ejecución y conservar rutas alternativas seguras.
+- Medir con el mismo hardware, hashes de modelos, prompts, contextos y configuración de hilos.
+- Publicar evidencias originales, fallos y limitaciones. Nunca convertir una relación de microbenchmark en una afirmación sobre modelos completos.
+- Mantener el núcleo CPU gratuito y abierto bajo licencia MIT. Los servicios comerciales y productos propietarios distribuidos por separado podrán tener condiciones distintas; consulta la política de licencias.
+
+### Hoja de ruta
+
+1. **R0 — Corrección de kernels:** paridad GGML canónica, fixtures aleatorios y sanitizers.
+2. **R1 — GEMV:** kernels multibloque/multifila y benchmarks de caché/streaming frente a llama.cpp.
+3. **R2 — GGUF/tensores:** lector GGUF defensivo y capa tensorial.
+4. **R3 — Ejecución de modelos:** una arquitectura, paridad de tensores intermedios y logits.
+5. **R4 — Runtime:** CLI/API, planificador, límites de memoria y diagnóstico.
+6. **R5 — Inferencia integral:** tokens/s de prefill/decode, TTFT, latencia y RSS con cargas idénticas.
+
+Consulta la [hoja de ruta bilingüe](docs/ROADMAP.md), la [arquitectura del runtime](docs/RONIN_CPU_RUNTIME.md) y el [informe Q4_K](docs/RONIN_CPU_Q4K_VNNI.md).
+
+### Estructura del repositorio
+
+- runtime/ronin_cpu/ — kernels nativos CPU
+- benchmarks/ — cargas y fixtures de benchmark
+- tests/ — pruebas de corrección y contratos
+- configs/ — definiciones fijadas de modelos y experimentos
+- docs/ — arquitectura, hoja de ruta y evidencias bilingües
+
+### Licencias
+
+El núcleo de RoninCPU utiliza licencia MIT. La concesión MIT se aplica a los archivos y componentes cubiertos por el archivo LICENSE del repositorio. Los servicios alojados, despliegues gestionados, soporte, orquestación propietaria y productos distribuidos por separado podrán ofrecerse mediante acuerdos comerciales independientes. Un acuerdo comercial no puede retirar retroactivamente los derechos MIT ya concedidos a quienes recibieron código bajo dicha licencia. Las dependencias y los pesos de terceros conservan sus propias licencias.
+
+Consulta LICENSE y docs/COMMERCIAL-LICENSING.md.
