@@ -108,13 +108,24 @@ int main() {
         return 0;
     }
 
-    constexpr std::size_t target_footprint = 64ULL * 1024ULL * 1024ULL;
+    // The hosted runner used for the first pass exposed a 260 MiB L3 cache.
+    // Use a 512 MiB sequential working set so the dataset is larger than that
+    // LLC; this is a streaming-like scan, not a cache-cold/random-access claim.
+    const char* footprint_env = std::getenv("RONIN_DATASET_MIB");
+    const std::size_t target_mib = footprint_env
+        ? static_cast<std::size_t>(std::strtoull(footprint_env, nullptr, 10))
+        : 512ULL;
+    if (target_mib < 1 || target_mib > 4096) {
+        std::cerr << "RONIN_DATASET_MIB must be between 1 and 4096.\\n";
+        return 4;
+    }
+    const std::size_t target_footprint = target_mib * 1024ULL * 1024ULL;
     const int row_cases[] = {1, 4, 16, 64};
     const int k_cases[] = {262144, 1048576};
     std::mt19937 rng(20261209);
     volatile float sink = 0.0f;
 
-    std::cout << "ronincpu_q4k_gemv,host_isa=avx2,cache_policy=rotating_dataset"
+    std::cout << "ronincpu_q4k_gemv,host_isa=avx2,cache_policy=sequential_large_working_set"
               << ",target_dataset_bytes=" << target_footprint
               << ",warmups=1,repetitions=3\n";
 
