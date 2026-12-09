@@ -80,6 +80,8 @@ El trabajo nativo no se tira: ya hay un forward Qwen3.5-4B de 32 capas híbridas
 
 Duplicar lector GGUF, tokenizer/BPE, plantillas de chat, muestreo, grafo, KV cache, estado recurrente, scheduler y servidor es mantener dos motores. No es el camino corto.
 
+El repositorio Ronin usa IDs de objetos Git SHA-256 y llama.cpp upstream usa SHA-1. Por eso el workflow manual traduce el historial completo mediante fast-export/fast-import antes de publicar `ronin-upstream-base`. El HEAD importado tendrá un ID SHA-256 nuevo de 64 caracteres; el pin upstream original sigue siendo `756aea708a097e27c1aa437c4f1a2059c592ab8a`. El workflow registra ambos IDs y no sobrescribe una rama distinta.
+
 ### Lo que heredamos
 
 GGUF y mmap, tokenizer, chat templates, arquitectura y grafo, KV cache/estado recurrente, scheduler, batching, sampling, CLI/servidor, formatos de cuantización y dispatch seguro de CPU.
@@ -95,5 +97,7 @@ Qwen3.5-4B Q4_K_M. Compilar upstream limpio, integrar un único delta Ronin y re
 ### Regla de aceptación
 
 Una mejora solo se conserva si compila, pasa corrección, completa el holdout y mejora tokens/s integral, TTFT/latencias y/o RSS en mediciones repetidas. Un microbenchmark no basta.
+
+El torneo nativo Qwen3.5 de diez variantes terminó sin victoria: la mejor configuración VNNI/4 hilos dio 3,06 tok/s frente a 10,14 tok/s de llama.cpp (0,302×). Se descarta el runtime nativo como ruta de producción; no es una prueba del nuevo kernel VNNI integrado en upstream. Ver [el informe medido](QWEN35_NATIVE_DECODE_TOURNAMENT_2026-12-09.md).
 
 Mientras se estabiliza esta arquitectura, los workflows quedan bajo ejecución manual; nada de torneos paralelos ni matrices automáticas.
