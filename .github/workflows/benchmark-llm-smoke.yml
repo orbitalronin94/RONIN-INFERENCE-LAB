@@ -28,7 +28,7 @@ concurrency:
 jobs:
   cpu-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - name: Download source archive (Git SHA-256 transport workaround)
         env:
