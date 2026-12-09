@@ -10,7 +10,7 @@ hardware_target:
 engines:
   - id: llama.cpp
     repo: https://github.com/ggml-org/llama.cpp
-    revision: ad10e73
+    revision: 756aea708a097e27c1aa437c4f1a2059c592ab8a
     class: cpp
     priority: baseline
     formats: [GGUF]
@@ -58,16 +58,45 @@ temperature: 0
 seed: 424242
 
 models:
-  - id: qwen2.5-0.5b-instruct-smoke
+  - id: qwen3.5-4b-instruct
+    repo: ggml-org/Qwen3.5-4B-GGUF
+    file: Qwen3.5-4B-Q4_K_M.gguf
+    tier: compact-main
+    purpose: current-general-reasoning-and-tool-use-baseline
+    revision: 8d43d97
+    sha256: compute-and-record-per-artifact
+    quantization: Q4_K_M
+    license: apache-2.0
+    enabled: true
+    notes: "Official ggml-org conversion; 4B, approx 3.03 GB weights. Verify CPU compatibility and record file SHA-256 in every run."
+  - id: qwen2.5-0.5b-instruct-legacy-control
     repo: bartowski/Qwen2.5-0.5B-Instruct-GGUF
     file: Qwen2.5-0.5B-Instruct-Q4_K_M.gguf
-    tier: smoke-control
-    purpose: first-real-run-baseline
+    tier: legacy-smoke-control
+    purpose: validate-harness-regressions-only
     revision: 21ef230
     sha256: 6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653
     quantization: Q4_K_M
     license: apache-2.0
-    enabled: true
+    enabled: false
+  - id: hy-mt3-1.8b
+    repo: tencent/Hy-MT3-1.8B-GGUF
+    tier: specialist-translation
+    purpose: multilingual-translation-specialist-not-general-chat
+    revision: pin-after-hash-review
+    quantization: Q4_K_M
+    license: apache-2.0
+    enabled: false
+    notes: "Released 2026-11-24; official GGUF supports llama.cpp. Add to translation-only scorecard."
+  - id: mobilellm-r2-2.5b
+    repo: facebook/MobileLLM-R2-2.5B-GGUF
+    tier: compact-agentic
+    purpose: reasoning-coding-and-tool-use
+    revision: pin-after-access-review
+    quantization: Q4_K_M
+    license: fair-noncommercial-research-license
+    enabled: false
+    notes: "Released 2026-11-30; gated files and non-commercial research license. Do not use for commercial deployment."
   - id: qwen-small-control
     repo: Qwen
     tier: small
