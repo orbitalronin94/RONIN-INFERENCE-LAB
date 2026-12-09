@@ -79,7 +79,8 @@ A code change to the maintained llama.cpp runtime is allowed only when it increa
 
 **M0 — Freeze the laboratory (in progress)**
 - Stop automatic push/PR benchmark tournaments and matrix fan-out.
-- Keep benchmark workflows manual via `workflow_dispatch` while the architecture settles.
+- Audited all 12 workflow YAML files on `main`: none currently declares `push`, `pull_request`, `pull_request_target` or `schedule` triggers. Benchmark workflows are manual via `workflow_dispatch`.
+- Keep benchmark workflows manual while the architecture settles.
 - Preserve existing runs, logs, artifacts and historical measurements.
 - One active run already started before the trigger changes may continue; trigger changes do not terminate a running GitHub Actions job.
 - The completed native Qwen3.5 10-way tournament produced no win: best VNNI/4-thread result 3.06 tok/s versus llama.cpp 10.14 tok/s (0.302×). The custom native runtime is rejected as the production path; see [the measured report](QWEN35_NATIVE_DECODE_TOURNAMENT_2026-12-09.md).
@@ -226,7 +227,8 @@ Solo se permite modificar el runtime mantenido de llama.cpp cuando el cambio aum
 
 **M0 — Congelar el laboratorio (en curso)**
 - Eliminar torneos y matrices automáticas disparados por push/PR.
-- Mantener workflows de benchmark solo bajo `workflow_dispatch` mientras se estabiliza la arquitectura.
+- Auditoría de los 12 YAML de workflows en `main`: ninguno declara triggers `push`, `pull_request`, `pull_request_target` o `schedule`. Los benchmarks quedan bajo `workflow_dispatch`.
+- Mantener workflows de benchmark solo manuales mientras se estabiliza la arquitectura.
 - Conservar ejecuciones, logs, artefactos y mediciones históricas.
 - Una ejecución que ya estaba activa antes de cambiar los triggers puede continuar; modificar los triggers no termina un job de Actions que ya está en marcha.
 - Nada de bucles recurrentes ni benchmarks que se relancen a sí mismos.
