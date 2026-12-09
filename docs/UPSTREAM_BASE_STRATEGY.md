@@ -116,7 +116,13 @@ Solo kernels Q4_K/Q8_K, GEMV full-row y reutilización de activaciones, preparac
 
 ### Regla de velocidad obligatoria\n\nNo se cambia el runtime upstream salvo para hacerlo más rápido de forma medida. Cada hipótesis vive en una rama aislada desde el mismo SHA; las que pierden o no muestran una victoria clara se eliminan. Un resultado caliente no basta: se contabilizan preparación, copias, caché, arranque, memoria y efecto en el modelo completo. Solo se combinan hipótesis que ya hayan ganado por separado, y la combinación debe volver a superar el A/B integral. El roadmap puede avanzar con profiling, tests, baseline y documentación sin introducir parches de rendimiento no demostrados.\n\n### Primer experimento
 
-Qwen3.5-4B Q4_K_M. Compilar upstream limpio, integrar un único delta Ronin y repetir A/B secuencial en el mismo runner. El candidato actual es V7 AVX2 full-row con escalas preparadas: dos torneos independientes en tres runners muestran una ventaja caliente repetible de aproximadamente 5–10%, con checksums coincidentes. Preparar cuesta 3,1–5,4 ms y añade 262.144 bytes para el tensor sintético probado. Esto habilita el experimento integral, no su integración automática. VNNI queda descartado: su implementación actual pierde frente a upstream. El V7 solo entra en llama.cpp mantenido si el A/B de Qwen3.5 completo demuestra más velocidad neta tras incluir preparación, caché, memoria y arranque.
+
+
+### Baseline integral Qwen3.5
+
+La primera baseline limpia de 50 prompts terminó en [run 48414330093](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48414330093): AMD EPYC 9V45, 4 hilos, prefill 56,039 tok/s, decode 11,881 tok/s, 50/50 prompts completados, TTFT mediana 1,043 s y RSS máximo 11,46 GiB. Véase [baseline v2](../benchmarks/results/2026-12-09-qwen35-4b-cpu-baseline-v2.md). Es la repetición 1 de 3; faltan dos ejecuciones independientes.
+
+Qwen3.5-4B Q4_K_M. El mejor candidato de microkernel sintético es V7 AVX2 full-row con escalas preparadas: tres torneos independientes en tres runners muestran 1,062×–1,078×, 1,051×–1,083× y 1,069×–1,095× frente a upstream; los nueve checksums coinciden y la prueba independiente de 10.000 bloques pasó. Preparar cuesta 3,1–5,4 ms y añade 262.144 bytes para el tensor sintético probado. Sin embargo, la primera prueba con pesos Q4_K reales de Qwen3.5 falló paridad en `blk.20.ffn_down.weight` (error absoluto máximo 2,74774) antes de medir. V7 está bloqueado: primero debe pasar la corrección con pesos reales; si no, se descarta. VNNI queda descartado: su implementación actual pierde frente a upstream. Ningún parche entra en llama.cpp mantenido sin una victoria neta del modelo completo.
 
 ### Regla de aceptación
 
