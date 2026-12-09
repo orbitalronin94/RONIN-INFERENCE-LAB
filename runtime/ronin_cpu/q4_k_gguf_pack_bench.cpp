@@ -141,7 +141,11 @@ int benchmark_real_model(const std::string& model_path, bool projection_only) {
     warmup.clear();
     warmup.shrink_to_fit();
 
+
+    constexpr std::array<int, 3> kTileSizes{{16, 64, 256}};
     std::array<double, kRepetitions> direct_samples{};
+    std::array<std::array<double, kRepetitions>, kTileSizes.size()> tiled_samples{};
+    std::array<std::uint64_t, kTileSizes.size()> tiled_hashes{};
     std::array<double, kRepetitions> materialize_samples{};
     std::uint64_t direct_hash = 0;
     std::uint64_t materialized_hash = 0;
@@ -158,6 +162,28 @@ int benchmark_real_model(const std::string& model_path, bool projection_only) {
     report_samples(direct_samples);
     struct rusage direct_usage {};
     getrusage(RUSAGE_SELF, &direct_usage);
+
+    for (std::size_t tile = 0; tile < kTileSizes.size(); ++tile) {
+        for (int rep = 0; rep < kRepetitions; ++rep) {
+            std::vector<Q4KBlockStorage> packed;
+            const auto start = std::chrono::steady_clock::now();
+            if (!ronin::gguf::pack_q4k_tensor_view_block_major(
+                    *view, packed, &error, kTileSizes[tile])) {
+                std::cerr << "tiled real GGUF pack failed: " << error << '\n';
+                return 28;
+            }
+            tiled_samples[tile][rep] = elapsed_ms(start);
+            tiled_hashes[tile] = checksum(packed);
+        }
+        report_samples(tiled_samples[tile]);
+        if (tiled_hashes[tile] != direct_hash) {
+            std::cerr << "real GGUF tiled/direct checksum mismatch tile_rows="
+                      << kTileSizes[tile] << '\n';
+            return 29;
+        }
+    }
+    struct rusage tiled_usage {};
+    getrusage(RUSAGE_SELF, &tiled_usage);
 
     for (int rep = 0; rep < kRepetitions; ++rep) {
         const auto start = std::chrono::steady_clock::now();
@@ -179,16 +205,24 @@ int benchmark_real_model(const std::string& model_path, bool projection_only) {
     struct rusage materialized_usage {};
     getrusage(RUSAGE_SELF, &materialized_usage);
 
-    std::cout << "real_model_tensor,rows,K,source_bytes,direct_pack_median_ms,"
-                 "direct_pack_p90_ms,materialize_plus_pack_median_ms,"
-                 "materialize_plus_pack_p90_ms,extra_source_vector_bytes,"
-                 "direct_peak_rss_kb,materialize_peak_rss_kb,repetitions,checksum"
+
+    std::cout << "real_model_tensor,rows,K,source_bytes,direct_median_ms,direct_p90_ms,"
+                 "tile16_median_ms,tile16_p90_ms,tile64_median_ms,tile64_p90_ms,"
+                 "tile256_median_ms,tile256_p90_ms,materialize_plus_pack_median_ms,"
+                 "materialize_plus_pack_p90_ms,extra_source_vector_bytes,max_scratch_bytes,"
+                 "direct_peak_rss_kb,tiled_peak_rss_kb,materialize_peak_rss_kb,repetitions,checksum"
               << '\n';
     std::cout << '"' << selected->name << '"' << "," << rows << "," << k << ","
               << view->bytes << "," << std::fixed << std::setprecision(3)
-              << direct_samples[5] << "," << direct_samples[9] << ","
-              << materialize_samples[5] << "," << materialize_samples[9] << ","
-              << view->bytes << "," << direct_usage.ru_maxrss << ","
+              << direct_samples[5] << "," << direct_samples[9];
+    for (std::size_t tile = 0; tile < kTileSizes.size(); ++tile)
+        std::cout << "," << tiled_samples[tile][5] << "," << tiled_samples[tile][9];
+    const std::uint64_t max_scratch_bytes =
+        static_cast<std::uint64_t>(std::min(rows, kTileSizes.back())) *
+        static_cast<std::uint64_t>(blocks) * sizeof(Q4KBlockStorage);
+    std::cout << "," << materialize_samples[5] << "," << materialize_samples[9] << ","
+              << view->bytes << "," << max_scratch_bytes << ","
+              << direct_usage.ru_maxrss << "," << tiled_usage.ru_maxrss << ","
               << materialized_usage.ru_maxrss << "," << kRepetitions << ","
               << direct_hash << '\n';
     return 0;
