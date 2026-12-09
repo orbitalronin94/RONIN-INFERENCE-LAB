@@ -234,11 +234,11 @@ This is a real single recurrent block, not full-model generation and not yet a c
 
 ### Reference-alignment correction (before expanding to attention)
 
-A source audit against the Hugging Face Qwen3.5 reference caught two details that scalar-vs-SIMD parity alone cannot detect:
-- GDN queries are scaled by `1 / sqrt(key_head_dim)` after L2 normalization.
-- Each key head is repeated into **two consecutive** value heads (`repeat_interleave`), not tiled and not interleaved as adjacent duplicate pairs from the wrong source ordering.
+A source audit against the pinned llama.cpp / GGML implementation caught two details that scalar-vs-SIMD parity alone cannot detect:
+- GDN queries are scaled by `1 / sqrt(S_v)` after L2 normalization.
+- GGML maps value head `h` to key head `h % H_k`. With 32 value heads and 16 key heads, the 16-key-head sequence is tiled twice; it is **not** `repeat_interleave`.
 
-Both are now corrected in `qwen35_recurrent_layer.cpp`. The previous 22.988 ms / 2.5807× number is a pre-correction microbenchmark and is superseded; it must not be used as the current recurrent-block result. The next Actions run revalidates the corrected code. This audit reinforces the distinction between implementation-path parity and numerical parity against the upstream model.
+The head mapping is now aligned with the actual GGML CPU kernel. The earlier GDN timings are pre-reference-correction and must not be used as current results. The next parity run checks the corrected implementation against llama.cpp logits.
 
 
 ### Corrected Gated DeltaNet benchmark
