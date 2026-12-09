@@ -19,3 +19,21 @@ Next gates:
 2. Run cache-resident and memory-streaming kernel tests with multiple block counts.
 3. Integrate the operator into a minimal GGUF execution path.
 4. Compare end-to-end decode tokens/s and TTFT against pinned llama.cpp on the same model/hash and runner.
+
+
+## AVX-512 runtime-dispatch measurement — 2026-12-09
+
+**Run:** GitHub Actions validation run 48293782726  
+**Runner:** Intel Xeon Platinum 8573C, 4 logical CPUs, 15,982 MB RAM; AVX-512F/BW, FMA and AVX-512 VNNI exposed.  
+**Compiler:** GCC on the hosted runner, O3, scalar auto-vectorization disabled; AVX-512 is compiled as a function-targeted variant and selected only after runtime CPU feature checks.  
+**Workload:** 500,000 repetitions of one synthetic 32-value Q4_0 block dot product, three repetitions after warmup. Scalar, AVX2 and AVX-512 paths produced the same checksum.
+
+| Kernel | Median ns/block | p90 ns/block | Blocks/s | Speedup vs scalar |
+|---|---:|---:|---:|---:|
+| Scalar reference | 18.6859 | 18.7773 | 53.52 million | 1.00× |
+| AVX2 | 9.11111 | 9.16810 | 109.76 million | 2.05× |
+| AVX-512 | 4.35805 | 4.50885 | 229.46 million | 4.29× |
+
+On this host, AVX-512 is 2.09× faster than the AVX2 implementation for this isolated kernel. This is not a cross-run comparison with the earlier AMD EPYC 7763 result; CPU and runner differed. The implementation uses AVX-512F/BW and FMA, not the available VNNI instructions yet.
+
+Next: implement a Q4_K block path that matches the actual Q4_K_M model format, then test AVX-512 VNNI activation quantization and streaming-memory workloads. Do not extrapolate these hot-cache Q4_0 figures to tokens/s.
