@@ -304,18 +304,24 @@ int main(int argc, char** argv) {
     const double scale_prepare_ms = elapsed_ms(cold_prepare_start);
     const double cold_pack_plus_scale_ms = first_pack_ms + scale_prepare_ms;
 
-    // The full-row kernel keeps accumulators live across K. It requires
-    // [output-row][K-block] weights, so measure the additional transpose
-    // explicitly rather than hiding it inside GEMV timing.
+    // The full-row kernel expects [output-row][K-block], which is already
+    // the canonical GGUF Q4_K payload order. Prepare directly from the
+    // read-only mmap view: no block-major intermediate and no transpose.
     std::vector<BlockQ4KPrepared> row_major_prepared(count);
-    const auto row_major_reorder_start = std::chrono::steady_clock::now();
-    for (int row = 0; row < rows; ++row) {
-        for (int block = 0; block < blocks; ++block) {
-            row_major_prepared[static_cast<std::size_t>(row) * blocks + block] =
-                prepared[static_cast<std::size_t>(block) * rows + row];
-        }
+    const auto* row_major_source =
+        reinterpret_cast<const BlockQ4K*>(ggml_weights);
+    std::array<double, kRepetitions> row_major_prepare_samples{};
+    const auto row_major_prepare_start = std::chrono::steady_clock::now();
+    for (std::size_t i = 0; i < count; ++i)
+        prepare_q4k_block(row_major_source[i], row_major_prepared[i]);
+    const double row_major_prepare_first_ms = elapsed_ms(row_major_prepare_start);
+    for (int rep = 0; rep < kRepetitions; ++rep) {
+        const auto start = std::chrono::steady_clock::now();
+        for (std::size_t i = 0; i < count; ++i)
+            prepare_q4k_block(row_major_source[i], row_major_prepared[i]);
+        row_major_prepare_samples[rep] = elapsed_ms(start);
     }
-    const double row_major_reorder_ms = elapsed_ms(row_major_reorder_start);
+    std::sort(row_major_prepare_samples.begin(), row_major_prepare_samples.end());
 
     std::array<double, kRepetitions> scale_prepare_samples{};
     for (int rep = 0; rep < kRepetitions; ++rep) {
@@ -386,7 +392,8 @@ int main(int argc, char** argv) {
     std::cout << "tensor,rows,K,blocks_per_row,source_bytes,packed_bytes,prepared_bytes,"
                  "direct_mmap_pack_first_ms,direct_mmap_pack_median_ms,direct_mmap_pack_p90_ms,"
                  "scale_prepare_first_ms,scale_prepare_median_ms,cold_pack_plus_scale_ms,"
-                 "row_major_reorder_ms,row_major_prepared_bytes,peak_rss_kb,repetitions\n";
+                 "row_major_mmap_prepare_first_ms,row_major_mmap_prepare_median_ms,"
+                 "row_major_mmap_prepare_p90_ms,row_major_prepared_bytes,peak_rss_kb,repetitions\n";
     std::cout << '"' << tensor_name << '"' << ',' << rows << ',' << k << ','
               << blocks << ',' << view->bytes << ','
               << weights.size() * sizeof(BlockQ4K) << ','
@@ -397,7 +404,9 @@ int main(int argc, char** argv) {
               << pack_samples[(9 * kRepetitions + 9) / 10 - 1] << ','
               << scale_prepare_ms << ','
               << scale_prepare_samples[kRepetitions / 2] << ','
-              << cold_pack_plus_scale_ms << ',' << row_major_reorder_ms << ','
+              << cold_pack_plus_scale_ms << ',' << row_major_prepare_first_ms << ','
+              << row_major_prepare_samples[kRepetitions / 2] << ','
+              << row_major_prepare_samples[(9 * kRepetitions + 9) / 10 - 1] << ','
               << row_major_prepared.size() * sizeof(BlockQ4KPrepared) << ','
               << usage.ru_maxrss << ','
               << kRepetitions << '\n';
