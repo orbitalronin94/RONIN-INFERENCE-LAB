@@ -26,28 +26,32 @@
 - The more promising candidate is the Ronin prepared-scale full-row path: one real Qwen3.5 Q4_K tensor showed a 1.046–1.138× range versus upstream x86 on earlier three-runner tests, with a retained prepared copy and cold preparation cost. This remains a single-tensor result with synthetic Q8_K activations, not a model throughput win.
 - Its integration problem is now explicit: prepared weights need a lifetime-safe per-tensor cache/sidecar. Do not silently reinterpret canonical GGUF storage or make every Q4_K consumer read a private layout.
 
-## Current minimal candidate — runtime-dispatched VNNI
+## Current measured candidate — prepared-scale V7 AVX2
 
-The new experiment script `scripts/patch_upstream_q4k_vnni.py` adds a function-level AVX-512 VNNI implementation immediately beside the existing x86 Q4_K dot operation. It:
-- keeps the upstream `ggml_vec_dot_q4_K_q8_K` signature and the `nrc=1` contract;
-- does not change `type_traits_cpu.nrows`, the scheduler, row layout or quantization format;
-- caches CPU feature detection rather than checking ISA on every output row;
-- retains the upstream AVX2 implementation and generic fallback as the default on unsupported CPUs;
-- preserves the Q4_K affine minimum correction and per-block scale semantics.
+The three-runner kernel tournament and its independent repeat show that the V7 full-row AVX2 kernel with pre-unpacked Q4_K scales is consistently faster than the pinned upstream x86 kernel on this synthetic 4096×4096 projection:
+- First tournament: 1.062×–1.102×, median 1.078×.
+- Independent repeat: 1.051×–1.083×, median 1.054×.
+- All six runner executions passed checksum parity.
+- Preparation cost: approximately 3.1–5.4 ms; prepared representation adds 262,144 bytes (+2.78%) for the tested tensor.
 
-The implementation is a candidate only. It has not yet been compiled or benchmarked against the pinned full-model upstream build. The manual workflow `.github/workflows/benchmark-upstream-q4k-vnni.yml` is the acceptance experiment; no speedup is claimed before its artifacts exist.
+This is sufficient to justify a carefully isolated full-model experiment, **not** to merge the kernel. The V7 benchmark uses a prepared sidecar layout; the upstream dot ABI receives row pointers and does not itself provide tensor ownership/lifetime. A cache cannot be added casually. Any integration must prove bounded memory, safe invalidation on model unload, correct behavior with mmap and non-AVX2 fallback, and a net Qwen3.5 speed increase after cold-start/preparation costs.
 
-## First safe patch hypothesis
+## Rejected candidate — AVX-512 VNNI
 
-Add an **opt-in prepared-Q4_K CPU path** behind upstream's existing GGML Q4_K dot operation boundary. Keep canonical GGUF bytes and upstream's current AVX2 implementation as the default/fallback. Add a bounded, per-tensor prepared-scale cache only for the target projection set, then measure cache build cost, bytes, cold start and repeated decode use. No global repack by default.
+The current Ronin VNNI row kernel measured about 2.5× slower than upstream x86 on both VNNI-capable runners. Do not dispatch it or spend integration effort on this implementation. The workflow failure in run 48411674000 was a build-target error, not a performance result; the kernel's rejection is based on the separate completed kernel tournament.
 
-Before model integration, the patch must pass:
+## Speed-only integration gate
+
+No runtime patch enters the maintained llama.cpp fork unless paired complete-model A/B demonstrates a repeatable net speed increase. Preserve the upstream AVX2 and generic paths as controls/fallbacks. Reject any candidate that only wins a synthetic kernel test, loses after preparation/memory costs, is inconclusive, or materially regresses prefill/decode, latency or RSS.
+
+Before any candidate integration, require:
 - exact Q4_K/Q8_K block and full-row output checks against upstream generic;
 - ASan/UBSan and non-AVX2 fallback tests;
-- the actual Qwen3.5 target tensor with identical activation bytes and repeated A/B timings;
-- cache lifecycle/release tests and an explicit upper memory bound.
+- real Qwen3.5 tensors with identical activation bytes and repeated A/B timings;
+- bounded cache lifecycle/release tests, safe model-unload invalidation and explicit memory cap;
+- full-model prefill/decode, TTFT, p50/p95, load/cold-start and peak-RSS comparison.
 
-The 50-prompt full-model A/B remains the final acceptance gate. If the cache cost or full-model result loses, delete the candidate.
+If any gate loses, delete the candidate rather than retaining a slower runtime path.
 
 ## Source and license notes
 
