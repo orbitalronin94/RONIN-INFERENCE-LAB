@@ -173,9 +173,7 @@ replacement = needle + r"""
         type == GGML_TYPE_Q4_K &&
         num_rows_per_vec_dot == 1 &&
         q4k_scale_cache != NULL &&
-        q4k_scale_cache->data != NULL &&
-        ggml_cpu_has_avx2() &&
-        ggml_cpu_has_fma();
+        q4k_scale_cache->data != NULL;
 #else
     const struct ggml_tensor * q4k_scale_cache = NULL;
     const bool use_q4k_scale_cache = false;
