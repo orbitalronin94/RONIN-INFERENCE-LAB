@@ -41,7 +41,7 @@ The official `llama-bench` tool separates prompt-processing (pp) and text-genera
 
 ## Quality policy
 
-The full 50-question run stores model responses alongside evaluator references/rubrics for offline scoring. The references are **not** included in model prompts. No automatic correctness score is claimed in this smoke test. Do not rank or promote a model from these five samples.
+The 50-question tournament runs one isolated job per pinned model (Qwen3.5 4B, Granite 4.2 3B, LFM2 2.6B) and stores sanitized responses alongside evaluator references/rubrics for offline scoring. Each run uses llama.cpp conversation mode so the model's instruct chat template is applied. The references are **not** included in model prompts. No automatic correctness score is claimed in this smoke test. Do not rank or promote a model from these five samples.
 
 Next CP-01 increments:
 1. Confirm this workflow completes on the hosted runner and retain its artifact.
