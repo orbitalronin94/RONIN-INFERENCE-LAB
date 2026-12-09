@@ -1,13 +1,5 @@
 name: Qwen3.5-4B — 10-way RoninCPU vs llama.cpp tournament
 on:
-  push:
-    branches:
-      - feat/qwen35-4b-native-execution
-    paths:
-      - ".github/workflows/qwen35-10way-ronin-vs-llama.yml"
-  pull_request:
-    paths:
-      - ".github/workflows/qwen35-10way-ronin-vs-llama.yml"
   workflow_dispatch:
 permissions:
   contents: read
