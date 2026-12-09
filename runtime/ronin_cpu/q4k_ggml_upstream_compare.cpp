@@ -56,13 +56,13 @@ bool check_fp16_table() {
         const float candidate = fp16_to_fp32_table(static_cast<std::uint16_t>(h));
         if (std::isnan(reference)) {
             if (!std::isnan(candidate)) {
-                std::cerr << "FP16 table NaN mismatch h=" << h << '\\n';
+                std::cerr << "FP16 table NaN mismatch h=" << h << '\n';
                 return false;
             }
         } else if (reference != candidate) {
             std::cerr << "FP16 table mismatch h=" << h
                       << " reference=" << reference
-                      << " candidate=" << candidate << '\\n';
+                      << " candidate=" << candidate << '\n';
             return false;
         }
     }
@@ -433,8 +433,9 @@ int main() {
     std::cout << "interleaved_variant,pack_ms,median_ms,p90_ms,median_ns_per_output_block,p90_ns_per_output_block,checksum\n";
     if (has_f16c) {
         measure_interleaved_q4k(
-            {"ggml_x86", "ronin_v3_fp16_table", "ronin_v5_scale_shuffle",
-             "ronin_v6_f16c_broadcast", "ronin_2row_shared_q8"}, 0.0,
+            std::array<const char*, 5>{"ggml_x86", "ronin_v3_fp16_table",
+                "ronin_v5_scale_shuffle", "ronin_v6_f16c_broadcast",
+                "ronin_2row_shared_q8"}, 0.0,
             [&](int variant) -> std::vector<float> {
                 if (variant == 0) return run_ggml_upstream(p);
                 if (variant == 1) return run_ronin_avx2_fused_row_v3_table(p);
@@ -444,8 +445,8 @@ int main() {
             });
     } else {
         measure_interleaved_q4k(
-            {"ggml_x86", "ronin_v3_fp16_table", "ronin_v5_scale_shuffle",
-             "ronin_2row_shared_q8"}, 0.0,
+            std::array<const char*, 4>{"ggml_x86", "ronin_v3_fp16_table",
+                "ronin_v5_scale_shuffle", "ronin_2row_shared_q8"}, 0.0,
             [&](int variant) -> std::vector<float> {
                 if (variant == 0) return run_ggml_upstream(p);
                 if (variant == 1) return run_ronin_avx2_fused_row_v3_table(p);
