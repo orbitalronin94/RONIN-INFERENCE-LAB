@@ -377,3 +377,21 @@ Preparation took 3.81–4.77 ms per 4096×4096 matrix. Based on the measured per
 The workflow also emitted a no-inline assembly diagnostic for the preparation and v7 functions. It confirms the prepared kernel loads the expanded scale/min bytes and retains the F16C/scale-shuffle arithmetic; the diagnostic build intentionally disables inlining and is not the assembly used for timed measurements.
 
 **Next gate:** add a real-GGUF layer benchmark that prepares representative Q4_K tensors once, runs repeated decode-like GEMVs, and reports cold pack, warm-cache reuse, peak RSS and exact output parity against pinned GGML. Then integrate only if the end-to-end break-even is positive at realistic token counts. No tokens/s or TTFT claim is made here.
+
+
+### Independent repeat of prepared-scale v7 across six runner executions (2026-12-09)
+
+Run **48364504030** repeated the same 31-repetition, three-warmup, rotated interleaved tournament on three additional runner instances. The assembly diagnostic was also corrected to include the v7 prepared kernel; all three jobs successfully emitted its no-inline assembly index, compiled the timed binary and passed exact parity. The six-run combined sample now covers AMD EPYC 7763 (three instances), AMD EPYC 9V74 (two instances) and Intel Xeon 6975P-C (one instance).
+
+| Runner CPU | GGML x86 median | Ronin v7 prepared | v7 improvement |
+|---|---:|---:|---:|
+| AMD EPYC 9V74, repeat | 0.4371 ms | **0.4076 ms** | **6.8%** |
+| Intel Xeon 6975P-C, repeat | 0.4838 ms | **0.4635 ms** | **4.2%** |
+| AMD EPYC 9V74, second replica | 0.4124 ms | **0.3838 ms** | **6.9%** |
+| AMD EPYC 7763, replica A | 0.5319 ms | **0.4729 ms** | **11.1%** |
+| AMD EPYC 7763, replica B | 0.5385 ms | **0.4741 ms** | **12.0%** |
+| AMD EPYC 7763, replica C | 0.5354 ms | **0.4700 ms** | **12.2%** |
+
+All six v7 runs beat the same-run pinned GGML x86 median; the independent interleaved medians show the same direction. Every implementation retained checksum `-7200220.217` and exact parity against the generic GGML oracle. The measured one-time prepared-scale conversion was 3.81–5.22 ms. Using the per-run GGML-minus-v7 savings, the derived fixture break-even is now approximately **75–188 repeated projections**. This range is sensitive to runner CPU and is not a production cache policy.
+
+This is now repeatable cross-vendor evidence for the prepared metadata representation on the tested CPUs, not a universal x86 guarantee. It still uses synthetic weights and a single 4096×4096 shape. Keep v7 experimental until a real GGUF layer is run with real Q4_K weights, representative Q8_K activations, the same pinned GGML oracle, and full preparation/RSS/reuse accounting.
