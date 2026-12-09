@@ -81,8 +81,8 @@ std::vector<float> run_ggml(const block_q4_K* weights,
     return output;
 }
 
-// Block-major [K-block][output-row] GEMV. The packer deliberately emits
-// this layout so four output rows consume each Q8_K activation block once.
+// Block-major [K-block][output-row] GEMV. This indexing is part of the
+// packer/kernel contract: four adjacent rows reuse each Q8_K activation block.
 std::vector<float> run_ronin_v5(const std::vector<BlockQ4K>& weights,
                                 const std::vector<BlockQ8K>& activations,
                                 int rows, int blocks) {
