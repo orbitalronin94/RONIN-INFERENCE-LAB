@@ -54,15 +54,21 @@ Do not maintain a parallel GGUF reader, tokenizer, scheduler, sampler, graph eng
 - Remove any candidate that fails the full-model speed gate, even if its microbenchmark wins.
 - Roadmap work continues in parallel through profiling, reproducible baselines, test coverage, upstream sync and documentation; none of those tasks authorizes a slower runtime patch.
 
+
+## Current pristine Qwen3.5 baseline
+
+The first clean 50-prompt upstream holdout completed in [run 48414330093](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48414330093): AMD EPYC 9V45, 4 threads, prefill 56.039 tok/s, decode 11.881 tok/s, 50/50 prompts completed, median TTFT 1.043 s, peak child RSS 11.46 GiB. See [baseline v2](../benchmarks/results/2026-12-09-qwen35-4b-cpu-baseline-v2.md). This is repeat 1 of 3; two independent repeats remain before the baseline is considered stable.
+
 ## First integration target
 
 Qwen3.5-4B Q4_K_M, exact model revision and SHA-256 already recorded in the benchmark manifests.
 
-1. Build pristine upstream at the pinned revision on the runner.
-2. Integrate exactly one Ronin delta into the corresponding upstream GGML CPU operation.
-3. Run paired `llama-bench` prefill/decode and deterministic output smoke on the same runner, model bytes, compiler flags and thread count.
-4. If the short gate wins, run the full 50-prompt holdout and collect TTFT, p50/p95 latency, load time and peak RSS.
-5. Keep the patch only if correctness passes and the complete workload improves. Include dispatch, packing/preparation and memory costs; no microbenchmark-only promotion.
+1. Build pristine upstream at the pinned revision on the runner and establish the 50-prompt Qwen3.5 holdout baseline.
+2. Validate a candidate against real Q4_K weight tensors and identical activation bytes before writing any llama.cpp runtime patch.
+3. Only after real-weight correctness passes, create one isolated patch behind the existing GGML CPU operation boundary; upstream remains the default/fallback.
+4. Run paired `llama-bench` prefill/decode and deterministic output smoke on the same runner, model bytes, compiler flags and thread count.
+5. If the short gate wins, run the full 50-prompt holdout and collect TTFT, p50/p95 latency, load time and peak RSS.
+6. Keep the patch only if correctness passes and the complete workload improves. Include dispatch, packing/preparation and memory costs; no microbenchmark-only promotion.
 
 The current best candidate is the prepared-scale AVX2 full-row V7 path, not VNNI. Two separate three-runner kernel tournaments show a repeatable warm projection win: the first run measured 1.062×–1.078×; the repeat measured 1.051×–1.083×. Both retained checksum parity. Preparation costs about 3.1–5.4 ms and adds 262,144 bytes for the tested synthetic tensor. This justified the next real-weight correctness experiment, but that gate currently fails: run 48415965972 found max absolute output error 2.74774 on `blk.20.ffn_down.weight` before timing. V7 is blocked; no real-weight speed claim exists. Fix parity first, otherwise discard it. It is **not** eligible for full-model testing or runtime integration yet. VNNI is rejected (about 2.5× slower than upstream). The next task is to determine whether V7 can be integrated with safe tensor lifetime/cache handling and still improve complete Qwen3.5 inference after all costs.
 
