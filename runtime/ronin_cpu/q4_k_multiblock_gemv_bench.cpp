@@ -115,14 +115,15 @@ int main() {
     }
 
     // K is chosen per tier so the per-bank minimum fits the target footprint.
-    // 32 KiB fits the 48 KiB/core L1d on the measured host; 256 KiB fits L2;
-    // 8/64 MiB exceed private L2 but fit its 260 MiB LLC; 512 MiB exceeds it.
+    // 16 KiB fits per-core L1d on the observed hosts; 256 KiB fits private L2;
+    // 8 MiB exceeds L2. 64 MiB may fit a large LLC or exceed a smaller one;
+    // 512 MiB exceeds both observed LLC sizes. CPU/cache topology is captured.
     const WorkingSet working_sets[] = {
-        {"L1_32K", 32ULL * 1024ULL, 512},
+        {"L1_16K", 16ULL * 1024ULL, 256},
         {"L2_256K", 256ULL * 1024ULL, 4096},
-        {"LLC_8M", 8ULL * 1024ULL * 1024ULL, 65536},
-        {"LLC_64M", 64ULL * 1024ULL * 1024ULL, 262144},
-        {"LARGE_512M", 512ULL * 1024ULL * 1024ULL, 1048576},
+        {"L2_LLC_8M", 8ULL * 1024ULL * 1024ULL, 65536},
+        {"WORKING_SET_64M", 64ULL * 1024ULL * 1024ULL, 262144},
+        {"WORKING_SET_512M", 512ULL * 1024ULL * 1024ULL, 1048576},
     };
     const int row_cases[] = {4, 16, 64};
     std::mt19937 rng(20261209);
