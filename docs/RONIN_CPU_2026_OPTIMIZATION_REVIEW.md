@@ -190,7 +190,16 @@ Checksums matched. **Do not select the widest ISA blindly.** Keep per-row VNNI d
 
 The same run measured exact-zero Q8_K block skipping, with parity checked against the scalar oracle. On EPYC 9V74, 25% zero blocks improved 19.086 → 14.317 ns/block (~25.0%), and 50% improved 19.039 → 9.578 ns (~49.7%). On Xeon 6975P-C, 25% improved 17.532 → 13.216 ns (~24.6%), and 50% improved 17.386 → 8.614 ns (~50.4%). EPYC 7763 showed a noisy 25% baseline (43.280 ns no-skip vs 23.900 ns skip), so that cell is not a clean cross-host estimate; at 50%, it improved 24.580 → 12.405 ns (~49.5%). At 0% sparsity, skipping provides no benefit and timings are noisy. Only exact all-zero Q8_K blocks are skipped; no near-zero threshold or real-model sparsity claim is made.
 
-A follow-up benchmark revision raises each timing sample set from 5 to 11 repetitions and uses the median and nearest-rank p90, rather than treating the maximum of five samples as a stable p90. Its three-runner repeat is in progress under Actions run **48336115395**.
+A follow-up benchmark revision raises each timing sample set from 5 to 11 repetitions and uses the median and nearest-rank p90. The three-runner repeat **48336115395** completed successfully, and the independent oracle + ASan/UBSan validation passed in **48336115664**.
+
+The 11-sample repeat refines the comparison:
+| CPU / replica | AVX2 shared 4-row, tile 256/512 | VNNI shared 4-row, tile 256/512 | 25% exact-zero skip | 50% exact-zero skip |
+|---|---:|---:|---:|---:|
+| Xeon 6975P-C (replica 1) | 17.523 ns (256) | 19.657 ns (256) | 17.380 → 13.164 ns (24.2%) | 17.561 → 8.702 ns (50.5%) |
+| EPYC 9V45 | 13.175 ns (512) | 13.411 ns (512) | 13.001 → 9.708 ns (25.3%) | 13.121 → 6.600 ns (49.7%) |
+| Xeon 6975P-C (replica 2) | 17.033 ns (256) | 19.374 ns (256) | 17.177 → 13.053 ns (24.0%) | 17.201 → 8.561 ns (50.2%) |
+
+The repeat strengthens the decision: AVX2 four-row is ~12–14% faster than VNNI four-row on the two Xeon 6975P-C replicas; VNNI is ~1.8% slower than AVX2 on EPYC 9V45. The widest ISA is not the fastest kernel for this shape. Exact-zero skipping is stable in the repeat: ~24–25% at 25% sparsity and ~50% at 50%. All compared outputs retain matching checksums. The repeat did not include EPYC 7763, so that host's earlier noisy result remains a separate data point.
 
 This is the strongest evidence so far for testing a prepacked block-major layout: it improved the same 4096×4096 shape on four distinct CPU SKUs, unlike the inconsistent small-block prefetch experiment. It remains a single-thread synthetic projection benchmark. The next gates are to include the transformation in a model-load path, measure aggregate model load/RSS, exercise real GGUF tensor layouts and compare end-to-end decode against pinned llama.cpp. Do not silently rewrite the user's GGUF or claim the matrix result is a model speedup.
 
