@@ -98,10 +98,11 @@ A code change to the maintained llama.cpp runtime is allowed only when it increa
 **M2 — Lock the full-model baseline**
 - Model: `ggml-org/Qwen3.5-4B-GGUF`, revision `8d43d97`, file `Qwen3.5-4B-Q4_K_M.gguf`.
 - Model SHA-256: `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
-- Start with 4 CPU threads; same host, build flags, context, prompt order, output cap, sampling settings and model bytes for both variants.
-- Run the persistent 50-prompt holdout, not just `llama-bench`.
-- Record load time, prefill tok/s, decode tok/s, TTFT, per-prompt latency, p50/p95, peak RSS, generated token IDs and failures.
-- **Exit:** three repeatable pristine-upstream runs with raw JSON/CSV artifacts and a stable baseline. Existing llama.cpp baseline results are historical reference, not a substitute for this new matched baseline.
+- First clean baseline completed: [run 48414330093](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48414330093), [report](../benchmarks/results/2026-12-09-qwen35-4b-cpu-baseline-v2.md).
+- Runner AMD EPYC 9V45, 4 threads. `llama-bench`: prefill **56.039 tok/s**, decode **11.881 tok/s**. 50/50 prompts completed, zero failed; 8 reached the 256-token cap. Median TTFT 1.043 s, p90 1.253 s, peak child RSS 11.46 GiB.
+- Keep identical build flags, context, prompt order, output cap, sampling settings and model bytes for both variants. Run the persistent 50-prompt holdout, not just `llama-bench`.
+- Record load time, prefill tok/s, decode tok/s, TTFT, per-prompt latency, p50/p95, peak RSS, generated token IDs and failures. Quality remains unscored until blind/human review.
+- **Exit:** three independent pristine-upstream holdout runs with raw artifacts and a stable baseline. Run 48414330093 is repeat 1; two more clean repeats remain.
 
 **M3 — Promote only a speed-winning Ronin delta**
 - Current sole candidate under investigation: prepared-scale full-row V7 AVX2. It has not passed the real-GGUF correctness gate yet. Two independent three-runner interleaved kernel tournaments beat pinned upstream GGML x86 on all six runner executions. First run: 1.062×–1.078× (median 1.074×); repeat: 1.051×–1.083× (median 1.054×). Checksums matched. These are synthetic warm-projection results, not full-model wins. Preparation cost was about 3.1–5.4 ms and the prepared representation adds 262,144 bytes for the tested tensor. See [the measured tournament report](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md).
