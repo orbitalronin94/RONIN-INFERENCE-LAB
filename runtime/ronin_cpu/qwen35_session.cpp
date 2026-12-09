@@ -105,7 +105,7 @@ bool Qwen35Session::forward_token(const Qwen35Model& model, std::uint32_t token_
     std::cerr << "ronin_profile token=" << token_id
               << " layers_ms=" << layers_ms
               << " output_head_ms=" << output_ms
-              << " total_ms=" << (layers_ms + output_ms) << '\\n';
+              << " total_ms=" << (layers_ms + output_ms) << '\n';
     for (float value : logits) {
         if (!std::isfinite(value))
             return fail("Qwen3.5 output head produced a non-finite logit");
