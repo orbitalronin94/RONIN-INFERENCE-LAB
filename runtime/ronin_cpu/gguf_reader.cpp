@@ -6,6 +6,12 @@
 #include <limits>
 #include <set>
 #include <utility>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace ronin::gguf {
 namespace {
@@ -295,6 +301,100 @@ bool get_alignment(const File& file, std::uint32_t& alignment, std::string* erro
 }
 
 }  // namespace
+
+MappedFile::~MappedFile() { close(); }
+
+MappedFile::MappedFile(MappedFile&& other) noexcept
+    : fd_(other.fd_), data_(other.data_), size_(other.size_) {
+    other.fd_ = -1;
+    other.data_ = nullptr;
+    other.size_ = 0;
+}
+
+MappedFile& MappedFile::operator=(MappedFile&& other) noexcept {
+    if (this != &other) {
+        close();
+        fd_ = other.fd_;
+        data_ = other.data_;
+        size_ = other.size_;
+        other.fd_ = -1;
+        other.data_ = nullptr;
+        other.size_ = 0;
+    }
+    return *this;
+}
+
+bool MappedFile::open_readonly(const std::string& path, std::string* error) {
+    close();
+    fd_ = ::open(path.c_str(), O_RDONLY);
+    if (fd_ < 0) {
+        if (error) *error = "cannot open mapped GGUF file: " + std::string(std::strerror(errno));
+        return false;
+    }
+    struct stat st {};
+    if (::fstat(fd_, &st) != 0 || st.st_size <= 0) {
+        if (error) *error = "cannot stat mapped GGUF file or file is empty";
+        close();
+        return false;
+    }
+    size_ = static_cast<std::uint64_t>(st.st_size);
+    if (size_ > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max())) {
+        if (error) *error = "mapped GGUF file exceeds addressable size";
+        close();
+        return false;
+    }
+    void* mapped = ::mmap(nullptr, static_cast<std::size_t>(size_), PROT_READ, MAP_PRIVATE, fd_, 0);
+    if (mapped == MAP_FAILED) {
+        data_ = nullptr;
+        if (error) *error = "mmap failed for GGUF file: " + std::string(std::strerror(errno));
+        close();
+        return false;
+    }
+    data_ = static_cast<const std::uint8_t*>(mapped);
+    return true;
+}
+
+void MappedFile::close() noexcept {
+    if (data_ && size_) ::munmap(const_cast<std::uint8_t*>(data_), static_cast<std::size_t>(size_));
+    data_ = nullptr;
+    size_ = 0;
+    if (fd_ >= 0) ::close(fd_);
+    fd_ = -1;
+}
+
+const std::uint8_t* MappedFile::data() const noexcept { return data_; }
+std::uint64_t MappedFile::size() const noexcept { return size_; }
+
+std::optional<TensorView> map_tensor(
+    const File& file, const MappedFile& mapping, const TensorInfo& tensor, std::string* error) {
+    if (!mapping.data() || mapping.size() != file.file_size) {
+        if (error) *error = "mapped file size does not match parsed GGUF file";
+        return std::nullopt;
+    }
+    if (file.data_offset > file.file_size ||
+        tensor.offset > std::numeric_limits<std::uint64_t>::max() - file.data_offset) {
+        if (error) *error = "GGUF tensor absolute offset overflows";
+        return std::nullopt;
+    }
+    if (file.alignment == 0 || tensor.offset % file.alignment != 0) {
+        if (error) *error = "GGUF tensor offset is misaligned";
+        return std::nullopt;
+    }
+    std::string size_error;
+    const auto bytes = tensor_storage_bytes(tensor, &size_error);
+    if (!bytes) {
+        if (error) *error = size_error.empty()
+            ? "cannot map tensor with unsupported GGML storage type " + std::to_string(tensor.ggml_type)
+            : size_error;
+        return std::nullopt;
+    }
+    const std::uint64_t absolute = file.data_offset + tensor.offset;
+    if (absolute > file.file_size || *bytes > file.file_size - absolute) {
+        if (error) *error = "mapped tensor payload is outside GGUF file bounds";
+        return std::nullopt;
+    }
+    return TensorView{mapping.data() + absolute, *bytes, tensor.ggml_type, tensor.dimensions};
+}
 
 std::optional<std::uint64_t> tensor_storage_bytes(const TensorInfo& tensor, std::string* error) {
     struct TypeLayout { std::uint32_t block; std::uint32_t bytes; };
