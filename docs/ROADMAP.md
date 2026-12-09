@@ -69,9 +69,12 @@ Build a native, quantization-aware CPU inference runtime for modern language mod
 - Exit: malformed-file tests and exact tensor extraction on fixtures.
 
 **R3 — Minimal transformer execution**
-- Choose one architecture and implement embeddings, RMSNorm, RoPE, attention, KV cache, MLP/SwiGLU and output projection.
-- Compare intermediate tensors and final logits against a pinned reference.
-- Exit: documented logits parity on a small model.
+- **First architecture selected: Qwen3-0.6B dense decoder** (standard decoder-only path: embeddings, RMSNorm, RoPE, GQA attention, KV cache, SwiGLU and output projection). It is the smallest current Qwen3 dense model and keeps the first vertical slice focused on a conventional transformer.
+- Keep the already-pinned Qwen3.5-4B Q4_K_M as the R5 full-model performance target. Do not mix its more complex/hybrid execution requirements into the first R3 implementation.
+- Operator order: GGUF tensor extraction/dtype handling → RMSNorm → RoPE → Q/K/V projection → GQA attention → KV-cache update/read → SwiGLU → output projection/logits.
+- Compare every intermediate tensor and final logits against the pinned llama.cpp reference; preserve a scalar oracle for each new operator before adding ISA-specific paths.
+- Validate full-prefill output against token-by-token cached decode, including cache positions, sequence boundaries and reset/reuse.
+- Exit: pinned small-model logits parity with documented numeric tolerances, greedy next-token agreement on a fixed prompt set, and sanitizer-clean operator/KV-cache tests.
 
 **R4 — Runtime and scheduler**
 - Stable local CLI/API, model lifecycle, bounded memory, thread policy, cancellation and diagnostics.
