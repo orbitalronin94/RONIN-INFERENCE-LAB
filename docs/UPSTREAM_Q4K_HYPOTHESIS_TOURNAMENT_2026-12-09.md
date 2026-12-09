@@ -57,6 +57,18 @@ A second completed three-runner run [48412789821](https://github.com/orbitalroni
 
 Median repeat speedup: **1.054×**. All three checksums still match. This second sample is more conservative than the first and supports a repeatable warm-kernel improvement of roughly 5–8%, not a whole-model claim. Preparation in this run was about 3.05–4.92 ms, with the same +262,144-byte prepared representation. The first and second runs therefore agree on direction, but full-model integration still needs a separate measured win.
 
+## Third synthetic repeat and independent block-parity test
+
+The updated workflow [run 48417847204](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48417847204) added an independent 10,000-block Q4_K × Q8_K reference test for V7. All three runners passed that test and the synthetic projection benchmark again showed a warm V7 win:
+
+| Runner | Upstream median | V7 median | Speedup |
+|---|---:|---:|---:|
+| EPYC 7763 | 0.6049 ms | 0.5637 ms | 1.073× |
+| EPYC 7763 | 0.6114 ms | 0.5720 ms | 1.069× |
+| EPYC 9V74 | 0.4280 ms | 0.3910 ms | 1.095× |
+
+Median speedup: **1.073×**. All checksums matched. This increases confidence in the synthetic microkernel result, but it does not resolve the separate real-GGUF parity failure recorded below. The independent random-block test's tolerance is 0.5% relative; it must not be mistaken for real-tensor or full-model validation.
+
 ## Real-GGUF validation: correctness gate currently fails
 
 The first real-weight Qwen3.5 projection attempt [run 48415965972](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48415965972) successfully built the pinned GGML libraries and compiled the new harness on all three runners, but V7 failed output parity on the selected real tensor `blk.20.ffn_down.weight` (maximum absolute error 2.74774). No timing result from this run is valid; the harness stopped before measuring. This is a correctness failure, not evidence that V7 is faster or slower on the real tensor.
