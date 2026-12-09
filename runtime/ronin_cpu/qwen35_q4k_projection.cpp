@@ -169,6 +169,55 @@ float dot_q4k_q8k_avx2_row(const BlockQ4K* weights,
 
 } // namespace
 
+bool q4k_dequantize_row_f32(const gguf::TensorView& weights, std::size_t row,
+                           float* output, std::string* error) {
+    auto fail = [&](const char* message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (!output || !weights.data) return fail("null Q4_K row dequantization argument");
+    if (weights.ggml_type != 12 || weights.dimensions.size() != 2)
+        return fail("Q4_K row dequantization requires a 2-D GGML_TYPE_Q4_K tensor");
+    const std::uint64_t k64 = weights.dimensions[0];
+    const std::uint64_t rows64 = weights.dimensions[1];
+    if (k64 == 0 || k64 % 256 != 0 ||
+        k64 > std::numeric_limits<std::size_t>::max() ||
+        rows64 > std::numeric_limits<std::size_t>::max())
+        return fail("Q4_K row dequantization dimensions are invalid");
+    const std::size_t k = static_cast<std::size_t>(k64);
+    const std::size_t rows = static_cast<std::size_t>(rows64);
+    if (row >= rows) return fail("Q4_K row index is out of range");
+    const std::size_t blocks_per_row = k / 256;
+    if (rows > std::numeric_limits<std::size_t>::max() / blocks_per_row ||
+        rows * blocks_per_row > std::numeric_limits<std::size_t>::max() / sizeof(BlockQ4K) ||
+        weights.bytes != rows * blocks_per_row * sizeof(BlockQ4K))
+        return fail("Q4_K row payload size does not match tensor dimensions");
+
+    const auto* all_rows = reinterpret_cast<const BlockQ4K*>(weights.data);
+    const BlockQ4K* blocks = all_rows + row * blocks_per_row;
+    for (std::size_t block_index = 0; block_index < blocks_per_row; ++block_index) {
+        const BlockQ4K& block = blocks[block_index];
+        const float d = fp16_to_fp32(block.d);
+        const float dmin = fp16_to_fp32(block.dmin);
+        for (int group = 0; group < 8; ++group) {
+            std::uint8_t scale = 0, minimum = 0;
+            get_scale_min_k4(group, block.scales.data(), &scale, &minimum);
+            const std::size_t packed_offset = static_cast<std::size_t>(group / 2) * 32;
+            const std::size_t output_offset = block_index * 256 +
+                                              static_cast<std::size_t>(group) * 32;
+            for (std::size_t i = 0; i < 32; ++i) {
+                const std::uint8_t packed = block.qs[packed_offset + i];
+                const std::uint8_t q4 = (group & 1) ? (packed >> 4) : (packed & 0x0f);
+                output[output_offset + i] =
+                    d * static_cast<float>(scale) * static_cast<float>(q4) -
+                    dmin * static_cast<float>(minimum);
+            }
+        }
+    }
+    if (error) error->clear();
+    return true;
+}
+
 bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
                   float* output, bool force_scalar, std::string* error) {
     auto fail = [&](const char* message) {
