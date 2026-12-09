@@ -11,6 +11,7 @@ namespace ronin::qwen35 {
 // with the full-row AVX2/FMA kernel when available (scalar fallback otherwise).
 // This is a single projection primitive, not a complete transformer layer.
 bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
-                  float* output, std::string* error = nullptr) noexcept;
+                  float* output, bool force_scalar = false,
+                  std::string* error = nullptr);
 
 } // namespace ronin::qwen35
