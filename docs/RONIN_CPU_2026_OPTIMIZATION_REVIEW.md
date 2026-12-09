@@ -116,7 +116,7 @@ On the same run's Intel Xeon 6975P-C runner (4 logical CPUs), three-repeat hot-c
 - Four-row shared-activation AVX2: **16.3757 ns/output block** (p90 16.5737), a **12.5% lower median latency** in this run.
 - Both paths produced the same checksum. This repeats the direction of the earlier AMD EPYC 7763 result, but remains a small hot-cache benchmark; it is not evidence of a 12.5% end-to-end tokens/s gain.
 
-The four-row kernel remains experimental pending broader working-set tests (L1/L2/LLC/streaming), more independent runner executions, sanitizers and a minimal GGUF/logits-parity integration. No kernel is promoted based on this result alone.
+The four-row primitive remains experimental after the broader matrix: 16/64-row grouping was consistently positive in the latest three replicas, but four-row behavior still regressed on the Intel host at 8 MiB and 512 MiB. Add sanitizers and a same-host llama.cpp comparison before considering promotion. No kernel is promoted based on these results alone.
 
 
 ### Multi-row working-set matrix across three runners (2026-12-09)
