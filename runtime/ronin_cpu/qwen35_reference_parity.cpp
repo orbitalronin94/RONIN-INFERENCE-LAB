@@ -1,0 +1,145 @@
+#include "qwen35_session.h"
+
+#include "llama.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <iostream>
+#include <limits>
+#include <string>
+#include <vector>
+
+namespace {
+struct Metrics {
+    double max_abs = 0.0;
+    double sum_abs = 0.0;
+    double sum_sq = 0.0;
+    double max_ref_abs = 0.0;
+    std::size_t ronin_top1 = 0;
+    std::size_t reference_top1 = 0;
+};
+
+Metrics compare_logits(const std::vector<float>& ronin,
+                       const float* reference, std::size_t count) {
+    Metrics result;
+    result.ronin_top1 = static_cast<std::size_t>(
+        std::distance(ronin.begin(), std::max_element(ronin.begin(), ronin.end())));
+    result.reference_top1 = static_cast<std::size_t>(
+        std::distance(reference, std::max_element(reference, reference + count)));
+    for (std::size_t i = 0; i < count; ++i) {
+        const double a = ronin[i];
+        const double b = reference[i];
+        const double error = std::fabs(a - b);
+        result.max_abs = std::max(result.max_abs, error);
+        result.sum_abs += error;
+        result.sum_sq += error * error;
+        result.max_ref_abs = std::max(result.max_ref_abs, std::fabs(b));
+    }
+    return result;
+}
+
+void print_metrics(std::size_t token_id, const Metrics& m, std::size_t count) {
+    const double mae = m.sum_abs / static_cast<double>(count);
+    const double rmse = std::sqrt(m.sum_sq / static_cast<double>(count));
+    std::cout << "token_id=" << token_id
+              << " max_abs=" << m.max_abs
+              << " mae=" << mae
+              << " rmse=" << rmse
+              << " max_reference_abs=" << m.max_ref_abs
+              << " ronin_top1=" << m.ronin_top1
+              << " llama_top1=" << m.reference_top1
+              << " top1_match=" << (m.ronin_top1 == m.reference_top1 ? 1 : 0)
+              << '\n';
+}
+}
+
+int main(int argc, char** argv) {
+    if (argc != 2) {
+        std::cerr << "usage: qwen35-reference-parity MODEL.gguf\n";
+        return 2;
+    }
+    constexpr std::size_t vocab_size = 248320;
+    constexpr std::uint32_t tokens[] = {1, 2};
+    std::string error;
+
+    ronin::qwen35::Qwen35Model ronin_model;
+    if (!ronin_model.load_q4km(argv[1], &error)) {
+        std::cerr << "Ronin model load failed: " << error << '\n';
+        return 3;
+    }
+    ronin::qwen35::Qwen35Session ronin_session;
+
+    llama_backend_init();
+    llama_model_params model_params = llama_model_default_params();
+    model_params.n_gpu_layers = 0;
+    llama_model* reference_model = llama_model_load_from_file(argv[1], model_params);
+    if (!reference_model) {
+        std::cerr << "llama.cpp model load failed\n";
+        llama_backend_free();
+        return 4;
+    }
+    const llama_vocab* vocab = llama_model_get_vocab(reference_model);
+    if (!vocab || static_cast<std::size_t>(llama_vocab_n_tokens(vocab)) != vocab_size) {
+        std::cerr << "llama.cpp vocabulary size mismatch\n";
+        llama_model_free(reference_model);
+        llama_backend_free();
+        return 5;
+    }
+    llama_context_params context_params = llama_context_default_params();
+    context_params.n_ctx = 16;
+    context_params.n_batch = 1;
+    context_params.n_ubatch = 1;
+    context_params.n_seq_max = 1;
+    context_params.n_threads = 4;
+    context_params.n_threads_batch = 4;
+    llama_context* reference_context = llama_init_from_model(reference_model, context_params);
+    if (!reference_context) {
+        std::cerr << "llama.cpp context initialization failed\n";
+        llama_model_free(reference_model);
+        llama_backend_free();
+        return 6;
+    }
+
+    std::vector<float> ronin_logits;
+    bool all_top1_match = true;
+    for (const std::uint32_t token_id : tokens) {
+        if (!ronin_session.forward_token(ronin_model, token_id, ronin_logits,
+                                          16, false, &error)) {
+            std::cerr << "Ronin token forward failed: " << error << '\n';
+            llama_free(reference_context);
+            llama_model_free(reference_model);
+            llama_backend_free();
+            return 7;
+        }
+        llama_token token = static_cast<llama_token>(token_id);
+        llama_batch batch = llama_batch_get_one(&token, 1);
+        const int decode_result = llama_decode(reference_context, batch);
+        if (decode_result != 0) {
+            std::cerr << "llama.cpp decode failed: " << decode_result << '\n';
+            llama_free(reference_context);
+            llama_model_free(reference_model);
+            llama_backend_free();
+            return 8;
+        }
+        const float* reference_logits = llama_get_logits_ith(reference_context, -1);
+        if (!reference_logits) {
+            std::cerr << "llama.cpp returned null logits\n";
+            llama_free(reference_context);
+            llama_model_free(reference_model);
+            llama_backend_free();
+            return 9;
+        }
+        const Metrics metrics = compare_logits(ronin_logits, reference_logits, vocab_size);
+        print_metrics(token_id, metrics, vocab_size);
+        all_top1_match = all_top1_match && metrics.ronin_top1 == metrics.reference_top1;
+    }
+
+    std::cout << "qwen35_two_token_llama_reference_comparison=COMPLETE\n"
+              << "qwen35_two_token_top1_match=" << (all_top1_match ? "PASS" : "FAIL") << '\n';
+    llama_free(reference_context);
+    llama_model_free(reference_model);
+    llama_backend_free();
+    return 0;
+}
