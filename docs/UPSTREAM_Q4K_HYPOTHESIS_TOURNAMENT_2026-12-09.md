@@ -77,6 +77,20 @@ The harness now calls `ggml_cpu_init()` before invoking upstream kernels and com
 
 The independent Q4_K reference test also exercises V7 on 10,000 random blocks and FP16 edge cases; it passed on all three runners at the documented 0.5% numerical tolerance. The dispatch test now keeps AVX2 selected instead of the slower VNNI candidate.
 
+## Corrected real-GGUF weight A/B: V7 passes on one runner
+
+The corrected harness [run 48420237579](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48420237579) calls `ggml_cpu_init()` before invoking upstream kernels. On an Intel Xeon Platinum 8573C, it passed parity against both upstream x86 and upstream generic on three real Qwen3.5 Q4_K tensors. The prior apparent failure was caused by the uninitialized upstream FP16 tables, not by V7.
+
+| Real tensor | Rows × K | Upstream median | V7 median | Speedup | Prep | Extra bytes | Break-even |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `blk.20.ffn_down.weight` | 2560 × 9216 | 0.8551 ms | 0.7995 ms | **1.069×** | 3.18 ms | 368,640 | 57 calls |
+| `blk.23.ffn_up.weight` | 9216 × 2560 | 0.9892 ms | 0.8875 ms | **1.115×** | 2.65 ms | 368,640 | 26 calls |
+| `blk.23.ffn_gate.weight` | 9216 × 2560 | 0.9258 ms | 0.8969 ms | **1.032×** | 2.60 ms | 368,640 | 90 calls |
+
+Maximum absolute error was about (2\times10^{-6}); RMS relative error rounded to zero at the report precision. Checksums matched to the shown precision. Median warm speedup across the three tensors: **1.069×**.
+
+This is now a valid real-weight projection win, but still one CPU runner and deterministic synthetic Q8_K activations. It does not include actual model activations, GGML graph scheduling, cache lookup/lifetime, prefill/decode mix or end-to-end tokens/s. Next gate: repeat the real-weight A/B on three runners, then prototype a model-owned bounded prepared cache and run paired full-model A/B. No runtime patch is promoted yet.
+
 ## Speed-only promotion rule
 
 No candidate is merged into the maintained llama.cpp fork unless paired complete-model inference is faster after charging preparation, cache, memory and cold-start costs. Any candidate that loses, is statistically inconclusive, or causes a material regression in prefill/decode, latency or memory is rejected. Only individually winning candidates may be combined; combinations must pass the full A/B gate again.
