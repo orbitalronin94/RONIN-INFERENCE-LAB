@@ -75,3 +75,12 @@ El benchmark principal es de bloques y con datos en caché. En una prueba A/B in
 3. Comparación en el mismo host contra Q4_K × Q8_K de llama.cpp fijado.
 4. Integración mínima GGUF/operadores y paridad de logits.
 5. Prefill/decode integral, tokens/s, TTFT, latencia total y RSS máximo.
+
+
+### Matriz de working sets y dependencia de CPU
+
+La prueba ampliada 48304689059 ejecutó 4/16/64 filas con conjuntos de 16 KiB, 256 KiB, 8 MiB, 64 MiB y 512 MiB en tres runners independientes (dos AMD EPYC 9V74, L3 de 32 MiB; un Intel Xeon 6973P-C, L3 de 480 MiB). Se midieron al menos 65.536 bloques de salida por caso, con una pasada de calentamiento y tres repeticiones. La paridad escalar/AVX2/compartida y los checksums coincidieron en todos los casos.
+
+La variante compartida fue consistentemente más rápida para 16 y 64 filas en las tres réplicas; el speedup mediano/rango fue 1,026–1,228× para 16 filas y 1,008–1,150× para 64 filas según el tamaño de trabajo. Para 4 filas hubo dos pequeñas regresiones en el Intel 6973P-C (8 MiB y 512 MiB). El resultado de 64 MiB también cambia según la caché: cabe en los 480 MiB L3 del Intel, pero excede los 32 MiB L3 de los AMD.
+
+Esto no convierte al kernel en una optimización universal. Una medición anterior en Intel Xeon 8573C (L3 260 MiB) mostró pérdidas en un conjunto de 64 MiB. La decisión de dispatch debe esperar más réplicas Intel, sanitizers y una comparación de inferencia completa. El kernel de cuatro filas sigue siendo experimental; no se atribuye ninguna mejora de tokens/s.
