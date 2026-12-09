@@ -32,9 +32,9 @@ jobs:
         run: |
           mkdir -p artifacts/ronin-cpu
           if grep -qw avx2 /proc/cpuinfo; then
-            c++ -O3 -std=c++17 -mavx2 -mfma runtime/ronin_cpu/q4_0_gemv.cpp -o /tmp/ronin-q4-kernel
+            c++ -O3 -fno-tree-vectorize -std=c++17 -mavx2 -mfma runtime/ronin_cpu/q4_0_gemv.cpp -o /tmp/ronin-q4-kernel
           else
-            c++ -O3 -std=c++17 runtime/ronin_cpu/q4_0_gemv.cpp -o /tmp/ronin-q4-kernel
+            c++ -O3 -fno-tree-vectorize -std=c++17 runtime/ronin_cpu/q4_0_gemv.cpp -o /tmp/ronin-q4-kernel
           fi
           /tmp/ronin-q4-kernel 500000 | tee artifacts/ronin-cpu/q4-kernel-benchmark.txt
       - name: Validate holdouts
