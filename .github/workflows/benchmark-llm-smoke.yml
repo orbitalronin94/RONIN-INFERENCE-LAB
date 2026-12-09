@@ -10,6 +10,11 @@ on:
         type: choice
         options: ["1", "2", "4"]
   pull_request:
+    paths:
+      - "scripts/run_llm_smoke.py"
+      - "benchmarks/text-holdout-50.jsonl"
+      - "configs/llm-matrix.yaml"
+      - "docs/CPU_SMOKE_BENCHMARK.md"
   push:
     branches: [main]
     paths:
