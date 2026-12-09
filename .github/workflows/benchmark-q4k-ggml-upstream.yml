@@ -84,7 +84,7 @@ jobs:
           GGML_BASE_LIB="$(find .runtime/llama.cpp/build -name 'libggml-base.a' -print -quit)"
           test -n "$GGML_CPU_LIB"
           test -n "$GGML_BASE_LIB"
-          c++ -O3 -std=c++17 -fno-tree-vectorize \
+          c++ -O3 -march=native -std=c++17 \
             -I .runtime/llama.cpp/ggml/include \
             -I .runtime/llama.cpp/ggml/src \
             -I .runtime/llama.cpp/ggml/src/ggml-cpu \
