@@ -330,7 +330,7 @@ void measure_interleaved_q4k(const std::array<const char*, N>& names,
     // Rotate execution order every repetition so one variant does not always
     // benefit from the same thermal/frequency position.
     for (int rep = 0; rep < kRepetitions; ++rep) {
-        for (int offset = 0; offset < 4; ++offset) {
+        for (int offset = 0; offset < static_cast<int>(N); ++offset) {
             const int variant = (rep + offset) % static_cast<int>(N);
             const auto start = std::chrono::steady_clock::now();
             const auto output = run_variant(variant);
