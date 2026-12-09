@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Run a reproducible CPU smoke benchmark; preserve raw model outputs."""
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def run(cmd, timeout):
+    started = time.perf_counter()
+    p = subprocess.run(cmd, text=True, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, timeout=timeout)
+    return p.returncode, p.stdout, time.perf_counter() - started
+
+def parse_rate(output, label):
+    patterns = [
+        rf"{label}[^\\n]*?([0-9]+(?:\\.[0-9]+)?) tokens per second",
+        rf"{label}[^\\n]*?([0-9]+(?:\\.[0-9]+)?) t/s",
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, output, re.IGNORECASE)
+        if match:
+            return float(match.group(1))
+    return None
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--llama-cli", required=True)
+    ap.add_argument("--llama-bench", required=True)
+    ap.add_argument("--holdout", required=True)
+    ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--max-items", type=int, default=5)
+    ap.add_argument("--max-new-tokens", type=int, default=96)
+    ap.add_argument("--output", default="artifacts/llm-smoke")
+    args = ap.parse_args()
+
+    out = Path(args.output)
+    out.mkdir(parents=True, exist_ok=True)
+    model = Path(args.model)
+    if not model.is_file():
+        raise SystemExit(f"model file missing: {model}")
+
+    rows = [json.loads(line) for line in Path(args.holdout).read_text(encoding="utf-8").splitlines() if line.strip()]
+    # Deterministic breadth-first sample: one prompt per category, then fill in.
+    selected, seen = [], set()
+    for row in rows:
+        if row["category"] not in seen:
+            selected.append(row)
+            seen.add(row["category"])
+        if len(selected) == args.max_items:
+            break
+    if len(selected) < args.max_items:
+        selected.extend(r for r in rows if r not in selected and len(selected) < args.max_items)
+
+    manifest = {
+        "schema_version": 1,
+        "run_type": "pilot_smoke_not_full_holdout",
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "platform": platform.platform(),
+        "python": sys.version,
+        "cpu_count": os.cpu_count(),
+        "threads": args.threads,
+        "model_file": str(model),
+        "model_bytes": model.stat().st_size,
+        "model_sha256": sha256(model),
+        "items": [r["id"] for r in selected],
+        "max_new_tokens": args.max_new_tokens,
+        "temperature": 0,
+        "seed": 424242,
+    }
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+    bench_cmd = [args.llama_bench, "-m", str(model), "-p", "512", "-n", "128",
+                 "-t", str(args.threads), "-r", "3", "-o", "json"]
+    code, bench_output, bench_seconds = run(bench_cmd, timeout=3600)
+    (out / "llama-bench.raw.txt").write_text(bench_output, encoding="utf-8")
+    (out / "llama-bench.exit-code.txt").write_text(str(code) + "\n", encoding="utf-8")
+    if code != 0:
+        raise SystemExit(f"llama-bench failed ({code}); see raw artifact")
+    manifest["llama_bench_wall_seconds"] = bench_seconds
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+    outputs = []
+    for row in selected:
+        prompt = (
+            "Responde en español. Resuelve la tarea con claridad y justifica brevemente. "
+            "No inventes datos.\n\n" + row["prompt"]
+        )
+        cmd = [args.llama_cli, "-m", str(model), "-p", prompt,
+               "-n", str(args.max_new_tokens), "-t", str(args.threads),
+               "--temp", "0", "--seed", "424242",
+               "--no-display-prompt", "--simple-io"]
+        code, raw, elapsed = run(cmd, timeout=900)
+        (out / f"{row['id']}.raw.txt").write_text(raw, encoding="utf-8")
+        outputs.append({
+            "id": row["id"], "category": row["category"],
+            "prompt": row["prompt"], "output": raw[-12000:],
+            "exit_code": code, "wall_seconds": elapsed,
+            "prefill_tokens_per_second": parse_rate(raw, "prompt eval time"),
+            "decode_tokens_per_second": parse_rate(raw, "eval time"),
+            "reference": row["reference"],
+            "rubric": row["rubric"],
+            "evaluation_status": "awaiting_blind_or_human_scoring",
+        })
+        if code != 0:
+            print(f"WARNING: inference failed for {row['id']}", file=sys.stderr)
+
+    with (out / "responses.jsonl").open("w", encoding="utf-8") as f:
+        for row in outputs:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    summary = {
+        "schema_version": 1,
+        "status": "completed" if all(r["exit_code"] == 0 for r in outputs) else "partial",
+        "model_sha256": manifest["model_sha256"],
+        "threads": args.threads,
+        "prompt_count": len(outputs),
+        "successful_prompts": sum(r["exit_code"] == 0 for r in outputs),
+        "mean_prefill_tokens_per_second": (
+            sum(r["prefill_tokens_per_second"] for r in outputs if r["prefill_tokens_per_second"] is not None)
+            / max(1, sum(r["prefill_tokens_per_second"] is not None for r in outputs))
+        ),
+        "mean_decode_tokens_per_second": (
+            sum(r["decode_tokens_per_second"] for r in outputs if r["decode_tokens_per_second"] is not None)
+            / max(1, sum(r["decode_tokens_per_second"] is not None for r in outputs))
+        ),
+        "note": "Pilot smoke only. Raw outputs include evaluator references for artifact review; references were never sent to the model. No automated quality score is claimed.",
+    }
+    (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(summary, indent=2))
+    if summary["status"] != "completed":
+        raise SystemExit(1)
+
+if __name__ == "__main__":
+    main()
