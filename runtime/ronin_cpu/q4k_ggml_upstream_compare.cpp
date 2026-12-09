@@ -234,6 +234,13 @@ int main() {
               << " ggml q8[0]=" << static_cast<int>(p.ggml_activations[0].qs[0])
               << " custom bs0=" << p.activations[0].bsums[0]
               << " ggml bs0=" << p.ggml_activations[0].bsums[0] << '\\n';
+    float ggml_one_block = 123.0f;
+    ggml_vec_dot_q4_K_q8_K_generic(
+        256, &ggml_one_block, sizeof(float), p.ggml_row_major.data(),
+        sizeof(block_q4_K), p.ggml_activations.data(), sizeof(block_q8_K), 1);
+    const float ronin_one_block = dot_q4k_q8k_scalar(p.row_major[0], p.activations[0]);
+    std::cerr << "debug one_block ggml=" << ggml_one_block
+              << " ronin=" << ronin_one_block << '\\n';
     const auto ggml = run_ggml_upstream(p);
     const auto ggml_generic = run_ggml_generic(p);
     const auto ronin_scalar = run_ronin_scalar(p);
