@@ -1,0 +1,52 @@
+name: RoninCPU Q4_K cache-tier and DRAM GEMV matrix
+
+on:
+  pull_request:
+    paths:
+      - "runtime/ronin_cpu/q4_k_multiblock_gemv_bench.cpp"
+      - ".github/workflows/benchmark-ronincpu-gemv.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gemv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download exact source revision
+        env:
+          SOURCE_REPOSITORY: \${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_REF: \${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/source.tar.gz"
+          mkdir -p "$GITHUB_WORKSPACE/source"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE/source"
+
+      - name: Capture CPU, cache topology and memory
+        run: |
+          mkdir -p artifacts
+          lscpu | tee artifacts/lscpu.txt
+          free -h | tee artifacts/memory.txt
+          grep -m1 'cache size' /proc/cpuinfo | tee artifacts/proc-cache.txt || true
+
+      - name: Compile multi-block GEMV benchmark
+        working-directory: source
+        run: |
+          c++ -O3 -std=c++17 -fno-tree-vectorize runtime/ronin_cpu/q4_k_multiblock_gemv_bench.cpp -o "$RUNNER_TEMP/ronincpu-gemv"
+
+      - name: Run correctness and L1/L2/LLC/large working-set measurements
+        working-directory: source
+        run: |
+          mkdir -p artifacts
+          "$RUNNER_TEMP/ronincpu-gemv" | tee artifacts/q4k-working-set-matrix.csv
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ronincpu-q4k-working-set-matrix
+          path: |
+            artifacts/
+            source/artifacts/q4k-working-set-matrix.csv
+          if-no-files-found: error
+          retention-days: 30
