@@ -141,6 +141,16 @@ std::vector<float> run_ronin_avx2_fused_row_v2(const Projection& p) {
     return out;
 }
 
+std::vector<float> run_ronin_vnni_fused_row_major(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int row = 0; row < kRows; ++row) {
+        out[row] = dot_q4k_q8k_vnni_row(
+            p.row_major.data() + static_cast<std::size_t>(row) * kBlocks,
+            p.activations.data(), kBlocks);
+    }
+    return out;
+}
+
 std::vector<float> run_ronin_scalar(const Projection& p) {
     std::vector<float> out(kRows, 0.0f);
     for (int row = 0; row < kRows; ++row) {
@@ -235,10 +245,15 @@ int main() {
     return 3;
 #else
     __builtin_cpu_init();
-    if (!__builtin_cpu_supports("avx2")) {
-        std::cerr << "AVX2 unavailable; benchmark skipped\n";
+    if (!__builtin_cpu_supports("avx2") || !__builtin_cpu_supports("fma")) {
+        std::cerr << "AVX2/FMA unavailable; benchmark skipped\n";
         return 3;
     }
+    const bool has_vnni = __builtin_cpu_supports("avx512f") &&
+                          __builtin_cpu_supports("avx512bw") &&
+                          __builtin_cpu_supports("avx512vl") &&
+                          __builtin_cpu_supports("avx512vnni") &&
+                          __builtin_cpu_supports("fma");
 
     // Directly calling GGML's internal dot kernels bypasses backend setup.
     // Initialize CPU lookup tables (notably FP16 conversion tables) first.
@@ -255,6 +270,8 @@ int main() {
     const auto ronin_row = run_ronin_row_major(p);
     const auto ronin_fused_row = run_ronin_avx2_fused_row_major(p);
     const auto ronin_fused_row_v2 = run_ronin_avx2_fused_row_v2(p);
+    std::vector<float> ronin_vnni;
+    if (has_vnni) ronin_vnni = run_ronin_vnni_fused_row_major(p);
     const auto ronin_block = run_ronin_block_major_individual(p);
     const auto ronin_shared = run_ronin_block_major_shared4(p);
     const bool x86_ok = same("GGML x86 vs generic", ggml_generic, ggml);
@@ -262,22 +279,26 @@ int main() {
     const bool row_ok = same("Ronin AVX2 block-dot row vs GGML generic", ggml_generic, ronin_row);
     const bool fused_row_ok = same("Ronin AVX2 fused full-row vs GGML generic", ggml_generic, ronin_fused_row);
     const bool fused_row_v2_ok = same("Ronin AVX2 vectorized-scale full-row vs GGML generic", ggml_generic, ronin_fused_row_v2);
+    const bool vnni_ok = !has_vnni || same("Ronin AVX-512 VNNI full-row vs GGML generic", ggml_generic, ronin_vnni);
     const bool block_ok = same("Ronin AVX2 block vs GGML generic", ggml_generic, ronin_block);
     const bool shared_ok = same("Ronin AVX2 shared4 vs GGML generic", ggml_generic, ronin_shared);
-    if (!x86_ok || !scalar_ok || !row_ok || !fused_row_ok || !fused_row_v2_ok || !block_ok || !shared_ok) {
+    if (!x86_ok || !scalar_ok || !row_ok || !fused_row_ok || !fused_row_v2_ok || !vnni_ok || !block_ok || !shared_ok) {
         std::cerr << "upstream GGML / RoninCPU projection parity failed\n";
         return 2;
     }
 
     std::cout << "model=synthetic_Q4_K_Q8_K_projection,rows=" << kRows
               << ",K=" << kK << ",blocks_per_row=" << kBlocks
-              << ",repetitions=" << kRepetitions << ",pack_ms=" << pack_ms << '\n';
+              << ",repetitions=" << kRepetitions << ",pack_ms=" << pack_ms
+              << ",avx512_vnni=" << (has_vnni ? "yes" : "no") << '\n';
     std::cout << "variant,pack_ms,median_ms,p90_ms,median_ns_per_output_block,p90_ns_per_output_block,checksum\n";
     measure("llama_cpp_pinned_ggml_generic", 0.0, [&] { return run_ggml_generic(p); });
     measure("llama_cpp_pinned_ggml_x86", 0.0, [&] { return run_ggml_upstream(p); });
     measure("ronincpu_avx2_row_major_block_dot", 0.0, [&] { return run_ronin_row_major(p); });
     measure("ronincpu_avx2_row_major_fused_full_row_v1", 0.0, [&] { return run_ronin_avx2_fused_row_major(p); });
     measure("ronincpu_avx2_row_major_fused_full_row_v2", 0.0, [&] { return run_ronin_avx2_fused_row_v2(p); });
+    if (has_vnni)
+        measure("ronincpu_avx512_vnni_row_major_fused_full_row", 0.0, [&] { return run_ronin_vnni_fused_row_major(p); });
     measure("ronincpu_avx2_block_major_individual", pack_ms, [&] { return run_ronin_block_major_individual(p); });
     measure("ronincpu_avx2_block_major_shared4", pack_ms, [&] { return run_ronin_block_major_shared4(p); });
     return 0;
