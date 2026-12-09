@@ -120,6 +120,25 @@ static std::vector<float> run_block_major_shared(
     return out;
 }
 
+static std::vector<float> run_block_major_shared_vnni(
+    const Projection& p, int tile_rows, bool skip_exact_zero_blocks) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int b = 0; b < kBlocks; ++b) {
+        if (skip_exact_zero_blocks && p.activations[b].d == 0.0f) continue;
+        for (int tile = 0; tile < kRows; tile += tile_rows) {
+            const int tile_end = std::min(kRows, tile + tile_rows);
+            for (int row = tile; row < tile_end; row += 4) {
+                float partial[4];
+                dot_q4k_q8k_vnni_4row(
+                    p.block_major.data() + static_cast<std::size_t>(b) * kRows + row,
+                    p.activations[b], partial);
+                for (int lane = 0; lane < 4; ++lane) out[row + lane] += partial[lane];
+            }
+        }
+    }
+    return out;
+}
+
 static bool same(const std::vector<float>& a, const std::vector<float>& b) {
     if (a.size() != b.size()) return false;
     for (std::size_t i = 0; i < a.size(); ++i) {
@@ -181,6 +200,12 @@ int main() {
             std::cerr << "projection shared/tiled parity failure tile_rows=" << tile << "\n";
             return 2;
         }
+        if (features.avx512_vnni &&
+            !same(scalar, run_block_major_shared_vnni(p, tile, false))) {
+            std::cerr << "projection VNNI shared/tiled parity failure tile_rows="
+                      << tile << "\n";
+            return 6;
+        }
     }
 
     const std::size_t matrix_bytes = p.row_major.size() * sizeof(BlockQ4K);
@@ -196,8 +221,13 @@ int main() {
     measure("block_major_individual_avx2", kRows, pack_ms,
             [&] { return run_block_major_individual(p); });
     for (int tile : {64, 128, 256, 512, 1024, 4096})
-        measure("block_major_shared_4row", tile, pack_ms,
+        measure("block_major_shared_avx2_4row", tile, pack_ms,
                 [&] { return run_block_major_shared(p, p.activations, tile, false); });
+    if (features.avx512_vnni) {
+        for (int tile : {64, 128, 256, 512, 1024, 4096})
+            measure("block_major_shared_vnni_4row", tile, pack_ms,
+                    [&] { return run_block_major_shared_vnni(p, tile, false); });
+    }
     // Sparse path is exact-only: d==0 is a mathematically zero Q8_K block.
     for (int zero_percent : {0, 25, 50}) {
         auto sparse_activations = p.activations;
