@@ -50,11 +50,14 @@ This is the first three-runner, same-host interleaved win for a Ronin Q4_K kerne
 
 It is **not** evidence of a 6–10% whole-model speedup. The benchmark uses a synthetic projection and does not include GGUF loading, model graph scheduling, cache lifecycle, prefill/decode mix or end-to-end request latency. The V7 prepared representation also needs a lifetime-safe per-tensor cache/sidecar before integration.
 
+## Full-model diagnostic attempt
+
+The separate VNNI full-model run [48411674000](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48411674000) did not produce throughput measurements. The pristine build completed `llama-bench` but the workflow then requested a non-existent `llama-cli` target and stopped before the patched build or A/B. This is a workflow target error, not a model-performance result. The workflow has since been corrected to build `llama-server` and use the persistent server benchmark script. Since the VNNI kernel is already a clear microbenchmark regression, it is not the next integration candidate.
+
 ## Next gates
 
-1. Run the separate pristine-vs-VNNI full-model experiment to confirm that the current VNNI patch is a regression or reject it at build/correctness time.
-2. Integrate V7 behind the existing GGML Q4_K operation boundary as an opt-in experimental path, retaining upstream as default and fallback.
-3. Add cache lifecycle, bounded-memory, cold-start and non-AVX2 fallback tests.
-4. Benchmark real Qwen3.5 Q4_K tensors and charge preparation cost to the candidate.
-5. Run paired complete-model prefill/decode, TTFT, p50/p95 and peak-RSS tests on the same holdout.
-6. Promote only if full-model performance improves without output/correctness regression. Otherwise retain the kernel as a research result and do not merge it.
+1. Integrate V7 behind the existing GGML Q4_K operation boundary as an opt-in experimental path, retaining upstream as default and fallback.
+2. Add a bounded, lifetime-safe per-tensor prepared-scale cache, cache lifecycle/release tests, non-AVX2 fallback tests and cold-start/memory accounting.
+3. Benchmark real Qwen3.5 Q4_K tensors and charge all preparation cost to the candidate.
+4. Run paired complete-model prefill/decode, TTFT, p50/p95 and peak-RSS tests with the persistent server holdout.
+5. Promote only if full-model performance improves without output/correctness regression. Otherwise retain the kernel as a research result and do not merge it.
