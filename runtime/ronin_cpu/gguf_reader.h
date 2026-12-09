@@ -42,6 +42,40 @@ struct File {
     std::vector<TensorInfo> tensors;
 };
 
+class MappedFile {
+public:
+    MappedFile() = default;
+    ~MappedFile();
+    MappedFile(const MappedFile&) = delete;
+    MappedFile& operator=(const MappedFile&) = delete;
+    MappedFile(MappedFile&& other) noexcept;
+    MappedFile& operator=(MappedFile&& other) noexcept;
+
+    bool open_readonly(const std::string& path, std::string* error = nullptr);
+    void close() noexcept;
+    const std::uint8_t* data() const noexcept;
+    std::uint64_t size() const noexcept;
+
+private:
+    int fd_ = -1;
+    const std::uint8_t* data_ = nullptr;
+    std::uint64_t size_ = 0;
+};
+
+struct TensorView {
+    const std::uint8_t* data = nullptr;
+    std::uint64_t bytes = 0;
+    std::uint32_t ggml_type = 0;
+    const std::vector<std::uint64_t>* dimensions = nullptr;
+};
+
+// Produces a zero-copy view into a read-only mapped GGUF payload.
+std::optional<TensorView> map_tensor(
+    const File& file,
+    const MappedFile& mapping,
+    const TensorInfo& tensor,
+    std::string* error = nullptr);
+
 struct ReadOptions {
     std::uint64_t max_tensors = 100'000;
     std::uint64_t max_metadata_entries = 100'000;
