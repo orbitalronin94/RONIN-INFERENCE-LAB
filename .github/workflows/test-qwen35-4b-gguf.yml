@@ -62,7 +62,7 @@ jobs:
           fi
           echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
           stat -c 'model_bytes=%s' "models/$MODEL_FILE" | tee artifacts/model-size.txt
-          printf 'model_repo=%s\nmodel_revision=%s\nmodel_file=%s\nmodel_sha256=%s\n' \
+          printf 'model_repo=%s\\nmodel_revision=%s\\nmodel_file=%s\\nmodel_sha256=%s\\n' \
             "$MODEL_REPO" "$MODEL_REVISION" "$MODEL_FILE" "$MODEL_SHA256" > artifacts/model-pins.txt
 
       - name: Save pinned model cache
@@ -88,33 +88,9 @@ jobs:
             | tee artifacts/qwen35-4b-architecture.txt
           grep -q '^layer_schedule=24:gated-delta-net,8:full-attention$' artifacts/qwen35-4b-architecture.txt
           grep -q '^gated_deltanet_qkv_layers=24$' artifacts/qwen35-4b-architecture.txt
-          grep -q '^full_attention_q_layers=8
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ronincpu-qwen35-4b-architecture-contract
-          path: artifacts/
-          if-no-files-found: error
-          retention-days: 30
- artifacts/qwen35-4b-architecture.txt
-          grep -q '^mmap_tensor_views=426
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ronincpu-qwen35-4b-architecture-contract
-          path: artifacts/
-          if-no-files-found: error
-          retention-days: 30
- artifacts/qwen35-4b-architecture.txt
-          grep -q '^qwen35_4b_gguf_contract=PASS
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ronincpu-qwen35-4b-architecture-contract
-          path: artifacts/
-          if-no-files-found: error
-          retention-days: 30
- artifacts/qwen35-4b-architecture.txt
+          grep -q '^full_attention_q_layers=8$' artifacts/qwen35-4b-architecture.txt
+          grep -q '^mmap_tensor_views=426$' artifacts/qwen35-4b-architecture.txt
+          grep -q '^qwen35_4b_gguf_contract=PASS$' artifacts/qwen35-4b-architecture.txt
 
       - uses: actions/upload-artifact@v4
         with:
