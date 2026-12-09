@@ -116,7 +116,7 @@ int main() {
         ? static_cast<std::size_t>(std::strtoull(footprint_env, nullptr, 10))
         : 512ULL;
     if (target_mib < 1 || target_mib > 4096) {
-        std::cerr << "RONIN_DATASET_MIB must be between 1 and 4096.\\n";
+        std::cerr << "RONIN_DATASET_MIB must be between 1 and 4096.\n";
         return 4;
     }
     const std::size_t target_footprint = target_mib * 1024ULL * 1024ULL;
