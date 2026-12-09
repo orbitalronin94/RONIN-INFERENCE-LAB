@@ -1,0 +1,227 @@
+#include "qwen35_q4k_projection.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <vector>
+
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#define RONIN_Q4K_HAS_TARGETS 1
+#endif
+
+namespace ronin::qwen35 {
+namespace {
+
+struct BlockQ4K {
+    std::uint16_t d;
+    std::uint16_t dmin;
+    std::array<std::uint8_t, 12> scales;
+    std::array<std::uint8_t, 128> qs;
+};
+struct BlockQ8K {
+    float d;
+    std::array<std::int8_t, 256> qs;
+    std::array<std::int16_t, 16> bsums;
+};
+static_assert(sizeof(BlockQ4K) == 144, "GGML Q4_K block layout mismatch");
+static_assert(sizeof(BlockQ8K) == 292, "GGML Q8_K block layout mismatch");
+
+float fp16_to_fp32(std::uint16_t h) noexcept {
+    const int sign = (h >> 15) & 1;
+    const int exponent = (h >> 10) & 0x1f;
+    const int mantissa = h & 0x3ff;
+    const float polarity = sign ? -1.0f : 1.0f;
+    if (exponent == 0)
+        return polarity * std::ldexp(static_cast<float>(mantissa), -24);
+    if (exponent == 31)
+        return mantissa ? std::numeric_limits<float>::quiet_NaN()
+                        : polarity * std::numeric_limits<float>::infinity();
+    return polarity * std::ldexp(1.0f + static_cast<float>(mantissa) / 1024.0f,
+                                 exponent - 15);
+}
+
+void get_scale_min_k4(int j, const std::uint8_t* q,
+                      std::uint8_t* d, std::uint8_t* m) noexcept {
+    if (j < 4) {
+        *d = q[j] & 63;
+        *m = q[j + 4] & 63;
+    } else {
+        *d = (q[j + 4] & 0x0f) | ((q[j - 4] >> 6) << 4);
+        *m = (q[j + 4] >> 4) | ((q[j] >> 6) << 4);
+    }
+}
+
+void quantize_q8k(const float* input, std::size_t k,
+                  std::vector<BlockQ8K>& blocks) {
+    const std::size_t count = k / 256;
+    blocks.resize(count);
+    for (std::size_t block_index = 0; block_index < count; ++block_index) {
+        BlockQ8K& block = blocks[block_index];
+        const float* source = input + block_index * 256;
+        float amax = 0.0f;
+        for (std::size_t i = 0; i < 256; ++i)
+            amax = std::max(amax, std::fabs(source[i]));
+        block.d = amax / 127.0f;
+        const float inverse = block.d > 0.0f ? 1.0f / block.d : 0.0f;
+        block.bsums.fill(0);
+        for (std::size_t i = 0; i < 256; ++i) {
+            const long rounded = std::lround(source[i] * inverse);
+            const long clipped = std::max(-127L, std::min(127L, rounded));
+            block.qs[i] = static_cast<std::int8_t>(clipped);
+            block.bsums[i / 16] = static_cast<std::int16_t>(
+                block.bsums[i / 16] + block.qs[i]);
+        }
+    }
+}
+
+float dot_q4k_q8k_scalar(const BlockQ4K& x,
+                         const BlockQ8K& y) noexcept {
+    const float d = y.d * fp16_to_fp32(x.d);
+    const float dmin = -y.d * fp16_to_fp32(x.dmin);
+    std::int64_t sum_scaled = 0;
+    std::int64_t sum_min = 0;
+    for (int group = 0; group < 8; ++group) {
+        std::uint8_t scale = 0, minimum = 0;
+        get_scale_min_k4(group, x.scales.data(), &scale, &minimum);
+        const int packed_group = (group / 2) * 32;
+        const int activation_group = group * 32;
+        std::int32_t dot = 0;
+        for (int i = 0; i < 32; ++i) {
+            const std::uint8_t packed = x.qs[packed_group + i];
+            const int q4 = (group & 1) ? (packed >> 4) : (packed & 0x0f);
+            dot += q4 * static_cast<int>(y.qs[activation_group + i]);
+        }
+        const int q8_sum = static_cast<int>(y.bsums[group * 2]) +
+                           static_cast<int>(y.bsums[group * 2 + 1]);
+        sum_scaled += static_cast<std::int64_t>(scale) * dot;
+        sum_min += static_cast<std::int64_t>(minimum) * q8_sum;
+    }
+    return d * static_cast<float>(sum_scaled) +
+           dmin * static_cast<float>(sum_min);
+}
+
+#if defined(RONIN_Q4K_HAS_TARGETS)
+__attribute__((target("avx2,fma")))
+float dot_q4k_q8k_avx2_row(const BlockQ4K* weights,
+                           const BlockQ8K* activations,
+                           int block_count) noexcept {
+    const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
+    __m256 scaled_acc = _mm256_setzero_ps();
+    float min_acc = 0.0f;
+    for (int block = 0; block < block_count; ++block) {
+        const BlockQ4K& x = weights[block];
+        const BlockQ8K& y = activations[block];
+        std::uint8_t scales[8]{};
+        std::uint8_t mins[8]{};
+        for (int group = 0; group < 8; ++group)
+            get_scale_min_k4(group, x.scales.data(), &scales[group], &mins[group]);
+
+        __m256i block_dot = _mm256_setzero_si256();
+        std::int64_t block_min = 0;
+        for (int pair = 0; pair < 4; ++pair) {
+            const __m256i packed = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(x.qs.data() + pair * 32));
+            const __m256i q4_low = _mm256_and_si256(packed, nibble_mask);
+            const __m256i q4_high = _mm256_and_si256(
+                _mm256_srli_epi16(packed, 4), nibble_mask);
+            const std::int8_t* q8 = y.qs.data() + pair * 64;
+            const __m256i q8_low = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(q8));
+            const __m256i q8_high = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(q8 + 32));
+            __m256i dot_low = _mm256_maddubs_epi16(q4_low, q8_low);
+            __m256i dot_high = _mm256_maddubs_epi16(q4_high, q8_high);
+            dot_low = _mm256_madd_epi16(
+                _mm256_set1_epi16(static_cast<std::int16_t>(scales[pair * 2])),
+                dot_low);
+            dot_high = _mm256_madd_epi16(
+                _mm256_set1_epi16(static_cast<std::int16_t>(scales[pair * 2 + 1])),
+                dot_high);
+            block_dot = _mm256_add_epi32(
+                block_dot, _mm256_add_epi32(dot_low, dot_high));
+
+            const int group0 = pair * 2;
+            const int group1 = group0 + 1;
+            const int q8_sum0 = static_cast<int>(y.bsums[group0 * 2]) +
+                                static_cast<int>(y.bsums[group0 * 2 + 1]);
+            const int q8_sum1 = static_cast<int>(y.bsums[group1 * 2]) +
+                                static_cast<int>(y.bsums[group1 * 2 + 1]);
+            block_min += static_cast<std::int64_t>(mins[group0]) * q8_sum0;
+            block_min += static_cast<std::int64_t>(mins[group1]) * q8_sum1;
+        }
+        const float d = y.d * fp16_to_fp32(x.d);
+        const float dmin = -y.d * fp16_to_fp32(x.dmin);
+        scaled_acc = _mm256_fmadd_ps(
+            _mm256_set1_ps(d), _mm256_cvtepi32_ps(block_dot), scaled_acc);
+        min_acc += dmin * static_cast<float>(block_min);
+    }
+    alignas(32) float lanes[8];
+    _mm256_store_ps(lanes, scaled_acc);
+    float result = min_acc;
+    for (float lane : lanes) result += lane;
+    return result;
+}
+#endif
+
+} // namespace
+
+bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
+                  float* output, std::string* error) noexcept {
+    auto fail = [&](const char* message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (!input || !output || !weights.data) return fail("null Q4_K GEMV argument");
+    if (weights.ggml_type != 12) return fail("Q4_K GEMV requires GGML_TYPE_Q4_K");
+    if (weights.dimensions.size() != 2) return fail("Q4_K GEMV requires a 2-D [K,N] tensor");
+    const std::uint64_t k64 = weights.dimensions[0];
+    const std::uint64_t rows64 = weights.dimensions[1];
+    if (k64 == 0 || rows64 == 0 || k64 % 256 != 0)
+        return fail("Q4_K GEMV dimensions must have nonzero K divisible by 256");
+    if (k64 > std::numeric_limits<std::size_t>::max() ||
+        rows64 > std::numeric_limits<std::size_t>::max())
+        return fail("Q4_K GEMV dimensions exceed addressable size");
+    const std::size_t k = static_cast<std::size_t>(k64);
+    const std::size_t rows = static_cast<std::size_t>(rows64);
+    const std::size_t blocks_per_row = k / 256;
+    if (rows > std::numeric_limits<std::size_t>::max() / blocks_per_row)
+        return fail("Q4_K GEMV block count overflows");
+    const std::size_t block_count = rows * blocks_per_row;
+    if (block_count > std::numeric_limits<std::size_t>::max() / sizeof(BlockQ4K) ||
+        weights.bytes != block_count * sizeof(BlockQ4K))
+        return fail("Q4_K GEMV payload size does not match tensor dimensions");
+
+    std::vector<BlockQ8K> activations;
+    quantize_q8k(input, k, activations);
+    const auto* row_weights = reinterpret_cast<const BlockQ4K*>(weights.data);
+    bool use_avx2 = false;
+#if defined(RONIN_Q4K_HAS_TARGETS)
+    __builtin_cpu_init();
+    use_avx2 = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+#endif
+    for (std::size_t row = 0; row < rows; ++row) {
+        const BlockQ4K* weights_for_row = row_weights + row * blocks_per_row;
+#if defined(RONIN_Q4K_HAS_TARGETS)
+        if (use_avx2) {
+            output[row] = dot_q4k_q8k_avx2_row(
+                weights_for_row, activations.data(),
+                static_cast<int>(blocks_per_row));
+            continue;
+        }
+#else
+        (void)use_avx2;
+#endif
+        float sum = 0.0f;
+        for (std::size_t block = 0; block < blocks_per_row; ++block)
+            sum += dot_q4k_q8k_scalar(weights_for_row[block], activations[block]);
+        output[row] = sum;
+    }
+    if (error) error->clear();
+    return true;
+}
+
+} // namespace ronin::qwen35
