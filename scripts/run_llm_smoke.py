@@ -51,6 +51,15 @@ def parse_rate(output, label):
     return None
 
 
+def sanitize_model_output(raw):
+    """Remove private reasoning traces before any artifact or dataset write."""
+    text = raw
+    text = re.sub(r"(?is)\\[Start thinking\\].*?(?:\\[End thinking\\]|$)", "", text)
+    text = re.sub(r"(?is)<think>.*?(?:</think>|$)", "", text)
+    text = re.sub(r"(?is)<\\|thinking\\|>.*?(?:<\\|/thinking\\|>|$)", "", text)
+    return text
+
+
 def extract_response(raw, prompt):
     """Separate assistant text from the CLI banner, echoed prompt and timing footer."""
     pos = raw.rfind(prompt)
@@ -148,18 +157,22 @@ def main():
                "-n", str(args.max_new_tokens), "-t", str(args.threads),
                "--temp", "0", "--seed", "424242",
                "--no-display-prompt", "--simple-io"]
+        cmd.extend(["--reasoning", "off", "--reasoning-budget", "0"])
         code, raw, elapsed = run(cmd, timeout=900)
-        (out / f"{row['id']}.raw.txt").write_text(raw, encoding="utf-8")
+        safe_raw = sanitize_model_output(raw)
+        response_text = extract_response(safe_raw, prompt)
+        (out / f"{row['id']}.sanitized.txt").write_text(safe_raw[-12000:], encoding="utf-8")
         outputs.append({
             "id": row["id"], "category": row["category"],
-            "prompt": row["prompt"], "output": raw[-12000:],
-            "response_text": extract_response(raw, prompt),
+            "prompt": row["prompt"], "output": safe_raw[-12000:],
+            "response_text": response_text,
             "exit_code": code, "wall_seconds": elapsed,
             "prefill_tokens_per_second": parse_rate(raw, "prompt eval time"),
             "decode_tokens_per_second": parse_rate(raw, "eval time"),
             "reference": row["reference"],
             "rubric": row["rubric"],
-            "evaluation_status": "awaiting_blind_or_human_scoring",
+            "evaluation_status": "awaiting_blind_or_human_scoring" if response_text.strip() else "invalid_empty_or_reasoning_only",
+            "reasoning_trace_stored": False,
         })
         if code != 0:
             print(f"WARNING: inference failed for {row['id']}", file=sys.stderr)
@@ -191,7 +204,8 @@ def main():
         "model_sha256": manifest["model_sha256"],
         "threads": args.threads,
         "prompt_count": len(outputs),
-        "successful_prompts": sum(r["exit_code"] == 0 for r in outputs),
+        "successful_prompts": sum(r["exit_code"] == 0 and bool(r["response_text"].strip()) for r in outputs),
+        "empty_or_reasoning_only_prompts": sum(not bool(r["response_text"].strip()) for r in outputs),
         "peak_child_rss_mb": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 2),
         "llama_bench": [
             {
@@ -209,7 +223,7 @@ def main():
         "p90_decode_tokens_per_second": percentile(decode_values, 0.9),
         "median_prompt_wall_seconds": percentile(wall_values, 0.5),
         "p90_prompt_wall_seconds": percentile(wall_values, 0.9),
-        "note": "Full holdout outputs include evaluator references for offline scoring; references were never sent to the model. No automated quality score is claimed.",
+        "note": "Sanitized full holdout outputs include evaluator references for offline scoring; references were never sent to the model. Reasoning traces are stripped before artifact writes. No automated quality score is claimed.",
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
