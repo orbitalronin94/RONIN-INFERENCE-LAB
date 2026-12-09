@@ -245,6 +245,11 @@ Registrar commit y estado dirty; CPU/ISA/núcleos/RAM; SO/compilador/flags; ruta
 - Workflow persistente de cuatro modelos GGUF con llama-server integrado (PR #24); ejecución principal Actions 48308553999 en curso. Es una referencia llama.cpp, no ejecución de modelos con RoninCPU.
 - Siguientes puertas: mmap/lectura de payloads GGUF; tokenizer/chat template; operadores y primera arquitectura; paridad de tensores intermedios/logits frente a llama.cpp.
 
+- Comparación directa del kernel Q4_K × Q8_K con GGML upstream fijado (Actions 48357647436, 3 runners, 11 repeticiones): la mejor ruta RoninCPU medida es AVX2 full-row con FP16 table. Quedó 13,9% y 9,2% por detrás de GGML en dos AMD EPYC 9V45; en un Intel Xeon 6975P-C quedó 1,1% por delante, diferencia todavía demasiado pequeña para declarar una victoria general. Todos los candidatos pasaron paridad frente al oráculo genérico GGML y checksum idéntico.
+- El candidato full-row AVX-512 VNNI fue 2,1–2,2× más lento que GGML en los tres runners y perdió frente al full-row AVX2 de RoninCPU. El dispatch experimental ahora prefiere AVX2 cuando está disponible; VNNI queda como experimento/fallback, no como selección por defecto.
+- F16C no mejoró la variante de tabla FP16. El scale-shuffle SIMD mejoró alrededor de 2–3% en EPYC, pero empeoró en Intel; no se promociona como sustitución universal. Un kernel AVX2 full-K de cuatro filas que comparte las cargas Q8_K está en evaluación (Actions 48358673902); todavía no se atribuye ninguna mejora.
+- Estos resultados son de proyección sintética/kernel, no de inferencia integral ni tokens/s. R5 sigue pendiente de ejecutar RoninCPU sobre el mismo GGUF y holdout que llama.cpp.
+
 ### Límites del proyecto
 
 La investigación web, la interfaz de asistente, la recopilación de datasets, el entrenamiento y la generación de imágenes no son entregables del núcleo del runtime. Deben mantenerse separados o como trabajo histórico para no ocultar la misión de RoninCPU.
