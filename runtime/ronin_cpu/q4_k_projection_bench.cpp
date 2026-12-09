@@ -201,8 +201,10 @@ int main() {
     // Sparse path is exact-only: d==0 is a mathematically zero Q8_K block.
     for (int zero_percent : {0, 25, 50}) {
         auto sparse_activations = p.activations;
-        const int zero_blocks = kBlocks * zero_percent / 100;
-        for (int b = 0; b < zero_blocks; ++b) {
+        for (int b = 0; b < kBlocks; ++b) {
+            const bool is_zero = zero_percent == 25 ? (b % 4 == 0) :
+                                 zero_percent == 50 ? (b % 2 == 0) : false;
+            if (!is_zero) continue;
             sparse_activations[b].d = 0.0f;
             sparse_activations[b].qs.fill(0);
             sparse_activations[b].bsums.fill(0);
