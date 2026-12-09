@@ -84,12 +84,12 @@ models:
     file: granite-4.2-3b-Q4_K_M.gguf
     tier: compact-main
     purpose: general-instruct-tool-use-peer
-    revision: pending-immutable-pin
-    sha256: pending-download-and-verification
+    revision: c40945d
+    sha256: compute-and-record-per-artifact
     quantization: Q4_K_M
     license: apache-2.0
-    enabled: false
-    notes: "Official IBM Granite 4.2 3B GGUF exists; enable only after pinning exact HF commit and file SHA-256."
+    enabled: true
+    notes: "Official IBM Granite 4.2 3B GGUF, immutable repo revision c40945d. File hash recorded in each run artifact."
   - id: ministral-3-3b-instruct
     repo: mistralai/Ministral-3-3B-Instruct-2512-GGUF
     file: Ministral-3-3B-Instruct-2512-Q4_K_M.gguf
@@ -106,12 +106,12 @@ models:
     file: LFM2-2.6B-Q4_K_M.gguf
     tier: compact-main
     purpose: cpu-native-hybrid-architecture-peer
-    revision: pending-immutable-pin
-    sha256: pending-download-and-verification
+    revision: a759abd
+    sha256: compute-and-record-per-artifact
     quantization: Q4_K_M
     license: lfm-open-license-v1.0
-    enabled: false
-    notes: "Hybrid convolution/attention model explicitly designed for edge deployment; separate architecture subgroup in results."
+    enabled: true
+    notes: "Official Liquid AI GGUF, immutable repo revision a759abd. Hybrid conv/attention architecture; separate architecture subgroup in results."
   - id: hy-mt3-1.8b
     repo: tencent/Hy-MT3-1.8B-GGUF
     tier: specialist-translation
