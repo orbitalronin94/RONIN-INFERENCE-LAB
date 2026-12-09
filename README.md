@@ -32,6 +32,10 @@ A three-replica matrix (Actions [48304689059](https://github.com/orbitalronin94/
 
 See [Q4_K benchmark report](docs/RONIN_CPU_Q4K_VNNI.md) and [frozen benchmark preparation](docs/FROZEN-PREPARATION.md).
 
+### Full-model external baseline — 2026-12-09
+
+A pinned llama.cpp persistent-server run measured Qwen3.5 4B Q4_K_M on an AMD EPYC 7763 runner exposing 4 logical CPUs and 15 GiB RAM. It served **50/50** holdout prompts: llama-bench measured 21.97 prompt tok/s and 9.40 decode tok/s; the persistent holdout measured 2.29 s median TTFT, 18.90 tok/s median prefill, 9.09 tok/s median decode and 11.46 GiB peak RSS. Nine responses reached the 256-token cap. This validates the external baseline harness only; it is **not** a RoninCPU end-to-end result. See the [full-model report](docs/LLAMA_SERVER_FULL_HOLDOUT.md), [run](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48309192609) and [artifact](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48309192609/artifacts/16289397514).
+
 ### Mission and engineering rules
 
 - Build the kernel, tensor, model-execution and runtime layers ourselves.
@@ -88,6 +92,10 @@ Son mediciones de microkernels con datos en caché frente a la referencia escala
 Una matriz de tres réplicas (Actions [48304689059](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304689059)) probó 4/16/64 filas con 16 KiB, 256 KiB, 8 MiB, 64 MiB y 512 MiB. Los 45 casos pasaron paridad escalar/AVX2/activaciones compartidas y checksums en dos AMD EPYC 9V74 (L3 32 MiB) y un Intel Xeon 6973P-C (L3 480 MiB). La ruta compartida mejoró todos los casos de 16/64 filas; 4 filas tuvo dos pequeñas regresiones Intel a 8 MiB y 512 MiB. Los casos 16/64 reutilizan el primitivo de cuatro filas; no son kernels separados. Es evidencia prometedora de kernel, no una victoria universal ni inferencia integral.
 
 Consulta el [informe Q4_K](docs/RONIN_CPU_Q4K_VNNI.md) y la [preparación congelada de benchmarks](docs/FROZEN-PREPARATION.md).
+
+### Baseline externo de modelo completo — 2026-12-09
+
+Una ejecución persistente de llama.cpp midió Qwen3.5 4B Q4_K_M en un runner AMD EPYC 7763 con 4 CPU lógicas y 15 GiB de RAM. Sirvió **50/50** prompts del holdout: llama-bench midió 21,97 tok/s de prompt y 9,40 tok/s de decode; el servidor persistente midió 2,29 s de TTFT mediano, 18,90 tok/s de prefill mediano, 9,09 tok/s de decode mediano y 11,46 GiB de RSS máximo. Nueve respuestas alcanzaron el límite de 256 tokens. Esto valida el harness de referencia externa; **no** es todavía un resultado end-to-end de RoninCPU. Consulta el [informe completo](docs/LLAMA_SERVER_FULL_HOLDOUT.md), la [ejecución](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48309192609) y el [artefacto](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48309192609/artifacts/16289397514).
 
 ### Misión y reglas de ingeniería
 
