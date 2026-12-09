@@ -1,6 +1,6 @@
 import unittest
 
-from scripts.run_llm_smoke import parse_rate
+from scripts.run_llm_smoke import parse_rate, sanitize_model_output
 
 
 class TimingParserTests(unittest.TestCase):
@@ -17,6 +17,16 @@ class TimingParserTests(unittest.TestCase):
 
     def test_missing_rate_is_null(self):
         self.assertIsNone(parse_rate("no timing metrics emitted", "eval time"))
+
+    def test_strips_complete_reasoning_block(self):
+        raw = "[Start thinking]private trace[End thinking]\\nFinal answer."
+        safe = sanitize_model_output(raw)
+        self.assertNotIn("private trace", safe)
+        self.assertIn("Final answer.", safe)
+
+    def test_strips_truncated_reasoning_block(self):
+        raw = "[Start thinking]private trace without closing tag"
+        self.assertEqual(sanitize_model_output(raw), "")
 
 
 if __name__ == "__main__":
