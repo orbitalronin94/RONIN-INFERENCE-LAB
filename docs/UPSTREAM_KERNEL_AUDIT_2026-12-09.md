@@ -13,55 +13,51 @@
 2. The x86 implementation is [`ggml/src/ggml-cpu/arch/x86/quants.c`](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/arch/x86/quants.c), function `ggml_vec_dot_q4_K_q8_K`.
    - It asserts `n % QK_K == 0` and `nrc == 1`.
    - Its AVX2 branch already uses `_mm256_maddubs_epi16`, `_mm256_madd_epi16` and FMA accumulation.
-   - It fuses the Q4_K scale/min unpack with the block dot and handles Q8_K block sums for the affine minimum term.
+   - It fuses Q4_K scale/min unpack with the block dot and handles Q8_K block sums for the affine minimum term.
    - Lower-ISA and generic fallbacks are retained in the same upstream source.
 
-3. The matrix scheduler is also in [`ggml/src/ggml-cpu/ggml-cpu.c`](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/ggml-cpu.c), in `ggml_compute_forward_mul_mat_one_chunk`. It passes `bs`, `bx`, `by` and `nrc` according to `type_traits_cpu[type].nrows`, then deinterleaves the temporary dot outputs. The two-row path is an explicit matrix-kernel contract, not simply four independent GEMVs with the same activation.
+3. The matrix scheduler is also in [`ggml/src/ggml-cpu/ggml-cpu.c`](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/ggml-cpu.c), in `ggml_compute_forward_mul_mat_one_chunk`. It passes `bs`, `bx`, `by` and `nrc` according to `type_traits_cpu[type].nrows`, then deinterleaves temporary dot outputs. The two-row path is an explicit matrix-kernel contract, not simply four independent GEMVs with the same activation.
 
 ## Consequences for Ronin
 
 - The old four-row prototype cannot be substituted by changing the Q4_K function pointer. Upstream's x86 scheduler advertises one row, and its temporary/deinterleave contract is not a four-row ABI.
 - Do not set x86 Q4_K `nrows=2` or `4` without implementing and testing both the dot ABI and the scheduler's output layout for prompt and decode shapes.
 - The old Ronin block-dot implementation was measured 2.25–2.89× slower than upstream GGML x86 on a same-host synthetic projection. It is rejected as a replacement.
-- The more promising candidate is the Ronin prepared-scale full-row path: one real Qwen3.5 Q4_K tensor showed a 1.046–1.138× range versus upstream x86 on earlier three-runner tests, with a retained prepared copy and cold preparation cost. This remains a single-tensor result with synthetic Q8_K activations, not a model throughput win.
-- Its integration problem is now explicit: prepared weights need a lifetime-safe per-tensor cache/sidecar. Do not silently reinterpret canonical GGUF storage or make every Q4_K consumer read a private layout.
+- The Ronin AVX-512 VNNI row kernel is also rejected: direct upstream comparisons measured about 2.5×–3.3× slower across three CPU runners. ISA availability did not make this implementation faster.
+- The only promising kernel candidate is prepared-scale full-row V7 AVX2. Two independent three-runner synthetic projection tournaments measured 1.062×–1.102× (median 1.078×) and 1.051×–1.083× (median 1.054×), with matching checksums. A separate real Qwen3.5 Q4_K tensor test measured about 1.046×–1.080× with synthetic Q8_K activations. None of these is a full-model result.
 
-## Current minimal candidate — runtime-dispatched VNNI
+## Current integration hypothesis — metadata-only V7 sidecar
 
-The new experiment script `scripts/patch_upstream_q4k_vnni.py` adds a function-level AVX-512 VNNI implementation immediately beside the existing x86 Q4_K dot operation. It:
-- keeps the upstream `ggml_vec_dot_q4_K_q8_K` signature and the `nrc=1` contract;
-- does not change `type_traits_cpu.nrows`, the scheduler, row layout or quantization format;
-- caches CPU feature detection rather than checking ISA on every output row;
-- retains the upstream AVX2 implementation and generic fallback as the default on unsupported CPUs;
-- preserves the Q4_K affine minimum correction and per-block scale semantics.
+The original V7 prepared representation contains fp16 `d`/`dmin`, 16 unpacked scale/min bytes and the 128-byte Q4 payload: 148 bytes per block versus 144 canonical bytes. The earlier +2.78% figure compares the size of one representation with the canonical block size. If a separate prepared buffer coexists with the original mmap-backed GGUF tensor, the actual extra resident payload is close to a second copy of the tensor.
 
-The implementation is a candidate only. It has not yet been compiled or benchmarked against the pinned full-model upstream build. The manual workflow `.github/workflows/benchmark-upstream-q4k-vnni.yml` is the acceptance experiment; no speedup is claimed before its artifacts exist.
+The next experiment stores only **16 scale/min bytes per block** (11.1% of canonical Q4_K payload size) and reads `d`, `dmin` and `qs` directly from the original tensor. This metadata-only layout is a new hypothesis; it has not yet been benchmarked and may perform differently from the full prepared-block copy.
 
-## First safe patch hypothesis
+The prepared metadata patch is designed to:
+- keep canonical GGUF bytes and upstream Q4_K quantization unchanged;
+- prepare sidecars only for contiguous, 2D, host-resident Q4_K tensors in CPU-only mode, with AVX2/FMA/F16C support;
+- allocate sidecar tensors in an additional GGML context and CPU buffer owned by `llama_model::impl::ctxs_bufs`, so their lifetime follows model lifetime;
+- use the existing Q4_K scheduler operation with the unchanged `nrows=1`, `nrc=1` contract;
+- call the prepared AVX2/FMA/F16C dot only when a valid sidecar is attached;
+- retain the original upstream AVX2 dot and generic fallback for every unsupported shape, build, backend or CPU.
 
-Add an **opt-in prepared-Q4_K CPU path** behind upstream's existing GGML Q4_K dot operation boundary. Keep canonical GGUF bytes and upstream's current AVX2 implementation as the default/fallback. Add a bounded, per-tensor prepared-scale cache only for the target projection set, then measure cache build cost, bytes, cold start and repeated decode use. No global repack by default.
+The prototype uses the CPU tensor `extra` pointer to reference the sidecar and is deliberately restricted to CPU-only model loading. Mixed CPU/GPU use is not supported by this experiment.
 
-Before model integration, the patch must pass:
-- exact Q4_K/Q8_K block and full-row output checks against upstream generic;
-- ASan/UBSan and non-AVX2 fallback tests;
-- the actual Qwen3.5 target tensor with identical activation bytes and repeated A/B timings;
-- cache lifecycle/release tests and an explicit upper memory bound.
+## Rejected VNNI full-model attempt
 
-The 50-prompt full-model A/B remains the final acceptance gate. If the cache cost or full-model result loses, delete the candidate.
+The VNNI kernel is already rejected by direct kernel measurements. A separate full-model diagnostic [run 48411674000](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48411674000) did not produce throughput data: the pristine build completed `llama-bench` but the workflow requested a non-existent `llama-cli` target and stopped before the patched build or A/B. This is a workflow target error, not a model-performance result. The new prepared-metadata workflow builds `llama-server` and uses a persistent-server holdout instead.
+
+## Patch and acceptance gate
+
+- Patch generator: [`scripts/patch_upstream_prepared_q4k.py`](../scripts/patch_upstream_prepared_q4k.py)
+- Paired persistent-server A/B: [`.github/workflows/benchmark-upstream-prepared-q4k.yml`](../.github/workflows/benchmark-upstream-prepared-q4k.yml)
+- Result summarizer: [`scripts/summarize_upstream_prepared_q4k.py`](../scripts/summarize_upstream_prepared_q4k.py)
+- Detailed sidecar design: [`UPSTREAM_Q4K_PREPARED_META_SIDECAR_2026-12-09.md`](UPSTREAM_Q4K_PREPARED_META_SIDECAR_2026-12-09.md)
+- Kernel tournament data: [`UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md`](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md)
+
+The short gate requires at least 1.02× median decode speedup, prefill at least 0.98×, exact generated-output parity, p90 TTFT no worse than 1.10×, server startup overhead no more than 2 seconds and peak RSS increase no more than 512 MiB. The loader log must prove that the metadata sidecar was actually activated.
+
+Passing the short gate is not merge approval. The candidate still needs the complete 50-prompt holdout and at least three independent runner executions. If full-model throughput does not improve after preparation, memory and cold-start costs, remove the patch and retain only the research result.
 
 ## Source and license notes
 
 The pinned upstream source is MIT-licensed. Any copied or modified upstream file must retain the ggml authors' copyright and MIT license notice. Keep a file-level map from every patch hunk to this exact upstream commit.
-
-## Three-runner hypothesis tournament update (2026-12-09)
-
-The manual A/B matrix [run 48412012881](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48412012881) completed successfully on three GitHub-hosted AMD runners. It compared 4096×4096 synthetic Q4_K × Q8_K projections with 31 repetitions and interleaved candidate/upstream order. All candidates returned the same aggregate checksum.
-
-- Prepared-scale full-row V7 AVX2: **1.062×–1.102×** versus pinned upstream x86 in the interleaved measurements; median **1.078×**.
-- Preparation: 3.98–5.26 ms; prepared bytes: 9,699,328 versus 9,437,184 (+262,144 bytes, +2.78%). Approximate break-even for the tested projection: 104–161 repeated invocations.
-- V5 scale-shuffle is CPU-dependent: 1.078× on EPYC 7763, but 0.927×–0.936× on EPYC 9V74. It is not a portable default.
-- The current VNNI row kernel is approximately 2.5× slower than upstream x86 on both VNNI-capable runners. Reject this implementation.
-
-This elevates V7 to the first integration candidate, but it remains a synthetic projection result. It does not validate GGUF tensor lifetime, preparation cost across all model projections, model graph scheduling, logits or full-model tokens/s. Keep upstream as the default until the complete Qwen3.5 A/B passes.
-
-Full raw results and runner metadata: [UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md](UPSTREAM_Q4K_HYPOTHESIS_TOURNAMENT_2026-12-09.md).
