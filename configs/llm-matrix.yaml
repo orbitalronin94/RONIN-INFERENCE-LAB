@@ -97,44 +97,6 @@ models:
     license: fair-noncommercial-research-license
     enabled: false
     notes: "Released 2026-11-30; gated files and non-commercial research license. Do not use for commercial deployment."
-  - id: qwen-small-control
-    repo: Qwen
-    tier: small
-    purpose: cross-engine-control
-    revision: pin-before-run
-    quantization: Q4_K_M
-    enabled: false
-  - id: llama-small-control
-    repo: meta-llama
-    tier: small
-    purpose: cross-engine-control
-    revision: pin-before-run
-    quantization: Q4_K_M
-    enabled: false
-    note: "Review gated access and license."
-  - id: mid-size-8b
-    repo: pin-after-discovery
-    tier: medium
-    purpose: quality-speed
-    revision: pin-before-run
-    quantization: Q4_K_M
-    enabled: false
-  - id: moe-15b
-    repo: pin-after-discovery
-    tier: medium
-    purpose: memory-efficiency
-    revision: pin-before-run
-    quantization: Q4_K_M
-    enabled: false
-  - id: large-20-30b
-    repo: pin-after-discovery
-    tier: large
-    purpose: upper-memory-boundary
-    revision: pin-before-run
-    quantization: IQ3_S
-    enabled: false
-    note: "Pass memory estimate and compatibility gate before download."
-
 admission:
   require_immutable_revision: true
   require_sha256: true
