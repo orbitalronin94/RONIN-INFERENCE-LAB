@@ -1,132 +1,108 @@
 # RoninCPU
 
-**A CPU inference runtime built from the kernels up.**  
-**Un runtime de inferencia CPU construido desde los kernels hacia arriba.**
+**CPU inference engineering, upstream-first.**  
+**Ingeniería de inferencia CPU, upstream primero.**
 
 [English](#english) · [Castellano](#castellano)
 
 ## English
 
-RoninCPU is an open-source-by-default engineering project to build a native CPU inference runtime for quantized language models. We start where performance is won or lost: quantized dot products, fused dequantization, GEMV, memory movement and CPU-specific kernel dispatch.
+### Mission
 
-This repository is no longer primarily a wrapper comparison or assistant prototype. Its central deliverable is an independently engineered runtime, measured against pinned external baselines.
+RoninCPU is a CPU performance project built on the upstream `ggml-org/llama.cpp` execution stack. We inherit the parts that already work—GGUF loading, tokenizer, model graphs, attention and recurrent state, KV cache, scheduling, sampling, CLI and server—and keep only small Ronin patches that prove they improve complete-model inference.
 
-### Current evidence — kernel microbenchmarks only
+We are not trying to maintain a second general-purpose runtime. The engineering goal is to make the existing engine do less work.
 
-| Prototype | Host | Scalar | Optimized path | Ratio |
-|---|---|---:|---:|---:|
-| Q4_0 block dot | AMD EPYC 7763 | 14.19 ns/block | AVX2 5.61 ns/block | 2.53× |
-| Q4_K × Q8_K block dot | Intel Xeon 6975P-C | 127.871 ns/block | AVX2 19.310 ns; VNNI 18.559 ns | 6.62× / 6.89× |
+### Current decision and status
 
-These are hot-cache microkernel measurements against this project's scalar reference. They are **not** end-to-end inference speedups and do not yet establish an advantage over llama.cpp's optimized kernel. VNNI is only 1.04× faster than AVX2 in the reported Q4_K test.
+- Upstream anchor: `756aea708a097e27c1aa437c4f1a2059c592ab8a` (2026-12-09).
+- First target: Qwen3.5-4B Q4_K_M.
+- Model pin: `ggml-org/Qwen3.5-4B-GGUF`, revision `8d43d97`, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
+- The pinned upstream branch import is prepared as a manual workflow; it has **not** yet been run.
+- No RoninCPU end-to-end speed win over upstream has been accepted. Do not treat kernel measurements as model-level results.
 
+### Evidence we keep—without overclaiming
 
+| Experiment | Recorded result | What it does and does not prove |
+|---|---:|---|
+| Q4_K × Q8_K scalar vs Ronin AVX2/VNNI | 6.62× / 6.89× | Against Ronin's scalar oracle, not upstream's optimized x86 kernel. |
+| Four-row shared-activation microkernel | 12.5% lower median latency | Hot-cache microbenchmark only. |
+| Earlier same-host Q4_K projection vs upstream x86 | Ronin was 2.25–2.89× slower | A reason to reject the old block-dot route as a replacement. |
+| Prepared full-row GEMV on one real Qwen3.5 tensor | 1.046–1.138× vs upstream x86 in the recorded three-runner comparison | Single layer, synthetic Q8_K activations, with preparation and extra-memory cost; not full-model throughput. |
+| Pinned llama.cpp Qwen3.5-4B full-model baseline | 21.97 prompt tok/s; 9.40 decode tok/s in llama-bench | External baseline only; no paired Ronin end-to-end result yet. |
 
-### New correctness and GEMV evidence — 2026-12-09
+### Rules
 
-The Q4_K × Q8_K scalar, AVX2 and VNNI paths now pass an independent arithmetic oracle adapted from the pinned upstream GGML generic implementation: **10,000 randomized block pairs**, run 48299588931. A four-row shared-activation AVX2 kernel measured 16.3757 ns/output block versus 18.7138 ns for four independent calls (12.5% lower median latency) on an Intel Xeon 6975P-C runner. This remains a hot-cache microbenchmark, not model-level evidence. See [2026 optimization review](docs/RONIN_CPU_2026_OPTIMIZATION_REVIEW.md).
+- One model, one hypothesis and one candidate patch at a time.
+- Manual benchmark workflows only while the architecture settles; no automatic tournament loops.
+- Same model bytes, CPU, build flags, thread count, context, prompt order and sampling settings for A/B.
+- Require tensor/logit or generated-token correctness, full-model prefill/decode, TTFT, p50/p95 latency and peak RSS.
+- Include cold preparation, cached-memory overhead and load time.
+- Keep upstream's implementation as the control and fallback.
+- If a patch does not improve the complete workload, remove it or redesign it.
 
-### Multi-row GEMV working-set evidence — 2026-12-09
+### Architecture and roadmap
 
-A three-replica matrix (Actions [48304689059](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304689059)) tested 4/16/64 rows across 16 KiB, 256 KiB, 8 MiB, 64 MiB and 512 MiB. All 45 cases passed scalar/AVX2/shared-activation parity with matching checksums on two AMD EPYC 9V74 runners (32 MiB L3) and one Intel Xeon 6973P-C (480 MiB L3). Shared activation improved every 16/64-row case; 4-row had two small Intel regressions at 8 MiB and 512 MiB. The 16/64-row cases repeatedly invoke the four-row primitive; they are not separate kernels. This is promising kernel-level evidence, not a universal win or full-model inference result.
-
-See [Q4_K benchmark report](docs/RONIN_CPU_Q4K_VNNI.md) and [frozen benchmark preparation](docs/FROZEN-PREPARATION.md).
-
-### Full-model external baseline — 2026-12-09
-
-A pinned llama.cpp persistent-server run measured Qwen3.5 4B Q4_K_M on an AMD EPYC 7763 runner exposing 4 logical CPUs and 15 GiB RAM. It served **50/50** holdout prompts: llama-bench measured 21.97 prompt tok/s and 9.40 decode tok/s; the persistent holdout measured 2.29 s median TTFT, 18.90 tok/s median prefill, 9.09 tok/s median decode and 11.46 GiB peak RSS. Nine responses reached the 256-token cap. This validates the external baseline harness only; it is **not** a RoninCPU end-to-end result. See the [full-model report](docs/LLAMA_SERVER_FULL_HOLDOUT.md), [run](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48309192609) and [artifact](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48309192609/artifacts/16289397514).
-
-### Mission and engineering rules
-
-- Build the kernel, tensor, model-execution and runtime layers ourselves.
-- Keep a scalar reference and independently validate optimized paths against canonical GGML implementations.
-- Detect CPU features at runtime; retain safe fallbacks.
-- Benchmark on identical hardware, model hashes, prompts, contexts and thread settings.
-- Publish raw evidence, failures and limitations. Never turn a microbenchmark ratio into a model-level claim.
-- Keep the CPU core free and open under the MIT License. Commercial services and separately distributed proprietary products may use separate terms; see the licensing policy.
-
-### Roadmap
-
-1. **R0 — Kernel correctness:** canonical GGML parity, randomized fixtures and sanitizer checks.
-2. **R1 — GEMV:** multi-block/multi-row kernels and cache/streaming benchmarks against llama.cpp.
-3. **R2 — GGUF/tensors:** defensive GGUF reader and tensor layer.
-4. **R3 — Model execution:** one architecture, intermediate tensor and logits parity.
-5. **R4 — Runtime:** CLI/API, scheduler, memory limits and diagnostics.
-6. **R5 — End-to-end:** prefill/decode tokens/s, TTFT, latency and RSS on identical workloads.
-
-See [the architecture diagram and implementation boundary](docs/ARCHITECTURE.md), [the bilingual roadmap](docs/ROADMAP.md), [runtime architecture](docs/RONIN_CPU_RUNTIME.md), and [Q4_K benchmark report](docs/RONIN_CPU_Q4K_VNNI.md).
-
-### Repository map
-
-- runtime/ronin_cpu/ — native CPU kernels
-- benchmarks/ — benchmark workloads and fixtures
-- tests/ — correctness and contract tests
-- configs/ — pinned model and experiment definitions
-- docs/ — bilingual architecture, roadmap and evidence
+- [Upstream-first architecture](docs/ARCHITECTURE.md)
+- [Roadmap 3.0 — upstream-first](docs/ROADMAP.md)
+- [Upstream base strategy](docs/UPSTREAM_BASE_STRATEGY.md)
+- [Q4_K upstream kernel integration audit](docs/UPSTREAM_KERNEL_AUDIT_2026-12-09.md)
+- [Manual upstream branch bootstrap workflow](.github/workflows/bootstrap-upstream-base.yml)
+- [Archived native roadmap](docs/ROADMAP_NATIVE_ARCHIVE_2026-12-09.md)
+- [Archived native architecture](docs/ARCHITECTURE_NATIVE_ARCHIVE_2026-12-09.md)
 
 ### Licensing
 
-The RoninCPU core is MIT-licensed. The MIT grant applies to the files and components covered by the repository's LICENSE file. Commercial hosted services, managed deployments, support, proprietary orchestration, and separately distributed products may be offered under separate commercial agreements. A commercial agreement cannot retroactively withdraw MIT rights already granted to recipients of MIT-licensed code. Third-party dependencies and model weights retain their own licenses.
-
-See LICENSE and docs/COMMERCIAL-LICENSING.md.
+The pinned llama.cpp revision is MIT-licensed. Preserve ggml authors' copyright and MIT notices in copied files, retain Ronin notices in original code, and track third-party and model-weight licenses separately.
 
 ---
 
 ## Castellano
 
-RoninCPU es un proyecto de ingeniería con vocación de código abierto para construir un runtime nativo de inferencia CPU para modelos de lenguaje cuantizados. Empezamos por la capa donde se gana o se pierde rendimiento: productos escalares cuantizados, dequantización fusionada, GEMV, movimiento de memoria y selección de kernels según la CPU.
+### Misión
 
-Este repositorio deja de ser principalmente una comparativa de wrappers o un prototipo de asistente. Su objetivo central es desarrollar un runtime independiente y medirlo frente a referencias externas fijadas.
+RoninCPU es un proyecto de rendimiento de inferencia CPU construido sobre el stack de ejecución upstream de `ggml-org/llama.cpp`. Heredamos lo que ya funciona —carga GGUF, tokenizer, grafos de modelo, atención y estado recurrente, KV cache, planificación, sampling, CLI y servidor— y conservamos solo parches Ronin pequeños que demuestren mejorar la inferencia de modelo completo.
 
-### Evidencia actual — solo microbenchmarks de kernels
+No queremos mantener un segundo runtime generalista. El objetivo es que el motor existente haga menos trabajo.
 
-| Prototipo | Host | Escalar | Ruta optimizada | Relación |
-|---|---|---:|---:|---:|
-| Producto por bloque Q4_0 | AMD EPYC 7763 | 14,19 ns/bloque | AVX2 5,61 ns/bloque | 2,53× |
-| Producto por bloque Q4_K × Q8_K | Intel Xeon 6975P-C | 127,871 ns/bloque | AVX2 19,310 ns; VNNI 18,559 ns | 6,62× / 6,89× |
+### Decisión y estado actual
 
-Son mediciones de microkernels con datos en caché frente a la referencia escalar del proyecto. **No** son mejoras de inferencia integral ni demuestran todavía una ventaja frente al kernel optimizado de llama.cpp. En la prueba Q4_K publicada, VNNI solo es 1,04× más rápido que AVX2.
+- Referencia upstream: `756aea708a097e27c1aa437c4f1a2059c592ab8a` (2026-12-09).
+- Primer objetivo: Qwen3.5-4B Q4_K_M.
+- Pin del modelo: `ggml-org/Qwen3.5-4B-GGUF`, revisión `8d43d97`, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
+- La importación de upstream a una rama propia está preparada como workflow manual; **todavía no se ha ejecutado**.
+- Aún no hay una mejora end-to-end de RoninCPU aceptada frente a upstream. Los microbenchmarks no son resultados de modelo completo.
 
-### Evidencia GEMV multifila con working sets — 2026-12-09
+### Evidencia que conservamos, sin inflarla
 
-Una matriz de tres réplicas (Actions [48304689059](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48304689059)) probó 4/16/64 filas con 16 KiB, 256 KiB, 8 MiB, 64 MiB y 512 MiB. Los 45 casos pasaron paridad escalar/AVX2/activaciones compartidas y checksums en dos AMD EPYC 9V74 (L3 32 MiB) y un Intel Xeon 6973P-C (L3 480 MiB). La ruta compartida mejoró todos los casos de 16/64 filas; 4 filas tuvo dos pequeñas regresiones Intel a 8 MiB y 512 MiB. Los casos 16/64 reutilizan el primitivo de cuatro filas; no son kernels separados. Es evidencia prometedora de kernel, no una victoria universal ni inferencia integral.
+| Experimento | Resultado registrado | Qué demuestra y qué no |
+|---|---:|---|
+| Q4_K × Q8_K escalar vs AVX2/VNNI Ronin | 6,62× / 6,89× | Frente al oráculo escalar de Ronin, no frente al kernel x86 optimizado de upstream. |
+| Microkernel de cuatro filas y activación compartida | 12,5% menos latencia mediana | Solo microbenchmark en caché caliente. |
+| Comparación anterior Q4_K contra upstream x86 en el mismo host | Ronin fue 2,25–2,89× más lento | Motivo para descartar el antiguo camino block-dot como sustituto. |
+| GEMV full-row preparado en un tensor Qwen3.5 real | 1,046–1,138× frente a upstream x86 en la comparación registrada de tres runners | Una capa, activaciones Q8_K sintéticas y coste de preparación/memoria; no es throughput integral. |
+| Baseline de llama.cpp con Qwen3.5-4B completo | 21,97 tok/s de prompt; 9,40 tok/s de decode en llama-bench | Solo baseline externo; aún no hay resultado Ronin end-to-end pareado. |
 
-Consulta el [informe Q4_K](docs/RONIN_CPU_Q4K_VNNI.md) y la [preparación congelada de benchmarks](docs/FROZEN-PREPARATION.md).
+### Reglas
 
-### Baseline externo de modelo completo — 2026-12-09
+- Un modelo, una hipótesis y un parche candidato cada vez.
+- Workflows de benchmark solo manuales mientras se estabiliza la arquitectura; nada de torneos automáticos.
+- Mismos bytes del modelo, CPU, flags, hilos, contexto, orden de prompts y sampling en A/B.
+- Exigir corrección de tensores/logits o tokens generados, prefill/decode integral, TTFT, latencia p50/p95 y RSS máximo.
+- Contabilizar preparación en frío, memoria adicional y tiempo de carga.
+- Mantener la implementación upstream como control y fallback.
+- Si un parche no mejora la carga completa, se retira o se rediseña.
 
-Una ejecución persistente de llama.cpp midió Qwen3.5 4B Q4_K_M en un runner AMD EPYC 7763 con 4 CPU lógicas y 15 GiB de RAM. Sirvió **50/50** prompts del holdout: llama-bench midió 21,97 tok/s de prompt y 9,40 tok/s de decode; el servidor persistente midió 2,29 s de TTFT mediano, 18,90 tok/s de prefill mediano, 9,09 tok/s de decode mediano y 11,46 GiB de RSS máximo. Nueve respuestas alcanzaron el límite de 256 tokens. Esto valida el harness de referencia externa; **no** es todavía un resultado end-to-end de RoninCPU. Consulta el [informe completo](docs/LLAMA_SERVER_FULL_HOLDOUT.md), la [ejecución](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48309192609) y el [artefacto](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48309192609/artifacts/16289397514).
+### Arquitectura y roadmap
 
-### Misión y reglas de ingeniería
-
-- Construir nuestras propias capas de kernel, tensores, ejecución de modelos y runtime.
-- Mantener una referencia escalar y validar las rutas optimizadas de forma independiente contra implementaciones canónicas de GGML.
-- Detectar capacidades de CPU en tiempo de ejecución y conservar rutas alternativas seguras.
-- Medir con el mismo hardware, hashes de modelos, prompts, contextos y configuración de hilos.
-- Publicar evidencias originales, fallos y limitaciones. Nunca convertir una relación de microbenchmark en una afirmación sobre modelos completos.
-- Mantener el núcleo CPU gratuito y abierto bajo licencia MIT. Los servicios comerciales y productos propietarios distribuidos por separado podrán tener condiciones distintas; consulta la política de licencias.
-
-### Hoja de ruta
-
-1. **R0 — Corrección de kernels:** paridad GGML canónica, fixtures aleatorios y sanitizers.
-2. **R1 — GEMV:** kernels multibloque/multifila y benchmarks de caché/streaming frente a llama.cpp.
-3. **R2 — GGUF/tensores:** lector GGUF v2/v3 y vistas mmap de tensores sin copia integrados; operadores, atención/KV cache y ejecución de una arquitectura pendientes.
-4. **R3 — Ejecución de modelos:** una arquitectura, paridad de tensores intermedios y logits.
-5. **R4 — Runtime:** CLI/API, planificador, límites de memoria y diagnóstico.
-6. **R5 — Inferencia integral:** tokens/s de prefill/decode, TTFT, latencia y RSS con cargas idénticas.
-
-Consulta la [hoja de ruta bilingüe](docs/ROADMAP.md), la [arquitectura del runtime](docs/RONIN_CPU_RUNTIME.md), el [informe Q4_K](docs/RONIN_CPU_Q4K_VNNI.md) y la [preparación congelada de benchmarks](docs/FROZEN-PREPARATION.md).
-
-### Estructura del repositorio
-
-- runtime/ronin_cpu/ — kernels nativos CPU
-- benchmarks/ — cargas y fixtures de benchmark
-- tests/ — pruebas de corrección y contratos
-- configs/ — definiciones fijadas de modelos y experimentos
-- docs/ — arquitectura, hoja de ruta y evidencias bilingües
+- [Arquitectura upstream-first](docs/ARCHITECTURE.md)
+- [Roadmap 3.0 — upstream-first](docs/ROADMAP.md)
+- [Estrategia de base upstream](docs/UPSTREAM_BASE_STRATEGY.md)
+- [Auditoría de integración del kernel Q4_K](docs/UPSTREAM_KERNEL_AUDIT_2026-12-09.md)
+- [Workflow manual para importar la base upstream](.github/workflows/bootstrap-upstream-base.yml)
+- [Roadmap nativo archivado](docs/ROADMAP_NATIVE_ARCHIVE_2026-12-09.md)
+- [Arquitectura nativa archivada](docs/ARCHITECTURE_NATIVE_ARCHIVE_2026-12-09.md)
 
 ### Licencias
 
-El núcleo de RoninCPU utiliza licencia MIT. La concesión MIT se aplica a los archivos y componentes cubiertos por el archivo LICENSE del repositorio. Los servicios alojados, despliegues gestionados, soporte, orquestación propietaria y productos distribuidos por separado podrán ofrecerse mediante acuerdos comerciales independientes. Un acuerdo comercial no puede retirar retroactivamente los derechos MIT ya concedidos a quienes recibieron código bajo dicha licencia. Las dependencias y los pesos de terceros conservan sus propias licencias.
-
-Consulta LICENSE y docs/COMMERCIAL-LICENSING.md.
+La revisión fijada de llama.cpp tiene licencia MIT. Al copiar archivos se conservan los avisos de copyright y licencia MIT de ggml; el código original de Ronin conserva sus avisos, y las dependencias y pesos tienen licencias independientes.
