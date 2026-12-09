@@ -48,6 +48,7 @@ def main() -> int:
     ]
     cache_record = Path("artifacts/llm-smoke/preparation-cache.txt")
     cache_status = cache_record.read_text(encoding="utf-8").strip() if cache_record.exists() else None
+    cmake_output = subprocess.run(["cmake", "--version"], text=True, capture_output=True, check=False).stdout.splitlines()
     manifest = {
         "manifest_version": 1,
         "created_utc": datetime.now(timezone.utc).isoformat(),
@@ -59,11 +60,7 @@ def main() -> int:
         },
         "build": {
             "compiler": args.compiler,
-            "cmake": subprocess.run(
-                ["cmake", "--version"], text=True, capture_output=True, check=False
-            ).stdout.splitlines()[0] if subprocess.run(
-                ["cmake", "--version"], text=True, capture_output=True, check=False
-            ).stdout else None,
+            "cmake": cmake_output[0] if cmake_output else None,
             "cache": cache_status,
         },
         "runner": {
