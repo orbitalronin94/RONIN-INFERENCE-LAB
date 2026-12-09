@@ -3,6 +3,7 @@
 #include "qwen35_ffn.h"
 #include "qwen35_linear.h"
 #include "qwen35_ops.h"
+#include "qwen35_q4k_projection.h"
 
 #include <algorithm>
 #include <cmath>
@@ -155,11 +156,24 @@ bool recurrent_layer_step_f32(const Qwen35Model& model, std::size_t layer_index,
     if (!rms_norm_f32(input, reinterpret_cast<const float*>(attn_norm->data),
                       normalized.data(), kHidden, kRmsEpsilon))
         return fail("recurrent layer attention RMSNorm failed");
-    if (!linear_f32(*qkv_weights, normalized.data(), qkv.data(), force_scalar, error) ||
-        !linear_f32(*z_weights, normalized.data(), z.data(), force_scalar, error) ||
-        !linear_f32(*alpha_weights, normalized.data(), alpha.data(), force_scalar, error) ||
-        !linear_f32(*beta_weights, normalized.data(), beta_logits.data(), force_scalar, error))
-        return false;
+    if (qkv_weights->ggml_type == 12 && z_weights->ggml_type == 12 &&
+        alpha_weights->ggml_type == 12 && beta_weights->ggml_type == 12) {
+        const gguf::TensorView* shared_weights[] = {
+            qkv_weights, z_weights, alpha_weights, beta_weights
+        };
+        float* shared_outputs[] = {
+            qkv.data(), z.data(), alpha.data(), beta_logits.data()
+        };
+        if (!q4k_gemv_multi_f32(shared_weights, shared_outputs, 4,
+                               normalized.data(), force_scalar, error))
+            return false;
+    } else {
+        if (!linear_f32(*qkv_weights, normalized.data(), qkv.data(), force_scalar, error) ||
+            !linear_f32(*z_weights, normalized.data(), z.data(), force_scalar, error) ||
+            !linear_f32(*alpha_weights, normalized.data(), alpha.data(), force_scalar, error) ||
+            !linear_f32(*beta_weights, normalized.data(), beta_logits.data(), force_scalar, error))
+            return false;
+    }
 
     const double projections_ms = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - projection_start).count();
