@@ -200,16 +200,8 @@ float dot_q4k_q8k_vnni_row(const BlockQ4K* weights,
             const __m512i dot1 = _mm512_dpbusd_epi32(
                 zero, _mm512_zextsi256_si512(q4_high),
                 _mm512_zextsi256_si512(q8_high));
-            alignas(64) std::int32_t lanes0[16];
-            alignas(64) std::int32_t lanes1[16];
-            _mm512_store_si512(reinterpret_cast<__m512i*>(lanes0), dot0);
-            _mm512_store_si512(reinterpret_cast<__m512i*>(lanes1), dot1);
-            std::int32_t group_dot0 = 0;
-            std::int32_t group_dot1 = 0;
-            for (int lane = 0; lane < 8; ++lane) {
-                group_dot0 += lanes0[lane];
-                group_dot1 += lanes1[lane];
-            }
+            const std::int32_t group_dot0 = _mm512_reduce_add_epi32(dot0);
+            const std::int32_t group_dot1 = _mm512_reduce_add_epi32(dot1);
             sum_scaled += static_cast<std::int64_t>(scale0) * group_dot0;
             sum_scaled += static_cast<std::int64_t>(scale1) * group_dot1;
 
