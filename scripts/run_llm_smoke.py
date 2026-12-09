@@ -56,7 +56,7 @@ def extract_response(raw, prompt):
     pos = raw.rfind(prompt)
     body = raw[pos + len(prompt):] if pos >= 0 else raw
     body = re.sub(r"\[\s*Prompt:.*?Generation:.*?\]\s*", "", body, flags=re.DOTALL)
-    body = re.sub(r"\n?\s*Exiting\.\s*$", "", body)
+    body = re.sub(r"\n?\s*Exiting\.{1,3}\s*$", "", body)
     return body.strip()
 
 def main():
