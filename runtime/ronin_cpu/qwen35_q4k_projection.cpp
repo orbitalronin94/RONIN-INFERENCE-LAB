@@ -332,6 +332,7 @@ bool q4k_gemv_f32(const gguf::TensorView& weights, const float* input,
                __builtin_cpu_supports("fma");
     use_vnni = !force_scalar && __builtin_cpu_supports("avx512f") &&
                __builtin_cpu_supports("avx512bw") &&
+               __builtin_cpu_supports("avx512vl") &&
                __builtin_cpu_supports("avx512vnni");
 #endif
 #if defined(_OPENMP)
@@ -433,6 +434,7 @@ bool q4k_gemv_multi_f32(const gguf::TensorView* const* weights,
                __builtin_cpu_supports("fma");
     use_vnni = !force_scalar && __builtin_cpu_supports("avx512f") &&
                __builtin_cpu_supports("avx512bw") &&
+               __builtin_cpu_supports("avx512vl") &&
                __builtin_cpu_supports("avx512vnni");
 #else
     (void)force_scalar;
