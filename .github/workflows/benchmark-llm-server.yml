@@ -1,0 +1,166 @@
+name: CPU full-model benchmark (persistent llama-server)
+
+on:
+  workflow_dispatch:
+    inputs:
+      threads:
+        description: CPU threads
+        required: true
+        default: "4"
+        type: choice
+        options: ["1", "2", "4"]
+      model:
+        description: Model to run (all keeps comparisons on one host)
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - qwen3.5-4b-instruct
+          - granite-4.2-3b-instruct
+          - lfm2-2.6b-instruct
+          - minicpm5-15b-a2.5b-instruct
+  pull_request:
+    paths:
+      - ".github/workflows/benchmark-llm-server.yml"
+      - "scripts/run_llm_server_benchmark.py"
+      - "benchmarks/text-holdout-50.jsonl"
+      - "configs/llm-matrix.yaml"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/benchmark-llm-server.yml"
+      - "scripts/run_llm_server_benchmark.py"
+      - "benchmarks/text-holdout-50.jsonl"
+      - "configs/llm-matrix.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-full-model-server-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  full-model-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Download exact source revision
+        env:
+          SOURCE_REPOSITORY: \${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_REF: \${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Capture runner hardware
+        run: |
+          mkdir -p artifacts/full-model
+          bash scripts/collect_system_info.sh | tee artifacts/full-model/system-info.txt
+          lscpu | tee artifacts/full-model/lscpu.txt
+          free -h | tee artifacts/full-model/memory.txt
+
+      - name: Build pinned llama-server and llama-bench
+        run: |
+          set -o pipefail
+          git clone https://github.com/ggml-org/llama.cpp.git .runtime/llama.cpp
+          git -C .runtime/llama.cpp checkout 756aea708a097e27c1aa437c4f1a2059c592ab8a
+          cmake -S .runtime/llama.cpp -B .runtime/llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=ON \
+            -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_EXAMPLES=ON
+          cmake --build .runtime/llama.cpp/build --config Release --target llama-server llama-bench -j 4
+          test -x .runtime/llama.cpp/build/bin/llama-server
+          test -x .runtime/llama.cpp/build/bin/llama-bench
+          .runtime/llama.cpp/build/bin/llama-server --help 2>&1 | tee artifacts/full-model/server-help.txt
+          grep -q -- '--ctx-size' artifacts/full-model/server-help.txt
+          grep -q -- '--parallel' artifacts/full-model/server-help.txt
+          grep -q -- '--metrics' artifacts/full-model/server-help.txt
+          .runtime/llama.cpp/build/bin/llama-bench --help >/dev/null
+
+      - name: Run each complete model on the same host, loading it once
+        env:
+          RONIN_THREADS: \${{ github.event.inputs.threads || '4' }}
+          MODEL_FILTER: \${{ github.event.inputs.model || 'all' }}
+          RONIN_ENGINE_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p models artifacts/full-model
+          failed=0
+          status_file="artifacts/full-model/tournament-status.txt"
+          : > "$status_file"
+
+          while IFS='|' read -r model_id model_repo model_revision model_file model_license; do
+            [[ -n "$model_id" ]] || continue
+            if [[ "$MODEL_FILTER" != "all" && "$MODEL_FILTER" != "$model_id" ]]; then
+              continue
+            fi
+            echo "===== $model_id ====="
+            out="artifacts/full-model/$model_id"
+            mkdir -p "$out"
+            model_path="models/$model_file"
+            export RONIN_MODEL_REPO="$model_repo"
+            export RONIN_MODEL_REVISION="$model_revision"
+            export RONIN_MODEL_QUANT="Q4_K_M"
+            export RONIN_MODEL_LICENSE="$model_license"
+
+            if ! curl --fail --location --retry 4 --retry-delay 2 \
+              "https://huggingface.co/$model_repo/resolve/$model_revision/$model_file" \
+              --output "$model_path"; then
+              echo "$model_id: download_failed" | tee -a "$status_file"
+              failed=1
+              rm -f "$model_path"
+              continue
+            fi
+
+            sha256sum "$model_path" | tee "$out/model.sha256"
+            if python scripts/run_llm_server_benchmark.py \
+              --model "$model_path" \
+              --llama-server .runtime/llama.cpp/build/bin/llama-server \
+              --llama-bench .runtime/llama.cpp/build/bin/llama-bench \
+              --holdout benchmarks/text-holdout-50.jsonl \
+              --threads "$RONIN_THREADS" \
+              --max-items 0 \
+              --max-new-tokens 128 \
+              --context-size 2048 \
+              --startup-timeout 900 \
+              --request-timeout 600 \
+              --output "$out"; then
+              echo "$model_id: completed" | tee -a "$status_file"
+            else
+              echo "$model_id: benchmark_failed" | tee -a "$status_file"
+              failed=1
+            fi
+            rm -f "$model_path"
+          done <<'MODELS'
+          qwen3.5-4b-instruct|ggml-org/Qwen3.5-4B-GGUF|8d43d97|Qwen3.5-4B-Q4_K_M.gguf|apache-2.0
+          granite-4.2-3b-instruct|ibm-granite/granite-4.2-3b-GGUF|c40945d|granite-4.2-3b-Q4_K_M.gguf|apache-2.0
+          lfm2-2.6b-instruct|LiquidAI/LFM2-2.6B-GGUF|a759abd|LFM2-2.6B-Q4_K_M.gguf|lfm-open-license-v1.0
+          minicpm5-15b-a2.5b-instruct|openbmb/MiniCPM5-15B-A2.5B-GGUF|9f0e57b2c67d789c4d746ea10090653fa37886c9|MiniCPM5-15B-A2.5B-Q4_K_M.gguf|apache-2.0
+          MODELS
+
+          cat "$status_file"
+          exit "$failed"
+
+      - name: Upload full-model evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-full-model-\${{ github.run_id }}
+          path: artifacts/full-model/
+          if-no-files-found: warn
+          retention-days: 30
