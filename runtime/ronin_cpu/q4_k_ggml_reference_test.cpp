@@ -98,6 +98,25 @@ int main() {
         for (auto& v : q4.qs) v = static_cast<std::uint8_t>(byte_dist(rng));
         q8.d = std::uniform_real_distribution<float>(0.0001f, 0.25f)(rng);
         for (auto& v : q8.qs) v = static_cast<std::int8_t>(activation_dist(rng));
+
+        // Deterministic format edges before the randomized population.
+        if (c == 0) {
+            q4.d = 0x0000; q4.dmin = 0x7bff;
+            q4.scales.fill(0); q4.qs.fill(0);
+            q8.qs.fill(-127);
+        } else if (c == 1) {
+            q4.d = 0x7bff; q4.dmin = 0x0001;
+            q4.scales.fill(0xff); q4.qs.fill(0xff);
+            for (int i = 0; i < 256; ++i) q8.qs[i] = (i & 1) ? 127 : -127;
+        } else if (c == 2) {
+            q4.d = 0x0001; q4.dmin = 0x0000;
+            for (int i = 0; i < 12; ++i) q4.scales[i] = (i & 1) ? 0xff : 0x00;
+            q8.qs.fill(127);
+        } else if (c == 3) {
+            q4.d = 0x7bff; q4.dmin = 0x7bff;
+            q4.qs.fill(0x88);
+            q8.qs.fill(-127);
+        }
         for (int g = 0; g < 16; ++g) {
             int sum = 0;
             for (int i = 0; i < 16; ++i) sum += q8.qs[g * 16 + i];
