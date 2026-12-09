@@ -72,6 +72,18 @@ int main() {
         std::cerr << "Q4_K layout transform round-trip/shape validation failed\\n";
         return 7;
     }
+    std::vector<std::uint8_t> mapped_payload(layout_source.size() * sizeof(BlockQ4K));
+    std::memcpy(mapped_payload.data(), layout_source.data(), mapped_payload.size());
+    std::vector<BlockQ4K> mapped_packed;
+    if (!pack_q4k_bytes_to_block_major<BlockQ4K>(
+            mapped_payload.data(), mapped_payload.size(), 4, 3, mapped_packed) ||
+        std::memcmp(layout_packed.data(), mapped_packed.data(),
+                    layout_packed.size() * sizeof(BlockQ4K)) != 0 ||
+        pack_q4k_bytes_to_block_major<BlockQ4K>(
+            mapped_payload.data(), mapped_payload.size() - 1, 4, 3, mapped_packed)) {
+        std::cerr << "Q4_K mapped-payload packing/size validation failed\\n";
+        return 9;
+    }
 
     // Exercise dispatch ordering without invoking unsupported instructions.
     if (select_q4k_dot(CpuFeatures{false, false}) != dot_q4k_q8k_scalar ||
