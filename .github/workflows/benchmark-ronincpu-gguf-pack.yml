@@ -1,6 +1,11 @@
 # Dedicated synthetic mmap/load benchmark for the Q4_K packing adapter.
 name: RoninCPU GGUF mmap-to-block-major pack benchmark
 
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+
 on:
   push:
     branches: [main]
@@ -48,20 +53,51 @@ jobs:
 
       - name: Capture runner identity
         run: |
-          mkdir -p artifacts
+          mkdir -p artifacts models
           lscpu | tee artifacts/lscpu.txt
           free -h | tee artifacts/memory.txt
+
+      - name: Restore pinned Qwen3.5 GGUF cache
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: ${{ runner.os }}-ronin-model-${{ env.MODEL_REPO }}-${{ env.MODEL_REVISION }}-${{ env.MODEL_FILE }}
+
+      - name: Download and verify pinned Qwen3.5 GGUF
+        run: |
+          set -euo pipefail
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 4 --retry-delay 2 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+              --output "models/$MODEL_FILE"
+          fi
+          sha256sum "models/$MODEL_FILE" | tee artifacts/model.sha256
+          stat -c 'model_bytes=%s' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+
+      - name: Save pinned Qwen3.5 GGUF cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: ${{ runner.os }}-ronin-model-${{ env.MODEL_REPO }}-${{ env.MODEL_REVISION }}-${{ env.MODEL_FILE }}
 
       - name: Compile mmap pack benchmark
         working-directory: source
         run: |
           c++ -O3 -std=c++17 runtime/ronin_cpu/q4_k_gguf_pack_bench.cpp runtime/ronin_cpu/gguf_reader.cpp -o "$RUNNER_TEMP/ronincpu-gguf-pack"
 
-      - name: Measure GGUF parse, mmap and direct pack
+      - name: Measure synthetic GGUF parse, mmap and direct pack
         working-directory: source
         run: |
           mkdir -p artifacts
-          "$RUNNER_TEMP/ronincpu-gguf-pack" | tee artifacts/q4k-gguf-pack.csv
+          "$RUNNER_TEMP/ronincpu-gguf-pack" | tee artifacts/q4k-gguf-pack-synthetic.csv
+
+      - name: Measure pinned real-model Q4_K tensor pack
+        working-directory: source
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/ronincpu-gguf-pack" "../models/$MODEL_FILE" | tee artifacts/q4k-gguf-pack-real-model.csv
 
       - uses: actions/upload-artifact@v4
         with:
