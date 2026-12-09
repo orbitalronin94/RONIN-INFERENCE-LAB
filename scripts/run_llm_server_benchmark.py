@@ -153,10 +153,10 @@ def stream_chat(base_url, messages, max_tokens, seed, timeout):
     }
 
 
-def run_bench(bench, model, threads, output):
+def run_bench(bench, model, threads, output, prompt_tokens, generation_tokens, repetitions):
     command = [
-        bench, "-m", str(model), "-p", "512", "-n", "128",
-        "-t", str(threads), "-r", "3", "-o", "json",
+        bench, "-m", str(model), "-p", str(prompt_tokens), "-n", str(generation_tokens),
+        "-t", str(threads), "-r", str(repetitions), "-o", "json",
     ]
     started = time.perf_counter()
     completed = subprocess.run(
@@ -175,8 +175,8 @@ def run_bench(bench, model, threads, output):
     except json.JSONDecodeError:
         pass
     (output / "llama-bench.json").write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
-    has_prefill = any(int(row.get("n_prompt", 0) or 0) == 512 and float(row.get("avg_ts", 0) or 0) > 0 for row in rows)
-    has_decode = any(int(row.get("n_gen", 0) or 0) == 128 and float(row.get("avg_ts", 0) or 0) > 0 for row in rows)
+    has_prefill = any(int(row.get("n_prompt", 0) or 0) == prompt_tokens and float(row.get("avg_ts", 0) or 0) > 0 for row in rows)
+    has_decode = any(int(row.get("n_gen", 0) or 0) == generation_tokens and float(row.get("avg_ts", 0) or 0) > 0 for row in rows)
     if not (has_prefill and has_decode):
         raise RuntimeError(f"llama-bench did not produce both expected JSON cases (exit {completed.returncode}); see raw artifact")
     if completed.returncode:
@@ -185,15 +185,24 @@ def run_bench(bench, model, threads, output):
     return rows, time.perf_counter() - started
 
 def build_server_command(server, model, port, threads, context_size):
-    """Disable template thinking and keep any residual reasoning separate."""
-    return [
+    """Use only options supported by both pinned llama.cpp-family servers."""
+    base = [
         str(server), "-m", str(model),
         "--host", "127.0.0.1", "--port", str(port),
         "-t", str(threads), "-tb", str(threads),
         "--ctx-size", str(context_size), "--parallel", "1",
         "--alias", "ronin-local", "--metrics",
-        "--reasoning", "off", "--reasoning-format", "deepseek",
     ]
+    help_result = subprocess.run(
+        [str(server), "--help"], text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, timeout=30, check=False,
+    )
+    help_text = help_result.stdout or ""
+    if "--reasoning" in help_text:
+        base.extend(["--reasoning", "off"])
+    if "--reasoning-format" in help_text:
+        base.extend(["--reasoning-format", "deepseek"])
+    return base
 
 def rate_from_timings(timings, rate_key, count_key, ms_key):
     if not isinstance(timings, dict):
@@ -217,6 +226,9 @@ def main():
     parser.add_argument("--context-size", type=int, default=2048)
     parser.add_argument("--max-items", type=int, default=0, help="0 runs the complete holdout")
     parser.add_argument("--max-new-tokens", type=int, default=128)
+    parser.add_argument("--bench-prompt-tokens", type=int, default=512)
+    parser.add_argument("--bench-generation-tokens", type=int, default=128)
+    parser.add_argument("--bench-repetitions", type=int, default=3)
     parser.add_argument("--startup-timeout", type=int, default=900)
     parser.add_argument("--request-timeout", type=int, default=1200)
     parser.add_argument("--output", default="artifacts/llm-server")
@@ -227,8 +239,10 @@ def main():
     model = Path(args.model)
     if not model.is_file():
         raise SystemExit(f"model file missing: {model}")
-    if args.threads < 1 or args.context_size < 128 or args.max_new_tokens < 1:
-        raise SystemExit("threads, context-size and max-new-tokens must be positive and valid")
+    if (args.threads < 1 or args.context_size < 128 or args.max_new_tokens < 1
+            or args.bench_prompt_tokens < 1 or args.bench_generation_tokens < 1
+            or args.bench_repetitions < 1):
+        raise SystemExit("threads, context-size, token counts and repetitions must be positive and valid")
 
     rows = [
         json.loads(line)
@@ -258,7 +272,7 @@ def main():
         "python": sys.version,
         "cpu_count": os.cpu_count(),
         "threads": args.threads,
-        "engine": "llama.cpp llama-server",
+        "engine": os.getenv("RONIN_ENGINE_ID", "llama.cpp"),
         "engine_revision": os.getenv("RONIN_ENGINE_COMMIT", "unknown"),
         "model_repo": os.getenv("RONIN_MODEL_REPO", "unknown"),
         "model_revision": os.getenv("RONIN_MODEL_REVISION", "unknown"),
@@ -270,6 +284,11 @@ def main():
         "items": [row["id"] for row in selected],
         "max_new_tokens": args.max_new_tokens,
         "context_size": args.context_size,
+        "llama_bench_config": {
+            "prompt_tokens": args.bench_prompt_tokens,
+            "generation_tokens": args.bench_generation_tokens,
+            "repetitions": args.bench_repetitions,
+        },
         "temperature": 0,
         "seed": 424242,
         "model_loads_per_prompt": 0,
@@ -280,7 +299,10 @@ def main():
 
     bench_rows, bench_seconds, bench_error = [], None, None
     try:
-        bench_rows, bench_seconds = run_bench(args.llama_bench, model, args.threads, output)
+        bench_rows, bench_seconds = run_bench(
+            args.llama_bench, model, args.threads, output,
+            args.bench_prompt_tokens, args.bench_generation_tokens, args.bench_repetitions,
+        )
     except Exception as error:
         bench_error = f"{type(error).__name__}: {error}"[:2000]
         (output / "llama-bench.error.txt").write_text(bench_error + "\n", encoding="utf-8")
