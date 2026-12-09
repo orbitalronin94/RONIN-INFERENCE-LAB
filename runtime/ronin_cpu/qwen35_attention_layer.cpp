@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <cstddef>
 #include <limits>
@@ -130,7 +131,9 @@ bool full_attention_layer_step_f32(
     std::vector<float> attention_residual(kHidden);
     std::vector<float> scores(state.token_count + 1);
 
-    const auto projection_start = std::chrono::steady_clock::now();
+    const bool profile_enabled = std::getenv("RONIN_PROFILE") != nullptr;
+    const auto projection_start = profile_enabled ? std::chrono::steady_clock::now()
+                                                   : std::chrono::steady_clock::time_point{};
     if (!rms_norm_f32(input, reinterpret_cast<const float*>(attn_norm->data),
                       normalized.data(), kHidden, kRmsEpsilon))
         return fail("full-attention input RMSNorm failed");
@@ -150,9 +153,11 @@ bool full_attention_layer_step_f32(
             return false;
     }
 
-    const double projections_ms = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - projection_start).count();
-    const auto attention_start = std::chrono::steady_clock::now();
+    const double projections_ms = profile_enabled
+        ? std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - projection_start).count() : 0.0;
+    const auto attention_start = profile_enabled ? std::chrono::steady_clock::now()
+                                                  : std::chrono::steady_clock::time_point{};
     // Q projection is packed [Q_head | G_head] for each head, not [all Q | all G].
     const float* q_norm_weights = reinterpret_cast<const float*>(q_norm->data);
     const float* k_norm_weights = reinterpret_cast<const float*>(k_norm->data);
@@ -206,17 +211,21 @@ bool full_attention_layer_step_f32(
             out[d] *= sigmoid(g[d]);
     }
 
-    const double attention_ms = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - attention_start).count();
-    const auto output_projection_start = std::chrono::steady_clock::now();
+    const double attention_ms = profile_enabled
+        ? std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - attention_start).count() : 0.0;
+    const auto output_projection_start = profile_enabled ? std::chrono::steady_clock::now()
+                                                          : std::chrono::steady_clock::time_point{};
     if (!linear_f32(*out_weights, attention.data(), attention_output.data(),
                     force_scalar, error))
         return false;
-    const double output_projection_ms = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - output_projection_start).count();
+    const double output_projection_ms = profile_enabled
+        ? std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - output_projection_start).count() : 0.0;
     for (std::size_t i = 0; i < kHidden; ++i)
         attention_residual[i] = input[i] + attention_output[i];
-    const auto ffn_start = std::chrono::steady_clock::now();
+    const auto ffn_start = profile_enabled ? std::chrono::steady_clock::now()
+                                           : std::chrono::steady_clock::time_point{};
     if (!ffn_block_f32(*post_norm, *ffn_gate, *ffn_up, *ffn_down,
                        attention_residual.data(), output, force_scalar, error))
         return false;
