@@ -114,7 +114,11 @@ GGUF y mmap, tokenizer, chat templates, arquitectura y grafo, KV cache/estado re
 
 Solo kernels Q4_K/Q8_K, GEMV full-row y reutilización de activaciones, preparación directa desde mmap y dispatch que demuestren ventaja frente a la implementación real de upstream. Se integran en las operaciones GGML existentes; no mantenemos subsistemas duplicados.
 
-### Regla de velocidad obligatoria\n\nNo se cambia el runtime upstream salvo para hacerlo más rápido de forma medida. Cada hipótesis vive en una rama aislada desde el mismo SHA; las que pierden o no muestran una victoria clara se eliminan. Un resultado caliente no basta: se contabilizan preparación, copias, caché, arranque, memoria y efecto en el modelo completo. Solo se combinan hipótesis que ya hayan ganado por separado, y la combinación debe volver a superar el A/B integral. El roadmap puede avanzar con profiling, tests, baseline y documentación sin introducir parches de rendimiento no demostrados.\n\n### Primer experimento
+### Regla de velocidad obligatoria
+
+No se cambia el runtime upstream salvo para hacerlo más rápido de forma medida. Cada hipótesis vive en una rama aislada desde el mismo SHA; las que pierden o no muestran una victoria clara se eliminan. Un resultado caliente no basta: se contabilizan preparación, copias, caché, arranque, memoria y efecto en el modelo completo. Solo se combinan hipótesis que ya hayan ganado por separado, y la combinación debe volver a superar el A/B integral. El roadmap puede avanzar con profiling, tests, baseline y documentación sin introducir parches de rendimiento no demostrados.
+
+### Primer experimento
 
 
 
