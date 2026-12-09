@@ -1,0 +1,131 @@
+name: Qwen3.5-4B two-token parity vs llama.cpp
+
+on:
+  pull_request:
+    paths:
+      - "runtime/ronin_cpu/qwen35_*.cpp"
+      - "runtime/ronin_cpu/qwen35_*.h"
+      - "runtime/ronin_cpu/gguf_reader.cpp"
+      - "runtime/ronin_cpu/gguf_reader.h"
+      - ".github/workflows/test-qwen35-llama-reference.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  LLAMA_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+
+concurrency:
+  group: ronin-qwen35-reference-parity-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Download exact Ronin source revision
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/ronin.tar.gz"
+          mkdir -p "$RUNNER_TEMP/ronin-source"
+          tar -xzf "$RUNNER_TEMP/ronin.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/ronin-source"
+
+      - name: Restore pinned Qwen3.5-4B GGUF cache
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: ${{ runner.os }}-ronin-model-${{ env.MODEL_REPO }}-${{ env.MODEL_REVISION }}-${{ env.MODEL_FILE }}
+
+      - name: Download and verify pinned Qwen3.5-4B
+        run: |
+          set -euo pipefail
+          mkdir -p models artifacts
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 4 --retry-delay 2 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+              --output "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+          stat -c 'model_bytes=%s' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+
+      - name: Download pinned llama.cpp reference
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 \
+            "https://codeload.github.com/ggml-org/llama.cpp/tar.gz/$LLAMA_COMMIT" \
+            --output "$RUNNER_TEMP/llama.tar.gz"
+          mkdir -p "$RUNNER_TEMP/llama-source"
+          tar -xzf "$RUNNER_TEMP/llama.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/llama-source"
+          echo "llama_commit=$LLAMA_COMMIT" | tee artifacts/reference-pin.txt
+
+      - name: Configure pinned llama.cpp plus Ronin comparison harness
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/CMakeLists.txt" <<'CMAKE'
+          cmake_minimum_required(VERSION 3.14)
+          project(RoninQwenReference LANGUAGES C CXX)
+          add_subdirectory("$RUNNER_TEMP/llama-source" llama.cpp)
+          add_executable(qwen35-reference-parity
+            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_reference_parity.cpp"
+            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_session.cpp"
+            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_model.cpp"
+            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_q4k_projection.cpp"
+            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_linear.cpp"
+            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_ffn.cpp"
+            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_recurrent_layer.cpp"
+            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_attention_layer.cpp"
+            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/qwen35_ops.cpp"
+            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu/gguf_reader.cpp")
+          target_include_directories(qwen35-reference-parity PRIVATE
+            "$RUNNER_TEMP/ronin-source/runtime/ronin_cpu")
+          target_compile_features(qwen35-reference-parity PRIVATE cxx_std_17)
+          target_compile_options(qwen35-reference-parity PRIVATE -O2 -Wno-deprecated-declarations)
+          target_link_libraries(qwen35-reference-parity PRIVATE llama)
+          CMAKE
+          cmake -S "$RUNNER_TEMP" -B "$RUNNER_TEMP/ronin-build" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_NATIVE=ON \
+            -DGGML_OPENMP=ON \
+            -DGGML_LLAMAFILE=OFF \
+            -DGGML_RPC=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_SERVER=OFF \
+            -DLLAMA_BUILD_COMMON=OFF \
+            -DLLAMA_BUILD_APP=OFF
+
+      - name: Build reference and Ronin executable
+        run: |
+          set -euo pipefail
+          cmake --build "$RUNNER_TEMP/ronin-build" --target qwen35-reference-parity -j4
+
+      - name: Compare two autoregressive tokens against llama.cpp
+        env:
+          OMP_NUM_THREADS: 4
+          MKL_NUM_THREADS: 4
+        run: |
+          set -euo pipefail
+          lscpu | tee artifacts/runner-cpu.txt
+          "$RUNNER_TEMP/ronin-build/qwen35-reference-parity" "models/$MODEL_FILE" \
+            | tee artifacts/qwen35-reference-parity.txt
+          grep -q '^qwen35_two_token_llama_reference_comparison=COMPLETE$' \
+            artifacts/qwen35-reference-parity.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ronincpu-qwen35-4b-llama-reference-parity
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30
