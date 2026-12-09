@@ -170,7 +170,8 @@ int main(int argc, char** argv) {
     std::vector<float> ronin_hidden;
     std::vector<float> ronin_layer_inputs;
     bool all_top1_match = true;
-    for (const llama_token prompt_token : prompt_tokens) {\n        const std::uint32_t token_id = static_cast<std::uint32_t>(prompt_token);
+    for (const llama_token prompt_token : prompt_tokens) {
+        const std::uint32_t token_id = static_cast<std::uint32_t>(prompt_token);
         if (!ronin_session.forward_token(ronin_model, token_id, ronin_logits,
                                           64, false, &error, &ronin_hidden, &ronin_layer_inputs)) {
             std::cerr << "Ronin token forward failed: " << error << '\n';
