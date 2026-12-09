@@ -100,6 +100,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     constexpr std::size_t vocab_size = 248320;
+    // Use real tokenizer output rather than synthetic token IDs for the parity gate.
     const std::string prompt = "The capital of France is";
     std::string error;
 
