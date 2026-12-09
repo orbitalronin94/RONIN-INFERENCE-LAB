@@ -230,3 +230,12 @@ The smoke test advances **two consecutive tokens** through the same recurrent st
 - 3 timed repetitions, plus two-token stateful parity.
 
 This is a real single recurrent block, not full-model generation and not yet a comparison against llama.cpp's intermediate tensors. Scalar/SIMD parity proves both dispatch paths agree; the next correctness gate is layer-by-layer numerical comparison with an upstream reference. The result is a useful first decode-step component, but it must not be extrapolated to end-to-end tokens/s.
+
+
+### Reference-alignment correction (before expanding to attention)
+
+A source audit against the Hugging Face Qwen3.5 reference caught two details that scalar-vs-SIMD parity alone cannot detect:
+- GDN queries are scaled by `1 / sqrt(key_head_dim)` after L2 normalization.
+- Each key head is repeated into **two consecutive** value heads (`repeat_interleave`), not tiled and not interleaved as adjacent duplicate pairs from the wrong source ordering.
+
+Both are now corrected in `qwen35_recurrent_layer.cpp`. The previous 22.988 ms / 2.5807× number is a pre-correction microbenchmark and is superseded; it must not be used as the current recurrent-block result. The next Actions run revalidates the corrected code. This audit reinforces the distinction between implementation-path parity and numerical parity against the upstream model.
