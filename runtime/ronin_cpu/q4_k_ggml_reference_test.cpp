@@ -227,6 +227,20 @@ int main() {
                 return 16;
             }
         }
+        if (avx2 && f16c) {
+            BlockQ4KScaleCache scale_cache{};
+            prepare_q4k_scale_cache(q4, scale_cache);
+            const float got = dot_q4k_q8k_avx2_row_v8_scalesidecar(
+                &q4, &scale_cache, &q8, 1);
+            const float v8_tolerance = 5e-3f * std::max(1.0f, std::fabs(ref));
+            if (std::fabs(ref - got) > v8_tolerance) {
+                std::cerr << "GGML reference/V8-scale-cache mismatch case=" << c
+                          << " ref=" << ref << " got=" << got
+                          << " d=0x" << std::hex << q4.d
+                          << " dmin=0x" << q4.dmin << std::dec << "\\n";
+                return 17;
+            }
+        }
         if (vnni) {
             const float got = dot_q4k_q8k_vnni(q4, q8);
             if (std::fabs(ref - got) > tolerance) {
