@@ -10,7 +10,7 @@ namespace {
 constexpr int kRows = 4096;
 constexpr int kK = 4096;
 constexpr int kBlocks = kK / 256;
-constexpr int kMeasuredReps = 5;
+constexpr int kMeasuredReps = 11;
 
 struct Projection {
     std::vector<BlockQ4K> row_major;   // [output row][K block], GGUF-like
@@ -164,7 +164,7 @@ static void measure(const char* name, int tile_rows, double pack_ms, Fn fn) {
     }
     std::sort(samples.begin(), samples.end());
     std::cout << name << "," << tile_rows << "," << std::fixed << std::setprecision(3)
-              << pack_ms << "," << samples[2] << "," << samples[4] << ","
+              << pack_ms << "," << samples[5] << "," << samples[9] << ","
               << checksum << "\n";
 }
 } // namespace
