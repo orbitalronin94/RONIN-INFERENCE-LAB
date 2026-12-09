@@ -372,6 +372,7 @@ static float dot_q4k_q8k_vnni(const BlockQ4K& x, const BlockQ8K& y) {
 }
 #endif
 
+#ifndef RONIN_Q4K_NO_MAIN
 int main(int argc, char** argv) {
     const int iterations = argc > 1 ? std::max(1000, std::atoi(argv[1])) : 200000;
     constexpr int kCases = 32;
@@ -545,3 +546,4 @@ int main(int argc, char** argv) {
     (void) sink;
     return 0;
 }
+#endif  // RONIN_Q4K_NO_MAIN
