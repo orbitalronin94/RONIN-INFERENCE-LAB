@@ -236,12 +236,12 @@ int main(int argc, char** argv) {
     std::array<double, layer_repetitions> layer_scalar_samples{};
     auto run_layer_once = [&](bool force_scalar,
                               ronin::qwen35::Qwen35RecurrentState& recurrent_state,
-                              double& elapsed_ms) {
+                              std::vector<float>& destination, double& elapsed_ms) {
         recurrent_state.reset();
         const auto start = std::chrono::steady_clock::now();
         const bool ok = ronin::qwen35::recurrent_layer_step_f32(
             model, 0, recurrent_state, layer_input_0.data(),
-            layer_auto_output.data(), force_scalar, &error);
+            destination.data(), force_scalar, &error);
         elapsed_ms = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - start).count();
         return ok;
