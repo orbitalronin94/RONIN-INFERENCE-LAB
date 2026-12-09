@@ -1,19 +1,6 @@
 name: RoninCPU vs pinned upstream GGML Q4_K projection
 
 on:
-  pull_request:
-    paths:
-      - "runtime/ronin_cpu/q4k_ggml_upstream_compare.cpp"
-      - "runtime/ronin_cpu/q4_k_vnni.cpp"
-      - "runtime/ronin_cpu/q4_k_layout.h"
-      - ".github/workflows/benchmark-q4k-ggml-upstream.yml"
-  push:
-    branches: [main]
-    paths:
-      - "runtime/ronin_cpu/q4k_ggml_upstream_compare.cpp"
-      - "runtime/ronin_cpu/q4_k_vnni.cpp"
-      - "runtime/ronin_cpu/q4_k_layout.h"
-      - ".github/workflows/benchmark-q4k-ggml-upstream.yml"
   workflow_dispatch:
 
 permissions:
