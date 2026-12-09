@@ -53,6 +53,11 @@ Before any candidate integration, require:
 
 If any gate loses, delete the candidate rather than retaining a slower runtime path.
 
+
+## Real Qwen3.5 weight parity blocker
+
+The first real-GGUF harness run [48415965972](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48415965972) built and compiled successfully on three runners, then failed V7 output parity on `blk.20.ffn_down.weight` with maximum absolute error **2.74774**. It stopped before timing. No real-weight speed claim is valid. The harness has since gained an upstream-generic cross-check and first-row/scale diagnostics; the independent reference test now includes V7 FP16 edge cases. Keep V7 blocked until parity passes. If it cannot be corrected without losing the speed gain, discard it and leave upstream unchanged.
+
 ## Source and license notes
 
 The pinned upstream source is MIT-licensed. Any copied or modified upstream file must retain the ggml authors' copyright and MIT license notice. Keep a file-level map from every patch hunk to this exact upstream commit.
