@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ronin-upstream-q4k-v8-\${{ github.ref }}
+  group: ronin-upstream-q4k-v8-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -39,7 +39,7 @@ jobs:
     steps:
       - name: Download exact Ronin patch and benchmark harness snapshot
         env:
-          SOURCE_REF: \${{ github.sha }}
+          SOURCE_REF: ${{ github.sha }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ronin-source"
@@ -66,8 +66,8 @@ jobs:
         id: model-cache
         uses: actions/cache/restore@v4
         with:
-          path: models/\${{ env.MODEL_FILE }}
-          key: qwen35-4b-q4km-\${{ env.MODEL_SHA256 }}
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
 
       - name: Download and verify pinned Qwen3.5 model
         run: |
@@ -85,8 +85,8 @@ jobs:
         if: steps.model-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: models/\${{ env.MODEL_FILE }}
-          key: qwen35-4b-q4km-\${{ env.MODEL_SHA256 }}
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
 
       - name: Fetch pinned upstream and create pristine/patched worktrees
         run: |
@@ -129,7 +129,7 @@ jobs:
 
       - name: Run three paired full-model llama-bench comparisons
         env:
-          REPEATS: \${{ github.event.inputs.repeats || '5' }}
+          REPEATS: ${{ github.event.inputs.repeats || '5' }}
         run: |
           set -euo pipefail
           baseline="$RUNNER_TEMP/llama-baseline/build/bin/llama-bench"
@@ -147,7 +147,7 @@ jobs:
 
       - name: Run complete 50-prompt deterministic holdout on both builds
         env:
-          HOLDOUT_ITEMS: \${{ github.event.inputs.holdout_items || '50' }}
+          HOLDOUT_ITEMS: ${{ github.event.inputs.holdout_items || '50' }}
         run: |
           set -euo pipefail
           python3 "$RUNNER_TEMP/ronin-source/scripts/run_llm_server_benchmark.py" \
@@ -173,6 +173,7 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
+          mkdir -p artifacts
           if [[ -f artifacts/bench/pair1-baseline.json && -f artifacts/bench/pair3-v8.json && \
                 -f artifacts/holdout-baseline/responses.jsonl && -f artifacts/holdout-v8/responses.jsonl && \
                 -f artifacts/holdout-baseline/summary.json && -f artifacts/holdout-v8/summary.json ]]; then
@@ -186,7 +187,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: upstream-q4k-v8-full-model-ab-\${{ github.run_id }}
+          name: upstream-q4k-v8-full-model-ab-${{ github.run_id }}
           path: artifacts/
           if-no-files-found: warn
           retention-days: 30
