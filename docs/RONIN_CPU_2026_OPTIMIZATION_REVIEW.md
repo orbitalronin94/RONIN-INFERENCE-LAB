@@ -270,6 +270,28 @@ On the VNNI-capable replicas in run **48334863711**, the selected VNNI per-row p
 
 The current Q4_K × Q8_K block dot already avoids a temporary FP32/INT8 weight matrix. It extracts Q4 nibbles from the packed bytes in registers, applies per-group scales during integer accumulation, accumulates the minimum correction separately in an integer accumulator, and applies the global floating-point scales once when producing the final block result. Q8_K activations are consumed directly. This is the kernel-level fused scale/minimum path; a model-layer bias is not part of this block-dot interface and cannot honestly be claimed as fused until an output-projection operator exists.
 
+### Same-host comparison against the optimized upstream GGML Q4_K kernel (2026-12-09)
+
+The first direct upstream comparison exposed a large gap: on a 4096×4096 Q4_K × Q8_K projection, the original RoninCPU block-dot row path was about 2.2–2.9× slower than the pinned GGML AVX2 kernel. The upstream implementation keeps SIMD accumulators live across the full K row and reduces only once; RoninCPU initially reduced after every 256-value block.
+
+The fused full-row AVX2 path plus a fast FP16 conversion closed most of that gap. The latest A/B (Actions **48359569709**) used **31 timed repetitions** per variant, identical quantized inputs, and pinned llama.cpp commit `756aea708a097e27c1aa437c4f1a2059c592ab8a`:
+
+| Runner | GGML x86 | RoninCPU v3 FP16 table | v3 vs GGML | RoninCPU v5 scale-shuffle | v5 vs GGML |
+|---|---:|---:|---:|---:|---:|
+| AMD EPYC 9V74, replica A | 0.4155 ms | 0.4906 ms | 18.1% slower | **0.4494 ms** | 8.2% slower |
+| AMD EPYC 9V74, replica B | 0.5175 ms | 0.6252 ms | 20.8% slower | **0.5501 ms** | 6.3% slower |
+| Intel Xeon 6975P-C | 0.4838 ms | **0.4748 ms** | 1.9% faster* | 0.4999 ms | 3.3% slower |
+
+`*` The 1.9% Intel margin is small and comes from one runner; it is not a general victory claim.
+
+All candidates passed parity against GGML's generic Q4_K arithmetic oracle and produced matching checksums. The result is now clearly CPU-dependent: the scale-shuffle v5 path is about 8–12% faster than v3 on the two AMD replicas, while v3 is about 5% faster than v5 on Intel. A CPU-vendor-selected fused-row candidate (AMD → v5, otherwise v3) was then measured on three more runners (Actions **48360084796**, 31 repetitions): Intel Xeon 6975P-C selected v3 at 0.5032 ms versus GGML 0.5040 ms; AMD EPYC 9V74 selected v5 at 0.4517 ms versus 0.4140 ms; Intel Xeon Platinum 8370C selected v3 at 0.5505 ms versus 0.5419 ms. This keeps both Intel cases near parity while retaining the better AMD variant, but AMD remains about 9% behind. The vendor selector is still a prototype policy, not runtime dispatch for a complete model.
+
+The tested full-row AVX-512 VNNI candidate was about 2.3–2.4× slower than GGML where available, and lost badly to the AVX2 full-row candidates. The separate VNNI block-dot A/B (Actions **48356466194**) showed the same direction. The experimental Q4_K selector now prefers AVX2 when present; VNNI remains a fallback experiment rather than a default chosen by ISA width.
+
+A full-K four-row kernel that attempted to share Q8_K activation loads across four output rows was also tested (Actions **48358918053**). It was 18–33% slower than the best one-row fused path on the three runners, so it has been removed from the candidate code. Sharing activation loads is not sufficient if register pressure and per-row accumulation costs outweigh the saved loads.
+
+These are synthetic projection/kernel measurements, not model-level or tokens/s results. The fused-row work remains an experimental branch/PR, not a production operator. The promotion gate remains: real GGUF layer tensors, output parity, repeatable same-host measurements, and ultimately full-model prefill/decode/TTFT against llama.cpp.
+
 ### Full-row kernel tournament: interleaved comparison and dispatch decision (2026-12-09)
 
 GitHub Actions run [48360084796](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48360084796) completed successfully on three independent 4-vCPU runners. It compared the fused full-row AVX2 candidates with the pinned GGML x86 kernel from llama.cpp commit `756aea708a097e27c1aa437c4f1a2059c592ab8a`. Each runner used 31 timed repetitions; the interleaved A/B/C comparison rotated the execution order. Every implementation passed exact output parity against the independent generic GGML oracle (`max_abs=0`, `max_rel=0`) and produced checksum `-7200220.217`.
