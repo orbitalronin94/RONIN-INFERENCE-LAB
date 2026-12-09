@@ -63,14 +63,6 @@ def patch_x86_quants(text):
     prepare_anchor = "#define UNUSED GGML_UNUSED\n"
     prepare = r"""
 #if defined(__x86_64__) || defined(__i386__)
-bool ggml_cpu_q4k_prepared_available(void) {
-#if defined(__AVX2__)
-    return true;
-#else
-    return false;
-#endif
-}
-
 bool ggml_cpu_prepare_q4k_meta(const struct ggml_tensor * src, void * dst, size_t dst_size) {
     if (src == NULL || dst == NULL || src->type != GGML_TYPE_Q4_K || src->data == NULL ||
         src->ne[0] <= 0 || src->ne[1] <= 0 || src->ne[2] != 1 || src->ne[3] != 1 ||
@@ -194,6 +186,21 @@ def patch_scheduler(text):
         if include_anchor not in text:
             raise SystemExit("cannot find ggml-cpu.c include anchor")
         text = text.replace(include_anchor, include_anchor + '#include "ggml-cpu.h"\n', 1)
+
+    availability_anchor = '#include "ggml-cpu.h"\n'
+    availability = """#if defined(__x86_64__) || defined(__i386__)
+bool ggml_cpu_q4k_prepared_available(void) {
+#if defined(__AVX2__)
+    return true;
+#else
+    return false;
+#endif
+}
+#endif
+
+"""
+    if "bool ggml_cpu_q4k_prepared_available(void)" not in text:
+        text = text.replace(availability_anchor, availability_anchor + availability, 1)
 
     needle = """                for (int64_t ir0 = iir0; ir0 < iir0 + blck_0_split && ir0 < ir0_end_split; ++ir0) {
                     vec_dot(ne00, &tmp[(ir0 - iir0) * num_rows_per_vec_dot], (num_rows_per_vec_dot > 1 ? 16 : 0), src0_row + ir0 * nb01, (num_rows_per_vec_dot > 1 ? nb01 * nr0_split : 0), src1_col, (num_rows_per_vec_dot > 1 ? src1_col_stride : 0), num_rows_per_vec_dot);
