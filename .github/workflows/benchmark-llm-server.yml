@@ -116,7 +116,7 @@ jobs:
             git -C .runtime/llama.cpp fetch --depth 1 origin "$LLAMA_CPP_COMMIT"
             git -C .runtime/llama.cpp checkout --detach FETCH_HEAD
           fi
-          printf 'llama_build_cache_hit=%s\ncpu_model=%s\nisa_hash=%s\n' '${{ steps.llama-build-cache.outputs.cache-hit }}' "$CPU_MODEL" "$ISA_HASH" | tee artifacts/full-model/preparation-cache.txt
+          printf 'llama_build_cache_hit=%s\ncpu_model=%s\nisa_hash=%s\n' '${{ steps.llama-build-cache.outputs.cache-hit || 'false' }}' "$CPU_MODEL" "$ISA_HASH" | tee artifacts/full-model/preparation-cache.txt
 
       - name: Build pinned llama-server and llama-bench incrementally
         run: |
@@ -221,6 +221,7 @@ jobs:
           RONIN_THREADS: ${{ github.event.inputs.threads || '4' }}
           RONIN_CPU_MODEL: ${{ steps.toolchain.outputs.cpu_model }}
           RONIN_CPU_ISA_HASH: ${{ steps.toolchain.outputs.isa_hash }}
+          RONIN_CACHE_RECORD: artifacts/full-model/preparation-cache.txt
         run: |
           python scripts/write_frozen_manifest.py \
             --output artifacts/full-model/frozen-manifest.json \
