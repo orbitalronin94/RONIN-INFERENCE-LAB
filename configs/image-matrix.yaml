@@ -23,6 +23,13 @@ runtimes:
     device: cpu
 
 models:
+  - id: flux.3-image-klein
+    family: FLUX.3 Image Klein
+    source: https://huggingface.co/black-forest-labs/flux-3-image-klein
+    tier: current-reference
+    revision: pin-after-license-and-hash-review
+    enabled: false
+    note: "Released 2026-10-15; distilled checkpoint, 16 steps, no CFG. Current candidate for image lane; CPU feasibility and memory admission must be measured before enabling."
   - id: sana-0.6b
     family: Sana
     source: https://github.com/NVlabs/Sana
