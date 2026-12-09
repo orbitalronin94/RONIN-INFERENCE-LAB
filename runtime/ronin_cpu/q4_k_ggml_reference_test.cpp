@@ -54,6 +54,24 @@ static float ggml_reference_one(const BlockQ4K& x, const BlockQ8K& y) {
 }
 
 int main() {
+    // Exercise dispatch ordering without invoking unsupported instructions.
+    if (select_q4k_dot(CpuFeatures{false, false}) != dot_q4k_q8k_scalar ||
+        std::strcmp(selected_q4k_backend(CpuFeatures{false, false}), "scalar") != 0) {
+        std::cerr << "scalar dispatch fallback selection failed\\n";
+        return 4;
+    }
+#if defined(RONIN_X86_TARGETS)
+    if (select_q4k_dot(CpuFeatures{true, false}) != dot_q4k_q8k_avx2 ||
+        std::strcmp(selected_q4k_backend(CpuFeatures{true, false}), "avx2") != 0) {
+        std::cerr << "AVX2 dispatch selection failed\\n";
+        return 5;
+    }
+    if (select_q4k_dot(CpuFeatures{true, true}) != dot_q4k_q8k_vnni ||
+        std::strcmp(selected_q4k_backend(CpuFeatures{true, true}), "avx512_vnni") != 0) {
+        std::cerr << "VNNI dispatch selection failed\\n";
+        return 6;
+    }
+#endif
     std::mt19937 rng(0x51A7E);
     std::uniform_int_distribution<int> byte_dist(0, 255);
     std::uniform_int_distribution<int> activation_dist(-127, 127);
