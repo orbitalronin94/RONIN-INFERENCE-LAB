@@ -1,15 +1,6 @@
 name: RoninCPU Q4_K L1/L2/LLC/large GEMV matrix
 
 on:
-  pull_request:
-    paths:
-      - "runtime/ronin_cpu/q4_k_multiblock_gemv_bench.cpp"
-      - ".github/workflows/benchmark-ronincpu-gemv.yml"
-  push:
-    branches: [main]
-    paths:
-      - "runtime/ronin_cpu/q4_k_multiblock_gemv_bench.cpp"
-      - ".github/workflows/benchmark-ronincpu-gemv.yml"
   workflow_dispatch:
 
 concurrency:
