@@ -90,7 +90,7 @@ Solo kernels Q4_K/Q8_K, GEMV full-row y reutilización de activaciones, preparac
 
 ### Primer experimento
 
-Qwen3.5-4B Q4_K_M. Compilar upstream limpio, medir el holdout de 50 prompts, integrar un único delta Ronin, repetir A/B secuencial en el mismo runner y contabilizar también preparación, memoria y carga. Primera hipótesis: GEMV Q4_K full-row frente al kernel Q4_K que upstream selecciona realmente.
+Qwen3.5-4B Q4_K_M. Compilar upstream limpio, integrar un único delta Ronin y repetir A/B secuencial en el mismo runner. Primera hipótesis: helper AVX-512 VNNI mínimo dentro de `ggml_vec_dot_q4_K_q8_K`, manteniendo ABI, AVX2 y fallback genérico. El GEMV Q4_K full-row preparado queda como segunda hipótesis. Si el gate corto gana, ejecutar el holdout completo de 50 prompts y contabilizar preparación, memoria y carga.
 
 ### Regla de aceptación
 
