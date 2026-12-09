@@ -304,11 +304,12 @@ int main() {
     measure("row_major_avx2", kRows, 0.0, [&] { return run_row_major_avx2(p); });
     measure("block_major_individual_avx2", kRows, pack_ms,
             [&] { return run_block_major_individual(p); });
-    for (int tile : {64, 128, 256, 512, 1024, 4096})
+    for (int tile : {64, 128, 256, 512, 1024, 4096}) {
         measure("block_major_shared_4row_indirect_dispatch", tile, pack_ms,
                 [&] { return run_block_major_shared(p, p.activations, tile, false, selected_four_row_kernel); });
         measure("block_major_shared_4row_hoisted_dispatch", tile, pack_ms,
                 [&] { return run_block_major_shared_hoisted(p, p.activations, tile, false, selected_four_row_kernel); });
+    }
     if (features.avx512_vnni) {
         for (int tile : {64, 128, 256, 512, 1024, 4096})
             measure("block_major_shared_vnni_4row", tile, pack_ms,
