@@ -1,0 +1,272 @@
+// Real GGUF Q4_K weight / Q8_K activation GEMV experiment.
+// Uses real model weights, deterministic synthetic activations, and pinned GGML
+// as the same-host reference. This is one projection layer, not full inference.
+#define RONIN_Q4K_NO_MAIN
+#include "q4_k_vnni.cpp"
+#include "q4_k_gguf_layout.h"
+#include "ggml-cpu/quants.h"
+#include "ggml-quants.h"
+#include "ggml-cpu.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <iomanip>
+#include <iostream>
+#include <random>
+#include <string>
+#include <vector>
+#include <sys/resource.h>
+
+namespace {
+constexpr int kRepetitions = 21;
+constexpr int kWarmups = 3;
+
+double elapsed_ms(std::chrono::steady_clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count();
+}
+
+bool check_outputs(const char* label, const std::vector<float>& reference,
+                   const std::vector<float>& candidate) {
+    if (reference.size() != candidate.size()) return false;
+    double max_abs = 0.0;
+    double max_rel = 0.0;
+    std::size_t first_bad = reference.size();
+    for (std::size_t i = 0; i < reference.size(); ++i) {
+        const double diff = std::fabs(static_cast<double>(reference[i]) - candidate[i]);
+        const double scale = std::max(1.0, std::fabs(static_cast<double>(reference[i])));
+        max_abs = std::max(max_abs, diff);
+        max_rel = std::max(max_rel, diff / scale);
+        if ((!std::isfinite(reference[i]) || !std::isfinite(candidate[i]) ||
+             diff > 5e-3 * scale) && first_bad == reference.size()) first_bad = i;
+    }
+    std::cerr << label << ": max_abs=" << max_abs << " max_rel=" << max_rel;
+    if (first_bad != reference.size())
+        std::cerr << " first_bad_row=" << first_bad
+                  << " reference=" << reference[first_bad]
+                  << " candidate=" << candidate[first_bad];
+    std::cerr << '\n';
+    return first_bad == reference.size();
+}
+
+double checksum(const std::vector<float>& values) {
+    double sum = 0.0;
+    for (std::size_t i = 0; i < values.size(); ++i)
+        sum += static_cast<double>(values[i]) * (1.0 + (i % 13) * 0.001);
+    return sum;
+}
+
+std::vector<float> run_ggml(const std::vector<block_q4_K>& weights,
+                            const std::vector<block_q8_K>& activations,
+                            int rows, int k, bool generic) {
+    const int blocks = k / 256;
+    std::vector<float> output(rows, 0.0f);
+    for (int row = 0; row < rows; ++row) {
+        const auto* row_weights = weights.data() + static_cast<std::size_t>(row) * blocks;
+        if (generic) {
+            ggml_vec_dot_q4_K_q8_K_generic(
+                k, &output[row], sizeof(float), row_weights, sizeof(block_q4_K),
+                activations.data(), sizeof(block_q8_K), 1);
+        } else {
+            ggml_vec_dot_q4_K_q8_K(
+                k, &output[row], sizeof(float), row_weights, sizeof(block_q4_K),
+                activations.data(), sizeof(block_q8_K), 1);
+        }
+    }
+    return output;
+}
+
+std::vector<float> run_ronin_v5(const std::vector<BlockQ4K>& weights,
+                                const std::vector<BlockQ8K>& activations,
+                                int rows, int blocks) {
+    std::vector<float> output(rows, 0.0f);
+    for (int row = 0; row < rows; ++row)
+        output[row] = dot_q4k_q8k_avx2_row_v5_shuffle(
+            weights.data() + static_cast<std::size_t>(row) * blocks,
+            activations.data(), blocks);
+    return output;
+}
+
+std::vector<float> run_ronin_v7(const std::vector<BlockQ4KPrepared>& weights,
+                                const std::vector<BlockQ8K>& activations,
+                                int rows, int blocks) {
+    std::vector<float> output(rows, 0.0f);
+    for (int row = 0; row < rows; ++row)
+        output[row] = dot_q4k_q8k_avx2_row_v7_prepared(
+            weights.data() + static_cast<std::size_t>(row) * blocks,
+            activations.data(), blocks);
+    return output;
+}
+
+template <typename Fn>
+void measure_interleaved(const char* label, Fn&& fn,
+                         std::array<double, kRepetitions>& samples,
+                         double& final_checksum) {
+    (void)fn();
+    for (int rep = 0; rep < kRepetitions; ++rep) {
+        const auto start = std::chrono::steady_clock::now();
+        const auto output = fn();
+        samples[rep] = elapsed_ms(start);
+        final_checksum = checksum(output);
+    }
+    std::sort(samples.begin(), samples.end());
+    std::cout << label << ","
+              << std::fixed << std::setprecision(4)
+              << samples[kRepetitions / 2] << ","
+              << samples[(9 * kRepetitions + 9) / 10 - 1] << ","
+              << std::setprecision(6) << final_checksum << '\n';
+}
+} // namespace
+
+int main(int argc, char** argv) {
+#if !defined(RONIN_X86_TARGETS)
+    std::cerr << "x86-only Q4_K real-GGUF experiment\n";
+    return 3;
+#else
+    if (argc < 2) {
+        std::cerr << "usage: q4k-real-gguf-gemv MODEL.gguf [tensor-name]\n";
+        return 2;
+    }
+    __builtin_cpu_init();
+    if (!__builtin_cpu_supports("avx2") || !__builtin_cpu_supports("fma") ||
+        !__builtin_cpu_supports("f16c")) {
+        std::cerr << "AVX2/FMA/F16C unavailable; v5/v7 comparison cannot run\n";
+        return 3;
+    }
+    ggml_cpu_init();
+
+    const std::string tensor_name =
+        argc > 2 ? argv[2] : "blk.0.ffn_down.weight";
+    std::string error;
+    const auto file = ronin::gguf::read_file(argv[1], &error);
+    if (!file) {
+        std::cerr << "GGUF parse failed: " << error << '\n';
+        return 10;
+    }
+    ronin::gguf::MappedFile mapping;
+    if (!mapping.open_readonly(argv[1], &error)) {
+        std::cerr << "GGUF mmap failed: " << error << '\n';
+        return 11;
+    }
+    const ronin::gguf::TensorInfo* selected = nullptr;
+    for (const auto& tensor : file->tensors)
+        if (tensor.name == tensor_name) { selected = &tensor; break; }
+    if (!selected) {
+        std::cerr << "requested tensor not found: " << tensor_name << '\n';
+        return 12;
+    }
+    if (selected->ggml_type != ronin::gguf::kGgmlTypeQ4K ||
+        selected->dimensions.size() != 2) {
+        std::cerr << "requested tensor is not a 2-D Q4_K tensor\n";
+        return 13;
+    }
+    const auto view = ronin::gguf::map_tensor(*file, mapping, *selected, &error);
+    if (!view) {
+        std::cerr << "GGUF TensorView failed: " << error << '\n';
+        return 14;
+    }
+    const std::uint64_t k64 = selected->dimensions[0];
+    const std::uint64_t rows64 = selected->dimensions[1];
+    if (k64 == 0 || rows64 == 0 || k64 % 256 != 0 || rows64 % 4 != 0 ||
+        k64 / 256 > static_cast<std::uint64_t>(std::numeric_limits<int>::max()) ||
+        rows64 > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
+        std::cerr << "tensor dimensions are not supported by this GEMV harness\n";
+        return 15;
+    }
+    const int k = static_cast<int>(k64);
+    const int rows = static_cast<int>(rows64);
+    const int blocks = k / 256;
+    const std::size_t count = static_cast<std::size_t>(rows) * blocks;
+    if (view->bytes != count * sizeof(BlockQ4K)) {
+        std::cerr << "tensor payload size mismatch\n";
+        return 16;
+    }
+
+    std::vector<BlockQ4K> weights(count);
+    std::vector<block_q4_K> ggml_weights(count);
+    std::vector<BlockQ4KPrepared> prepared(count);
+    const auto prepare_start = std::chrono::steady_clock::now();
+    std::memcpy(weights.data(), view->data, static_cast<std::size_t>(view->bytes));
+    std::memcpy(ggml_weights.data(), view->data, static_cast<std::size_t>(view->bytes));
+    for (std::size_t i = 0; i < count; ++i)
+        prepare_q4k_block(weights[i], prepared[i]);
+    const double cold_prepare_ms = elapsed_ms(prepare_start);
+    const auto scale_start = std::chrono::steady_clock::now();
+    for (std::size_t i = 0; i < count; ++i)
+        prepare_q4k_block(weights[i], prepared[i]);
+    const double scale_prepare_ms = elapsed_ms(scale_start);
+
+    std::mt19937 rng(0x51A7E2026);
+    std::uniform_real_distribution<float> activation_dist(-1.0f, 1.0f);
+    std::vector<float> activation_values(static_cast<std::size_t>(k));
+    for (auto& value : activation_values) value = activation_dist(rng);
+    std::vector<block_q8_K> ggml_activations(blocks);
+    quantize_row_q8_K(activation_values.data(), ggml_activations.data(), k);
+    std::vector<BlockQ8K> activations(blocks);
+    std::memcpy(activations.data(), ggml_activations.data(),
+                activations.size() * sizeof(BlockQ8K));
+
+    const auto generic = run_ggml(ggml_weights, ggml_activations, rows, k, true);
+    const auto upstream = run_ggml(ggml_weights, ggml_activations, rows, k, false);
+    const auto ronin_v5 = run_ronin_v5(weights, activations, rows, blocks);
+    const auto ronin_v7 = run_ronin_v7(prepared, activations, rows, blocks);
+    if (!check_outputs("GGML x86 vs GGML generic", generic, upstream) ||
+        !check_outputs("Ronin v5 vs GGML generic", generic, ronin_v5) ||
+        !check_outputs("Ronin v7 prepared vs GGML generic", generic, ronin_v7)) {
+        std::cerr << "real GGUF GEMV parity failed\n";
+        return 17;
+    }
+
+    for (int warmup = 0; warmup < kWarmups; ++warmup) {
+        (void)run_ggml(ggml_weights, ggml_activations, rows, k, false);
+        (void)run_ronin_v5(weights, activations, rows, blocks);
+        (void)run_ronin_v7(prepared, activations, rows, blocks);
+    }
+    std::array<double, kRepetitions> ggml_samples{}, v5_samples{}, v7_samples{};
+    double ggml_sum = 0.0, v5_sum = 0.0, v7_sum = 0.0;
+    // Rotate order to reduce thermal/frequency-order bias.
+    for (int rep = 0; rep < kRepetitions; ++rep) {
+        for (int offset = 0; offset < 3; ++offset) {
+            const int variant = (rep + offset) % 3;
+            const auto start = std::chrono::steady_clock::now();
+            std::vector<float> output;
+            if (variant == 0) output = run_ggml(ggml_weights, ggml_activations, rows, k, false);
+            else if (variant == 1) output = run_ronin_v5(weights, activations, rows, blocks);
+            else output = run_ronin_v7(prepared, activations, rows, blocks);
+            const double ms = elapsed_ms(start);
+            if (variant == 0) { ggml_samples[rep] = ms; ggml_sum = checksum(output); }
+            if (variant == 1) { v5_samples[rep] = ms; v5_sum = checksum(output); }
+            if (variant == 2) { v7_samples[rep] = ms; v7_sum = checksum(output); }
+        }
+    }
+    std::sort(ggml_samples.begin(), ggml_samples.end());
+    std::sort(v5_samples.begin(), v5_samples.end());
+    std::sort(v7_samples.begin(), v7_samples.end());
+    struct rusage usage {};
+    getrusage(RUSAGE_SELF, &usage);
+
+    std::cout << "tensor,rows,K,blocks_per_row,source_bytes,prepared_bytes,"
+                 "cold_copy_plus_prepare_ms,scale_prepare_only_ms,peak_rss_kb,repetitions\n";
+    std::cout << '"' << tensor_name << '"' << ',' << rows << ',' << k << ','
+              << blocks << ',' << view->bytes << ','
+              << prepared.size() * sizeof(BlockQ4KPrepared) << ','
+              << std::fixed << std::setprecision(4) << cold_prepare_ms << ','
+              << scale_prepare_ms << ',' << usage.ru_maxrss << ','
+              << kRepetitions << '\n';
+    std::cout << "variant,median_ms,p90_ms,weighted_checksum\n";
+    auto report = [](const char* name, const auto& samples, double sum) {
+        std::cout << name << ',' << std::fixed << std::setprecision(4)
+                  << samples[kRepetitions / 2] << ','
+                  << samples[(9 * kRepetitions + 9) / 10 - 1] << ','
+                  << std::setprecision(6) << sum << '\n';
+    };
+    report("ggml_pinned_x86", ggml_samples, ggml_sum);
+    report("ronin_v5_f16c_shuffle", v5_samples, v5_sum);
+    report("ronin_v7_prepared_scale", v7_samples, v7_sum);
+    return 0;
+#endif
+}
