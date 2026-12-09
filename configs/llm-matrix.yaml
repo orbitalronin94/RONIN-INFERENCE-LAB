@@ -79,6 +79,39 @@ models:
     quantization: Q4_K_M
     license: apache-2.0
     enabled: false
+  - id: granite-4.2-3b-instruct
+    repo: ibm-granite/granite-4.2-3b-GGUF
+    file: granite-4.2-3b-Q4_K_M.gguf
+    tier: compact-main
+    purpose: general-instruct-tool-use-peer
+    revision: pending-immutable-pin
+    sha256: pending-download-and-verification
+    quantization: Q4_K_M
+    license: apache-2.0
+    enabled: false
+    notes: "Official IBM Granite 4.2 3B GGUF exists; enable only after pinning exact HF commit and file SHA-256."
+  - id: ministral-3-3b-instruct
+    repo: mistralai/Ministral-3-3B-Instruct-2512-GGUF
+    file: Ministral-3-3B-Instruct-2512-Q4_K_M.gguf
+    tier: compact-main
+    purpose: multilingual-instruct-and-vision-peer
+    revision: pending-immutable-pin
+    sha256: pending-download-and-verification
+    quantization: Q4_K_M
+    license: apache-2.0
+    enabled: false
+    notes: "Official Mistral GGUF, 3.4B language model plus 0.4B vision encoder; text-only lane initially, vision excluded from CPU comparison."
+  - id: lfm2-2.6b-instruct
+    repo: LiquidAI/LFM2-2.6B-GGUF
+    file: LFM2-2.6B-Q4_K_M.gguf
+    tier: compact-main
+    purpose: cpu-native-hybrid-architecture-peer
+    revision: pending-immutable-pin
+    sha256: pending-download-and-verification
+    quantization: Q4_K_M
+    license: lfm-open-license-v1.0
+    enabled: false
+    notes: "Hybrid convolution/attention model explicitly designed for edge deployment; separate architecture subgroup in results."
   - id: hy-mt3-1.8b
     repo: tencent/Hy-MT3-1.8B-GGUF
     tier: specialist-translation
