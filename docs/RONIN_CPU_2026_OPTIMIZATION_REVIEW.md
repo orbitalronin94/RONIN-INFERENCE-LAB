@@ -81,12 +81,12 @@ This tests data reuse rather than merely widening SIMD. The subsequent three-rep
 
 ## Next experiments, ordered by expected leverage
 
-1. Build a full 4096×4096 Q4_K projection benchmark with explicit row-tile sizes and working sets; distinguish true matrix tiling from repeatedly calling the four-row primitive.
-2. Prototype a Q4_K prepacked/interleaved weight layout and measure pack time, extra resident bytes, load time and steady-state GEMV separately. Keep AVX2 and VNNI layouts separate if one common representation is not optimal.
-3. Repeat shape/CPU A/B measurements with stable per-CPU medians and p90; the latest matrix shows that shared-activation wins are not universal across EPYC 7763 and Xeon 8573C.
+1. Integrate the reusable block-major packer into a model-load experiment without modifying the source GGUF; retain original tensor bytes or make the transformed cache disposable and versioned.
+2. Measure full-model pack/load time, peak RSS and steady-state decode on the same pinned Q4_K model and holdout as llama.cpp. Include the pack cost in cold-start and warm-query reports.
+3. Implement and benchmark the corresponding AVX-512 VNNI row-tile kernel; do not assume the AVX2-prepacked layout or 4-row kernel transfers unchanged to VNNI.
 4. Keep prefetch optional and disabled by default until it beats the best no-prefetch kernel on repeated large-working-set measurements across multiple CPU families.
-5. Compare the selected kernel against pinned llama.cpp on the same runner, model, threads and prompts.
-6. Finish sanitizer/edge-case validation and test the selector's scalar/AVX2/VNNI fallback order on hosts without those features where available.
+5. Compare the selected kernel against pinned llama.cpp on the same runner, model, threads and prompts; then add a small-core thread-count sweep.
+6. Expand real GGUF layout fixtures and test malformed dimensions, alignment, overflow and cache invalidation for packed weights.
 7. Integrate the experimental operator into a minimal GGUF execution path and require logits/token parity before any end-to-end claim.
 
 ## Promotion gates
@@ -168,4 +168,13 @@ The new benchmark `runtime/ronin_cpu/q4_k_projection_bench.cpp` uses a synthetic
 
 The block-major individual-row path was also faster than row-major by a small amount, while the shared-activation path added another ~9–12% over that layout on these runs. Tile sizes 256–1024 were close; there is no robust universal winner among them yet. The transform took 3.59–4.66 ms and temporarily held both 9 MiB layouts (about 18 MiB peak for this matrix). Based only on the measured per-call savings, the one-time pack cost would amortize after roughly 22–26 repeated GEMV calls for this same matrix versus row-major; this is a derived microbenchmark break-even, not a model-load or token-throughput claim.
 
-This is the strongest evidence so far for testing a prepacked block-major layout: it improved the same 4096×4096 shape on three distinct CPU SKUs, unlike the inconsistent small-block prefetch experiment. It remains a single-thread synthetic projection benchmark. The next gates are to include the transformation in a model-load path, measure aggregate model load/RSS, exercise real GGUF tensor layouts and compare end-to-end decode against pinned llama.cpp. Do not silently rewrite the user's GGUF or claim the matrix result is a model speedup.
+A repeat on a second three-runner matrix, **48333483862**, passed the same parity gate and reproduced the improvement:
+| Runner CPU | Row-major AVX2 | Block-major + shared 4-row, tile 512 | Median reduction |
+|---|---:|---:|---:|
+| Intel Xeon 6975P-C | 18.944 ns | 16.608 ns | 12.3% |
+| Intel Xeon Platinum 8573C | 24.796 ns | 21.696 ns | 12.5% |
+| AMD EPYC 9V74 | 20.653 ns | 18.176 ns | 12.0% |
+
+The repeated matrix therefore covers four distinct CPU SKUs across the two runs (EPYC 7763, EPYC 9V74, Xeon 6975P-C and Xeon 8573C), with the shared layout faster in all six runner executions. Tile 512 was stable across the second matrix; the 8573C tile-1024 p90 was noisy, so no universal tile size is selected. The reusable pack/unpack helper also passed round-trip and invalid-shape tests under the normal validation suite and ASan/UBSan in run **48333454593**.
+
+This is the strongest evidence so far for testing a prepacked block-major layout: it improved the same 4096×4096 shape on four distinct CPU SKUs, unlike the inconsistent small-block prefetch experiment. It remains a single-thread synthetic projection benchmark. The next gates are to include the transformation in a model-load path, measure aggregate model load/RSS, exercise real GGUF tensor layouts and compare end-to-end decode against pinned llama.cpp. Do not silently rewrite the user's GGUF or claim the matrix result is a model speedup.
