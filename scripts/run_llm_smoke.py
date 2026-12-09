@@ -54,9 +54,10 @@ def parse_rate(output, label):
 def sanitize_model_output(raw):
     """Remove private reasoning traces before any artifact or dataset write."""
     text = raw
-    text = re.sub(r"(?is)\\x5bStart thinking\\x5d.*?(?:\\x5bEnd thinking\\x5d|$)", "", text)
-    text = re.sub(r"(?is)<think>.*?(?:</think>|$)", "", text)
-    text = re.sub(r"(?is)<\\x7cthinking\\x7c>.*?(?:<\\x7c/thinking\\x7c>|$)", "", text)
+    # Conservative fail-closed stripping for model-specific and standard markers.
+    for marker in ("[Start thinking]", "<think>", "<|thinking|>"):
+        if marker in text:
+            text = text.split(marker, 1)[0]
     return text
 
 def extract_response(raw, prompt):
@@ -149,8 +150,9 @@ def main():
     outputs = []
     for row in selected:
         prompt = (
-            "Responde en español. Resuelve la tarea con claridad y justifica brevemente. "
-            "No inventes datos.\n\n" + row["prompt"]
+            "Responde en español con la solución final directamente. No muestres razonamiento interno "
+            "ni pasos privados; ofrece solo una justificación breve y verificable. No inventes datos.\n\n"
+            + row["prompt"]
         )
         cmd = [args.llama_cli, "-m", str(model), "-p", prompt,
                "-n", str(args.max_new_tokens), "-t", str(args.threads),
