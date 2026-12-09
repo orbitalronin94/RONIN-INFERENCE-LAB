@@ -3,7 +3,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from scripts.run_llm_server_benchmark import build_server_command, rate_from_timings, sanitize, stream_chat
+from scripts.run_llm_server_benchmark import build_server_command, rate_from_timings, run_bench, sanitize, stream_chat
 
 
 class _SSEHandler(BaseHTTPRequestHandler):
@@ -65,6 +65,26 @@ class ServerBenchmarkTests(unittest.TestCase):
         self.assertIn("--reasoning", command)
         self.assertEqual(command[command.index("--reasoning") + 1], "off")
         self.assertEqual(command[command.index("--reasoning-format") + 1], "deepseek")
+    def test_bench_retains_complete_json_when_process_crashes_after_output(self):
+        rows = [
+            {"n_prompt": 512, "n_gen": 0, "avg_ts": 27.0},
+            {"n_prompt": 0, "n_gen": 128, "avg_ts": 6.7},
+        ]
+        completed = SimpleNamespace(stdout=json.dumps(rows), returncode=-4)
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+            with patch("scripts.run_llm_server_benchmark.subprocess.run", return_value=completed):
+                parsed, _ = run_bench("fake-bench", Path("model.gguf"), 4, output)
+            self.assertEqual(len(parsed), 2)
+            self.assertTrue((output / "llama-bench.warning.txt").is_file())
+            self.assertEqual((output / "llama-bench.exit-code.txt").read_text().strip(), "-4")
+
+    def test_bench_rejects_nonzero_exit_without_complete_metrics(self):
+        completed = SimpleNamespace(stdout="", returncode=-4)
+        with tempfile.TemporaryDirectory() as temp:
+            with patch("scripts.run_llm_server_benchmark.subprocess.run", return_value=completed):
+                with self.assertRaises(RuntimeError):
+                    run_bench("fake-bench", Path("model.gguf"), 4, Path(temp))
     def test_rate_uses_server_timings(self):
         self.assertEqual(
             rate_from_timings(
