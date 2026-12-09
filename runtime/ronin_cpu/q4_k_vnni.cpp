@@ -197,6 +197,67 @@ static float dot_q4k_q8k_avx2_unroll2(const BlockQ4K& x, const BlockQ8K& y) {
            dmin * static_cast<float>(sum_min);
 }
 
+
+__attribute__((target("avx2")))
+static float dot_q4k_q8k_avx2_unroll4(const BlockQ4K& x, const BlockQ8K& y) {
+    const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
+    __m256i accum0 = _mm256_setzero_si256();
+    __m256i accum1 = _mm256_setzero_si256();
+    __m256i accum2 = _mm256_setzero_si256();
+    __m256i accum3 = _mm256_setzero_si256();
+    std::int64_t sum_min = 0;
+
+    // Four independent accumulators remove the loop-carried vector dependency.
+    for (int pair = 0; pair < 4; ++pair) {
+        std::uint8_t scale0, min0, scale1, min1;
+        get_scale_min_k4(pair * 2, x.scales.data(), &scale0, &min0);
+        get_scale_min_k4(pair * 2 + 1, x.scales.data(), &scale1, &min1);
+        const __m256i packed = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(x.qs.data() + pair * 32));
+        const __m256i q4_low = _mm256_and_si256(packed, nibble_mask);
+        const __m256i q4_high = _mm256_and_si256(
+            _mm256_srli_epi16(packed, 4), nibble_mask);
+        const std::int8_t* q8 = y.qs.data() + pair * 64;
+        const __m256i q8_low = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(q8));
+        const __m256i q8_high = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(q8 + 32));
+        __m256i dot_low = _mm256_maddubs_epi16(q4_low, q8_low);
+        __m256i dot_high = _mm256_maddubs_epi16(q4_high, q8_high);
+        dot_low = _mm256_madd_epi16(
+            _mm256_set1_epi16(static_cast<std::int16_t>(scale0)), dot_low);
+        dot_high = _mm256_madd_epi16(
+            _mm256_set1_epi16(static_cast<std::int16_t>(scale1)), dot_high);
+        const __m256i contribution = _mm256_add_epi32(dot_low, dot_high);
+        switch (pair) {
+            case 0: accum0 = _mm256_add_epi32(accum0, contribution); break;
+            case 1: accum1 = _mm256_add_epi32(accum1, contribution); break;
+            case 2: accum2 = _mm256_add_epi32(accum2, contribution); break;
+            default: accum3 = _mm256_add_epi32(accum3, contribution); break;
+        }
+        const int group0 = pair * 2;
+        const int group1 = group0 + 1;
+        const int q8_sum0 = static_cast<int>(y.bsums[group0 * 2]) +
+                            static_cast<int>(y.bsums[group0 * 2 + 1]);
+        const int q8_sum1 = static_cast<int>(y.bsums[group1 * 2]) +
+                            static_cast<int>(y.bsums[group1 * 2 + 1]);
+        sum_min += static_cast<std::int64_t>(min0) * q8_sum0;
+        sum_min += static_cast<std::int64_t>(min1) * q8_sum1;
+    }
+
+    const __m256i total = _mm256_add_epi32(
+        _mm256_add_epi32(accum0, accum1),
+        _mm256_add_epi32(accum2, accum3));
+    alignas(32) std::int32_t lanes[8];
+    _mm256_store_si256(reinterpret_cast<__m256i*>(lanes), total);
+    std::int64_t sum_scaled = 0;
+    for (int lane = 0; lane < 8; ++lane) sum_scaled += lanes[lane];
+    const float d = y.d * fp16_to_fp32(x.d);
+    const float dmin = -y.d * fp16_to_fp32(x.dmin);
+    return d * static_cast<float>(sum_scaled) +
+           dmin * static_cast<float>(sum_min);
+}
+
 __attribute__((target("avx512f,avx512bw,avx512dq,avx512vnni")))
 static float dot_q4k_q8k_vnni(const BlockQ4K& x, const BlockQ8K& y) {
     const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
@@ -307,6 +368,17 @@ int main(int argc, char** argv) {
             }
         }
     }
+    if (has_avx2) {
+        for (int c = 0; c < kCases; ++c) {
+            const float ref = dot_q4k_q8k_scalar(q4[c], q8[c]);
+            const float got = dot_q4k_q8k_avx2_unroll4(q4[c], q8[c]);
+            if (std::fabs(ref - got) > 1e-3f * std::max(1.0f, std::fabs(ref))) {
+                std::cerr << "Q4_K AVX2 unroll4 parity failure at case " << c
+                          << ": scalar=" << ref << " unroll4=" << got << "\\n";
+                return 2;
+            }
+        }
+    }
     if (has_vnni) {
         for (int c = 0; c < kCases; ++c) {
             const float ref = dot_q4k_q8k_scalar(q4[c], q8[c]);
@@ -350,6 +422,7 @@ int main(int argc, char** argv) {
     if (has_avx2) {
         bench(dot_q4k_q8k_avx2, "q4k_q8k_avx2");
         bench(dot_q4k_q8k_avx2_unroll2, "q4k_q8k_avx2_unroll2");
+        bench(dot_q4k_q8k_avx2_unroll4, "q4k_q8k_avx2_unroll4");
     } else {
         std::cout << "q4k_q8k_avx2,unavailable=1\\n";
     }
