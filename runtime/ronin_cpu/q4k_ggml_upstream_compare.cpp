@@ -152,7 +152,7 @@ std::vector<float> run_ronin_block_major_shared4(const Projection& p) {
 
 bool same(const char* label, const std::vector<float>& a, const std::vector<float>& b) {
     if (a.size() != b.size()) {
-        std::cerr << label << ": output size mismatch " << a.size() << " vs " << b.size() << '\\n';
+        std::cerr << label << ": output size mismatch " << a.size() << " vs " << b.size() << '\n';
         return false;
     }
     double max_abs = 0.0;
@@ -172,7 +172,7 @@ bool same(const char* label, const std::vector<float>& a, const std::vector<floa
         std::cerr << " first_bad_row=" << first_bad
                   << " ggml=" << a[first_bad] << " ronin=" << b[first_bad];
     }
-    std::cerr << '\\n';
+    std::cerr << '\n';
     return first_bad == a.size();
 }
 
@@ -228,7 +228,7 @@ int main() {
     const bool block_ok = same("Ronin AVX2 block vs GGML generic", ggml_generic, ronin_block);
     const bool shared_ok = same("Ronin AVX2 shared4 vs GGML generic", ggml_generic, ronin_shared);
     if (!x86_ok || !scalar_ok || !row_ok || !block_ok || !shared_ok) {
-        std::cerr << "upstream GGML / RoninCPU projection parity failed\\n";
+        std::cerr << "upstream GGML / RoninCPU projection parity failed\n";
         return 2;
     }
 
