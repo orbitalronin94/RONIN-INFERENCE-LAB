@@ -28,6 +28,7 @@ jobs:
           lscpu
           grep -m1 'cache size' /proc/cpuinfo || true
           free -h
+          lscpu | grep -E 'L[123] cache|CPU\\(s\\)|Model name' || true
       - name: Compile multi-block GEMV benchmark
         working-directory: source
         run: |
@@ -36,6 +37,7 @@ jobs:
         working-directory: source
         run: |
           mkdir -p artifacts
+          export RONIN_DATASET_MIB=512
           "$RUNNER_TEMP/ronincpu-gemv" | tee artifacts/q4k-multiblock-gemv.csv
       - uses: actions/upload-artifact@v4
         with:
