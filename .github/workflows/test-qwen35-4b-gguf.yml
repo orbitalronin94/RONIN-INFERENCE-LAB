@@ -130,22 +130,8 @@ jobs:
             | tee artifacts/qwen35-4b-load-smoke.txt
           grep -q '^model_tensor_registry=426$' artifacts/qwen35-4b-load-smoke.txt
           grep -q '^qwen35_zero_copy_model_load=PASS$' artifacts/qwen35-4b-load-smoke.txt
-          grep -q '^real_q4k_scalar_auto_parity=PASS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ronincpu-qwen35-4b-architecture-contract
-          path: artifacts/
-          if-no-files-found: error
-          retention-days: 30
- artifacts/qwen35-4b-load-smoke.txt
-          grep -q '^real_q4k_projection=PASS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ronincpu-qwen35-4b-architecture-contract
-          path: artifacts/
-          if-no-files-found: error
-          retention-days: 30
- artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^real_q4k_scalar_auto_parity=PASS$' artifacts/qwen35-4b-load-smoke.txt
+          grep -q '^real_q4k_projection=PASS$' artifacts/qwen35-4b-load-smoke.txt
 
       - uses: actions/upload-artifact@v4
         with:
