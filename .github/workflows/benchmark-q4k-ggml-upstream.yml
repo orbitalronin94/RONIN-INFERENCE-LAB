@@ -1,8 +1,6 @@
 name: RoninCPU vs pinned upstream GGML Q4_K projection
 
 on:
-  push:
-    branches: [run/q4k-v7-edge-parity-once]
   workflow_dispatch:
 
 permissions:
