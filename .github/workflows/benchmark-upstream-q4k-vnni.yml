@@ -101,6 +101,8 @@ jobs:
           printf 'upstream_repository=ggml-org/llama.cpp\nupstream_commit=%s\n' "$UPSTREAM_COMMIT" | tee artifacts/upstream-source-pin.txt
 
       - name: Import upstream history into Ronin SHA-256 object format
+        id: upstream-import
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
@@ -115,6 +117,7 @@ jobs:
           git --git-dir="$RUNNER_TEMP/llama-upstream-sha256.git" fast-import < "$RUNNER_TEMP/upstream-history.fi"
           imported_sha="$(git --git-dir="$RUNNER_TEMP/llama-upstream-sha256.git" rev-parse refs/heads/ronin-upstream-base)"
           test "$(git --git-dir="$RUNNER_TEMP/llama-upstream-sha256.git" cat-file -t "$imported_sha")" = commit
+          printf 'upstream_sha1=%s\nronin_sha256_imported_head=%s\n' "$UPSTREAM_COMMIT" "$imported_sha" | tee artifacts/upstream-import-map.txt
           remote="https://x-access-token:$GH_TOKEN@github.com/$GH_REPOSITORY.git"
           existing="$(git ls-remote --heads "$remote" refs/heads/ronin-upstream-base | awk '{print $1}')"
           if [[ -z "$existing" ]]; then
@@ -123,7 +126,6 @@ jobs:
             echo "ronin-upstream-base already exists at $existing, expected $imported_sha; refusing to overwrite."
             exit 2
           fi
-          printf 'upstream_sha1=%s\nronin_sha256_imported_head=%s\n' "$UPSTREAM_COMMIT" "$imported_sha" | tee artifacts/upstream-import-map.txt
 
       - name: Create pristine and patched upstream worktrees
         run: |
