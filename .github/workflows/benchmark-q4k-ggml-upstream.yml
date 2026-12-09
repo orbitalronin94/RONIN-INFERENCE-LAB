@@ -79,6 +79,25 @@ jobs:
             -Wl,--start-group "$GGML_CPU_LIB" "$GGML_BASE_LIB" -Wl,--end-group \
             -lm -pthread -ldl -o "$RUNNER_TEMP/q4k-upstream-compare"
 
+      - name: Compile independent Q4_K reference and V7 edge-case test
+        run: |
+          set -euo pipefail
+          GGML_CPU_LIB="$(find .runtime/llama.cpp/build -name 'libggml-cpu.a' -print -quit)"
+          GGML_BASE_LIB="$(find .runtime/llama.cpp/build -name 'libggml-base.a' -print -quit)"
+          c++ -O3 -std=c++17 -fno-tree-vectorize \
+            -I source/runtime/ronin_cpu \
+            -I .runtime/llama.cpp/ggml/include \
+            -I .runtime/llama.cpp/ggml/src \
+            -I .runtime/llama.cpp/ggml/src/ggml-cpu \
+            source/runtime/ronin_cpu/q4_k_ggml_reference_test.cpp \
+            -Wl,--start-group "$GGML_CPU_LIB" "$GGML_BASE_LIB" -Wl,--end-group \
+            -lm -pthread -ldl -o "$RUNNER_TEMP/q4k-reference-test"
+
+      - name: Run independent Q4_K reference and V7 edge-case test
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/q4k-reference-test" | tee artifacts/q4k-reference-test.txt
+
       - name: Capture kernel symbols and disassembly (diagnostic only)
         run: |
           set -euo pipefail
