@@ -1,0 +1,63 @@
+#include "qwen35_ops.h"
+
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <vector>
+
+namespace {
+void require(bool ok, const char* message) {
+    if (!ok) {
+        std::cerr << "FAIL: " << message << '\n';
+        std::exit(1);
+    }
+}
+bool close(float a, float b, float tolerance = 2e-6f) {
+    return std::fabs(a - b) <= tolerance * (1.0f + std::fabs(b));
+}
+}
+
+int main() {
+    using ronin::qwen35::rms_norm_f32;
+    using ronin::qwen35::swiglu_f32;
+
+    {
+        const float x[] = {2.0f, 2.0f, 2.0f, 2.0f};
+        const float w[] = {1.0f, 0.5f, 2.0f, -1.0f};
+        float y[4]{};
+        require(rms_norm_f32(x, w, y, 4, 1e-6f), "RMSNorm accepts valid input");
+        const float scale = 1.0f / std::sqrt(4.0f + 1e-6f);
+        for (int i = 0; i < 4; ++i)
+            require(close(y[i], x[i] * scale * w[i]), "RMSNorm numeric result");
+    }
+    {
+        const float x[] = {0.0f, 0.0f, 0.0f};
+        const float w[] = {1.0f, 2.0f, 3.0f};
+        float y[3] = {1.0f, 1.0f, 1.0f};
+        require(rms_norm_f32(x, w, y, 3, 1e-6f), "RMSNorm zero vector");
+        for (float value : y) require(value == 0.0f, "RMSNorm zero remains zero");
+    }
+    {
+        const float gate[] = {0.0f, 1.0f, -1.0f, 80.0f, -80.0f};
+        const float up[] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
+        float y[5]{};
+        require(swiglu_f32(gate, up, y, 5), "SwiGLU accepts valid input");
+        require(y[0] == 0.0f, "SwiGLU zero gate");
+        require(close(y[1], (1.0f / (1.0f + std::exp(-1.0f))) * 2.0f),
+                "SwiGLU positive gate");
+        require(close(y[2], (-1.0f / (1.0f + std::exp(1.0f))) * 3.0f),
+                "SwiGLU negative gate");
+        require(std::isfinite(y[3]) && std::isfinite(y[4]), "SwiGLU extreme finite inputs");
+    }
+    require(!rms_norm_f32(nullptr, nullptr, nullptr, 0, 1e-6f),
+            "RMSNorm rejects null/zero width");
+    {
+        const float x[] = {1.0f}, w[] = {1.0f};
+        float y[] = {0.0f};
+        require(!rms_norm_f32(x, w, y, 1, 0.0f), "RMSNorm rejects zero epsilon");
+        require(!swiglu_f32(x, w, y, 0), "SwiGLU rejects zero width");
+    }
+
+    std::cout << "qwen35_scalar_ops=PASS rms_norm=PASS swiglu=PASS\n";
+    return 0;
+}
