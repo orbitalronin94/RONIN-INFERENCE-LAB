@@ -409,3 +409,12 @@ The next experiment now uses the pinned Qwen3.5-4B Q4_K_M artifact (repository r
 Important limitation: activations are deterministic synthetic values quantized to Q8_K with the pinned GGML routine, not activations captured from a forward pass. The harness requires output parity against the generic GGML oracle before timing and records direct-pack cost, scale-preparation cost, repeated GEMV latency and peak RSS.
 
 The first three-runner attempt (Actions **48366531684**) downloaded and SHA-256-verified the model on all runners but failed during harness compilation due to a duplicate `count` declaration. It produced no valid timing artifacts. PR #31 fixes the duplicate declaration and corrects cold-cost accounting to use the first pack and first preparation measurements rather than a pack median. **The real-layer performance gate remains pending until that corrected revision completes.**
+
+
+### Real GGUF full-row follow-up (2026-12-09)
+
+The corrected real-weight harness (Actions **48369075040**, EPYC runner replica 3) now passes parity for both the block-major four-row implementation and the prepared-scale implementation: GGML x86 vs generic max abs **8.64e-7**; Ronin v5 and v7 vs generic max abs **6.84e-7**. The one completed runner measured 0.9539 ms for pinned GGML x86, 2.1739 ms for v5 and 1.8735 ms for the block-major prepared v7. This is a single-runner, single-layer result: v7 is still **1.96× slower** than GGML x86. The workflow run was cancelled before replicas 1 and 2 completed, so this is diagnostic only and not a cross-runner conclusion.
+
+The next candidate addresses a layout/algorithm mismatch: the existing synthetic winner `dot_q4k_q8k_avx2_row_v7_prepared` keeps accumulators live across the full K dimension but expects contiguous `[output-row][K-block]` weights. The real GGUF adapter naturally emits `[K-block][output-row]` to share Q8_K activations. The harness now explicitly transposes the prepared weights to row-major, times that reorder separately, and benchmarks the full-row kernel as a fourth variant. This avoids pretending the block-major four-row loop is equivalent to the previously measured full-row kernel. Its parity, timing and extra memory/reorder cost remain pending on three runners.
+
+No speedup claim is made from the one-runner sample. The next acceptance gate is three independent runners, parity, medians/p90, and the full-row reorder cost reported separately. Even a faster layer kernel does not establish end-to-end inference improvement.
