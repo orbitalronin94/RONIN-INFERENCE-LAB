@@ -47,7 +47,7 @@ Build a native, quantization-aware CPU inference runtime for modern language mod
 **R1 — Multi-block/multi-row GEMV**
 - Four, sixteen and sixty-four output rows, grouped through the validated four-row primitive; these are grouped calls, not separate 16/64-row kernels.
 - Add a real 4096×4096 projection workload and explicit row-tile comparisons; report pack/transform cost separately from steady-state compute.
-- A GGUF TensorView adapter now validates Q4_K type, 2-D [K,N] shape, 256-value block alignment, four-row alignment and exact payload byte count, then packs directly from mmap bytes into block-major storage without a source-layout vector. It does not modify the source GGUF and is not yet wired into automatic model loading.
+- A GGUF TensorView adapter now validates Q4_K type, 2-D [K,N] shape, 256-value block alignment, four-row alignment and exact payload byte count, then packs directly from mmap bytes into block-major storage without a source-layout vector. A real synthetic GGUF mmap → TensorView → block-major pack fixture passed the reader/oracle/sanitizer workflow (Actions 48337103078). It does not modify the source GGUF and is not yet wired into automatic model loading.
 - Compare native GGUF row layout against any prepacked/interleaved candidate, including memory overhead and load time.
 - Measure no-prefetch against 2/8/32-block prefetch across working sets and CPU families. Current evidence does not justify enabling prefetch by default; shared-activation wins are CPU/shape dependent.
 - Report ns/output, effective bandwidth, checksums, median/p90 and variance. Compare with pinned llama.cpp on the same host.
@@ -165,7 +165,7 @@ Construir un runtime nativo de inferencia CPU, consciente de la cuantización, p
 **R1 — GEMV multibloque/multifila**
 - Cuatro, dieciséis y sesenta y cuatro filas, agrupadas mediante el primitivo validado de cuatro filas; son llamadas agrupadas, no kernels 16/64 dedicados.
 - Añadir una proyección real de 4096×4096 y comparar tamaños de tile por filas; medir por separado el coste de empaquetado y el cómputo estable.
-- Ya existe un adaptador GGUF TensorView que valida tipo Q4_K, forma 2-D [K,N], bloques de 256 valores, alineación de cuatro filas y tamaño exacto del payload; empaqueta directamente desde mmap a block-major sin vector intermedio en layout original. No modifica el GGUF y aún no está conectado a la carga automática del modelo.
+- Ya existe un adaptador GGUF TensorView que valida tipo Q4_K, forma 2-D [K,N], bloques de 256 valores, alineación de cuatro filas y tamaño exacto del payload; empaqueta directamente desde mmap a block-major sin vector intermedio en layout original. Una fixture GGUF realista con mmap → TensorView → block-major pasó el workflow de lector/oráculo/sanitizers (Actions 48337103078). No modifica el GGUF y aún no está conectado a la carga automática del modelo.
 - Comparar el layout GGUF original con cualquier layout preempaquetado/intercalado, incluyendo memoria adicional y tiempo de carga.
 - Medir sin prefetch frente a distancias de 2/8/32 bloques en varios working sets y familias CPU. La evidencia actual no justifica activar prefetch por defecto; la ganancia de activación compartida depende de CPU y forma.
 - Informar ns/salida, ancho de banda efectivo, checksums, mediana/p90 y varianza. Comparar con llama.cpp fijado en el mismo host.
