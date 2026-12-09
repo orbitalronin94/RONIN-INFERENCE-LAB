@@ -46,6 +46,39 @@ static float fp16_to_fp32(std::uint16_t h) {
                                  exponent - 15);
 }
 
+static float fp16_to_fp32_table(std::uint16_t h) {
+    // Match GGML's hot-path lookup strategy: avoid two libm ldexp calls per block.
+    static const std::array<float, 65536> table = [] {
+        std::array<float, 65536> values{};
+        for (std::uint32_t i = 0; i < values.size(); ++i) {
+            const std::uint32_t sign = (i & 0x8000u) << 16;
+            std::uint32_t exponent = (i >> 10) & 0x1fu;
+            std::uint32_t mantissa = i & 0x3ffu;
+            std::uint32_t bits = sign;
+            if (exponent == 0) {
+                if (mantissa != 0) {
+                    int unbiased = -14;
+                    while ((mantissa & 0x400u) == 0) {
+                        mantissa <<= 1;
+                        --unbiased;
+                    }
+                    mantissa &= 0x3ffu;
+                    bits |= static_cast<std::uint32_t>(unbiased + 127) << 23;
+                    bits |= mantissa << 13;
+                }
+            } else if (exponent == 31) {
+                bits |= 0x7f800000u | (mantissa << 13);
+            } else {
+                bits |= (exponent - 15u + 127u) << 23;
+                bits |= mantissa << 13;
+            }
+            std::memcpy(&values[i], &bits, sizeof(bits));
+        }
+        return values;
+    }();
+    return table[h];
+}
+
 static inline void get_scale_min_k4(int j, const std::uint8_t* q,
                                     std::uint8_t* d, std::uint8_t* m) {
     if (j < 4) {
@@ -246,6 +279,85 @@ static float dot_q4k_q8k_avx2_row_v2(
 
         const float d = y.d * fp16_to_fp32(x.d);
         const float dmin = -y.d * fp16_to_fp32(x.dmin);
+        min_acc = _mm_fmadd_ps(
+            _mm_set1_ps(dmin), _mm_cvtepi32_ps(min_products), min_acc);
+
+        __m256i block_dot = _mm256_setzero_si256();
+        for (int pair = 0; pair < 4; ++pair) {
+            const __m256i packed = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(x.qs.data() + pair * 32));
+            const __m256i q4_low = _mm256_and_si256(packed, nibble_mask);
+            const __m256i q4_high = _mm256_and_si256(
+                _mm256_srli_epi16(packed, 4), nibble_mask);
+            const std::int8_t* q8 = y.qs.data() + pair * 64;
+            const __m256i q8_low = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(q8));
+            const __m256i q8_high = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i*>(q8 + 32));
+
+            __m256i dot_low = _mm256_maddubs_epi16(q4_low, q8_low);
+            __m256i dot_high = _mm256_maddubs_epi16(q4_high, q8_high);
+            dot_low = _mm256_madd_epi16(
+                _mm256_set1_epi16(static_cast<std::int16_t>(scales[pair * 2])),
+                dot_low);
+            dot_high = _mm256_madd_epi16(
+                _mm256_set1_epi16(static_cast<std::int16_t>(scales[pair * 2 + 1])),
+                dot_high);
+            block_dot = _mm256_add_epi32(
+                block_dot, _mm256_add_epi32(dot_low, dot_high));
+        }
+        scaled_acc = _mm256_fmadd_ps(
+            _mm256_set1_ps(d), _mm256_cvtepi32_ps(block_dot), scaled_acc);
+    }
+
+    alignas(32) float scaled_lanes[8];
+    alignas(16) float min_lanes[4];
+    _mm256_store_ps(scaled_lanes, scaled_acc);
+    _mm_store_ps(min_lanes, min_acc);
+    float result = 0.0f;
+    for (float lane : scaled_lanes) result += lane;
+    for (float lane : min_lanes) result += lane;
+    return result;
+}
+
+__attribute__((target("avx2,fma")))
+static float dot_q4k_q8k_avx2_row_v3_table(
+    const BlockQ4K* weights, const BlockQ8K* activations, int block_count) {
+    const __m256i nibble_mask = _mm256_set1_epi8(0x0f);
+    __m256 scaled_acc = _mm256_setzero_ps();
+    __m128 min_acc = _mm_setzero_ps();
+    static constexpr std::uint32_t kmask1 = 0x3f3f3f3f;
+    static constexpr std::uint32_t kmask2 = 0x0f0f0f0f;
+    static constexpr std::uint32_t kmask3 = 0x03030303;
+
+    for (int block = 0; block < block_count; ++block) {
+        const BlockQ4K& x = weights[block];
+        const BlockQ8K& y = activations[block];
+        std::uint32_t unpacked[4];
+        std::memcpy(unpacked, x.scales.data(), 12);
+        unpacked[3] = ((unpacked[2] >> 4) & kmask2) |
+                      (((unpacked[1] >> 6) & kmask3) << 4);
+        const std::uint32_t upper = unpacked[1] & kmask1;
+        unpacked[1] = (unpacked[2] & kmask2) |
+                      (((unpacked[0] >> 6) & kmask3) << 4);
+        unpacked[2] = upper;
+        unpacked[0] &= kmask1;
+
+        const __m256i scales_and_mins = _mm256_cvtepu8_epi16(
+            _mm_set_epi32(unpacked[3], unpacked[2], unpacked[1], unpacked[0]));
+        const std::uint8_t* scales =
+            reinterpret_cast<const std::uint8_t*>(&unpacked[0]);
+
+        const __m256i q8_sums_256 = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(y.bsums.data()));
+        const __m128i q8_sums = _mm_hadd_epi16(
+            _mm256_extracti128_si256(q8_sums_256, 0),
+            _mm256_extracti128_si256(q8_sums_256, 1));
+        const __m128i min_products = _mm_madd_epi16(
+            _mm256_extracti128_si256(scales_and_mins, 1), q8_sums);
+
+        const float d = y.d * fp16_to_fp32_table(x.d);
+        const float dmin = -y.d * fp16_to_fp32_table(x.dmin);
         min_acc = _mm_fmadd_ps(
             _mm_set1_ps(dmin), _mm_cvtepi32_ps(min_products), min_acc);
 
