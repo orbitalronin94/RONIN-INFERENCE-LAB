@@ -58,9 +58,7 @@ Build a native, quantization-aware CPU inference runtime for modern language mod
 - Exact-zero Q8_K activation-block skipping passed scalar-oracle parity. At 25% zero blocks, measured gains were ~24.6–25.0% on Xeon 6975P-C and EPYC 9V74; EPYC 7763's 25% baseline was noisy. At 50%, gains were ~49.5–50.4% on all three runners. Real-model activation sparsity remains unmeasured; near-zero skipping is not enabled.
 - The 11-repetition median/nearest-rank-p90 repeat passed on three runners (Actions 48336115395); a second repeat on two Xeon 6975P-C replicas and one Xeon 8573C also passed (48336579164). AVX2 four-row was ~14–19% faster than VNNI four-row on those Intel SKUs. Exact-zero skipping repeated at ~23.9–25.2% gain for 25% zero blocks and ~49.5–51.5% gain for 50% zero blocks.
 - Direct packing from mapped GGUF payload bytes into block-major storage passed byte-count, round-trip and invalid-size tests under ASan/UBSan (Actions 48336608574); this helper is not yet integrated into model loading.
-- **Same-host upstream kernel comparison completed** (Actions 48349660161), pinned llama.cpp commit `756aea708a097e27c1aa437c4f1a2059c592ab8a`. Three 4-vCPU runners; synthetic 4096×4096 Q4_K × Q8_K projection, 16 blocks/row, 11 repetitions; all variants passed full-output parity and shared checksum `-7200220.217`. Upstream GGML x86 measured 4.43 ns/output block on EPYC 9V45, 8.19 ns on EPYC 7763 and 7.33 ns on Xeon 6975P-C. RoninCPU AVX2 shared-four-row measured 12.77, 22.88 and 16.48 ns respectively (2.25–2.89× slower); row-major AVX2 was 14.81, 25.86 and 19.11 ns. The upstream generic reference was 21.45–69.52 ns, confirming the x86 implementation is materially optimized. Block-major pack cost was 3.34–4.55 ms and is reported separately. This is a kernel-only synthetic projection result, not a model-layer or tokens/s result. **Do not promote the current RoninCPU block-dot path as faster than llama.cpp.**
-- Follow-up optimization identified: upstream keeps SIMD accumulators across the full K row and reduces once, while RoninCPU currently reduces after every 256-value block. A fused full-row AVX2+FMA candidate is under parity/performance review in PR #28; R1 stays open until this candidate is measured on all three runners and compared fairly.
-- Exit: numerical parity and a documented cache/streaming profile with no unqualified cross-CPU speedup claim; same-host upstream kernel comparison is now complete, but performance parity/win remains open.
+- Exit: numerical parity and a documented cache/streaming profile with no unqualified cross-CPU speedup claim; then same-host llama.cpp kernel comparison.
 
 **R2 — GGUF reader and tensor layer**
 - Defensive metadata/tensor parsing; validate offsets, shapes, alignment, types and bounds, including checked dimension/byte arithmetic.
@@ -69,12 +67,9 @@ Build a native, quantization-aware CPU inference runtime for modern language mod
 - Exit: malformed-file tests and exact tensor extraction on fixtures.
 
 **R3 — Minimal transformer execution**
-- **First architecture selected: Qwen3-0.6B dense decoder** (standard decoder-only path: embeddings, RMSNorm, RoPE, GQA attention, KV cache, SwiGLU and output projection). It is the smallest current Qwen3 dense model and keeps the first vertical slice focused on a conventional transformer.
-- Keep the already-pinned Qwen3.5-4B Q4_K_M as the R5 full-model performance target. Do not mix its more complex/hybrid execution requirements into the first R3 implementation.
-- Operator order: GGUF tensor extraction/dtype handling → RMSNorm → RoPE → Q/K/V projection → GQA attention → KV-cache update/read → SwiGLU → output projection/logits.
-- Compare every intermediate tensor and final logits against the pinned llama.cpp reference; preserve a scalar oracle for each new operator before adding ISA-specific paths.
-- Validate full-prefill output against token-by-token cached decode, including cache positions, sequence boundaries and reset/reuse.
-- Exit: pinned small-model logits parity with documented numeric tolerances, greedy next-token agreement on a fixed prompt set, and sanitizer-clean operator/KV-cache tests.
+- Choose one architecture and implement embeddings, RMSNorm, RoPE, attention, KV cache, MLP/SwiGLU and output projection.
+- Compare intermediate tensors and final logits against a pinned reference.
+- Exit: documented logits parity on a small model.
 
 **R4 — Runtime and scheduler**
 - Stable local CLI/API, model lifecycle, bounded memory, thread policy, cancellation and diagnostics.
@@ -183,9 +178,7 @@ Construir un runtime nativo de inferencia CPU, consciente de la cuantización, p
 - El skipping de bloques Q8_K con cero exacto pasó paridad con el oráculo escalar. Con 25 % de bloques cero, las mejoras medidas fueron ~24,6–25,0 % en Xeon 6975P-C y EPYC 9V74; el baseline de EPYC 7763 fue ruidoso. Con 50 %, las mejoras fueron ~49,5–50,4 % en los tres runners. La dispersión real de activaciones sigue sin medirse; no se salta por umbral de casi cero.
 - La repetición de 11 muestras con mediana y p90 nearest-rank pasó en tres runners (Actions 48336115395); una segunda repetición en dos réplicas Xeon 6975P-C y una Xeon 8573C también pasó (48336579164). AVX2 de cuatro filas fue ~14–19 % más rápido que VNNI de cuatro filas en esas CPUs Intel. El skipping exacto repitió ~23,9–25,2 % de mejora con 25 % de bloques cero y ~49,5–51,5 % con 50 % de bloques cero.
 - El empaquetado directo desde bytes de un tensor GGUF mapeado a block-major pasó las pruebas de tamaño, round-trip y tamaño inválido con ASan/UBSan (Actions 48336608574); el helper aún no está integrado en la carga del modelo.
-- **Comparación de kernel upstream en el mismo host completada** (Actions 48349660161), commit fijado de llama.cpp `756aea708a097e27c1aa437c4f1a2059c592ab8a`. Tres runners de 4 vCPU; proyección sintética Q4_K × Q8_K de 4096×4096, 16 bloques/fila y 11 repeticiones; todas las variantes pasaron la paridad de salida completa y compartieron checksum `-7200220.217`. GGML x86 upstream midió 4,43 ns/bloque de salida en EPYC 9V45, 8,19 ns en EPYC 7763 y 7,33 ns en Xeon 6975P-C. El AVX2 compartido de cuatro filas de RoninCPU midió 12,77, 22,88 y 16,48 ns (2,25–2,89× más lento); AVX2 row-major midió 14,81, 25,86 y 19,11 ns. La referencia genérica upstream midió 21,45–69,52 ns, lo que confirma que la ruta x86 de GGML está sustancialmente optimizada. El coste de empaquetado block-major fue 3,34–4,55 ms y se informa por separado. Es un resultado de kernel/proyección sintética, no de una capa de modelo ni de tokens/s. **No promover el kernel actual de RoninCPU como más rápido que llama.cpp.**
-- Siguiente optimización identificada: upstream mantiene los acumuladores SIMD durante toda la fila K y reduce una sola vez; RoninCPU reduce después de cada bloque de 256 valores. Un candidato AVX2+FMA fused full-row está en revisión de paridad/rendimiento en PR #28; R1 sigue abierto hasta medirlo en los tres runners y compararlo de forma justa.
-- Salida: paridad numérica y perfil documentado de caché/streaming, sin afirmar una mejora universal entre CPUs; la comparación upstream en el mismo host ya está hecha, pero la paridad/victoria de rendimiento sigue pendiente.
+- Salida: paridad numérica y perfil documentado de caché/streaming, sin afirmar una mejora universal entre CPUs; después, comparación del kernel con llama.cpp en el mismo host.
 
 **R2 — Lector GGUF y capa tensorial**
 - Analizar metadatos/tensores defensivamente; validar offsets, formas, alineación, tipos y límites, incluyendo aritmética comprobada de dimensiones y bytes.
@@ -245,11 +238,21 @@ Registrar commit y estado dirty; CPU/ISA/núcleos/RAM; SO/compilador/flags; ruta
 - Workflow persistente de cuatro modelos GGUF con llama-server integrado (PR #24); ejecución principal Actions 48308553999 en curso. Es una referencia llama.cpp, no ejecución de modelos con RoninCPU.
 - Siguientes puertas: mmap/lectura de payloads GGUF; tokenizer/chat template; operadores y primera arquitectura; paridad de tensores intermedios/logits frente a llama.cpp.
 
-- Comparación directa Q4_K × Q8_K contra GGML upstream fijado (Actions 48359569709, 3 runners, 31 repeticiones): la ruta AVX2 full-row con scale-shuffle v5 fue 6,3–8,2% más lenta que GGML en dos AMD EPYC 9V74; la ruta FP16-table v3 quedó 1,9% por delante en un Intel Xeon 6975P-C (margen pequeño, no victoria general). Todos los candidatos pasaron paridad frente al oráculo genérico GGML y checksums idénticos.
-- El resultado depende de CPU: v5 fue 8–12% más rápido que v3 en AMD, mientras v3 fue aproximadamente 5% más rápido que v5 en Intel. El selector experimental por fabricante (AMD → v5; otros → v3) pasó tres runners adicionales (Actions 48360084796, 31 repeticiones): quedó a 0,2% de GGML en Intel Xeon 6975P-C y 1,6% por detrás en Intel Xeon 8370C; en AMD EPYC 9V74 quedó 9,1% por detrás. Es una heurística de laboratorio, no una victoria global ni dispatch de runtime completo.
-- El full-row AVX-512 VNNI fue 2,3–2,4× más lento que GGML donde estuvo disponible. El selector Q4_K experimental prefiere AVX2 cuando está disponible; VNNI queda como fallback experimental, no como selección por defecto.
-- El kernel full-K de cuatro filas que intentaba compartir cargas Q8_K fue 18–33% más lento que el mejor full-row y se descartó (Actions 48358918053). Estos resultados son de proyección sintética/kernel, no de inferencia integral ni tokens/s; R5 sigue pendiente de ejecutar RoninCPU sobre el mismo GGUF y holdout que llama.cpp.
-
 ### Límites del proyecto
 
 La investigación web, la interfaz de asistente, la recopilación de datasets, el entrenamiento y la generación de imágenes no son entregables del núcleo del runtime. Deben mantenerse separados o como trabajo histórico para no ocultar la misión de RoninCPU.
+
+
+## Cross-cutting engineering lesson: Anthropic's Python-to-Rust migration (2026-12-09)
+
+Anthropic's November 25, 2026 engineering write-up describes migrating its Messages API request path from Python to Rust. The reported gains (about 70% less CPU per request, over 80% less memory per request, and about 20% lower median time-to-first-token) apply to the API service surrounding model execution; they are **not** evidence that Rust makes the model's matrix kernels or token generation intrinsically faster.
+
+Adopt the transferable method, not the headline numbers:
+
+- Keep the hot quantized math in native kernels; evaluate Rust for a future control-plane/runtime layer (request parsing, tokenizer orchestration, scheduling, streaming, cancellation and memory ownership) only after R3/R4 provide stable interfaces.
+- Build a replayable parity harness before a language migration. Feed identical tokenized requests and identical captured model outputs to both implementations, then compare normalized intermediate events and final streamed responses.
+- Add shadow-mode comparisons and privacy-safe mismatch fingerprints. Do not log prompts or customer content to identify a divergence.
+- Turn every confirmed mismatch into a regression test and a migration rule; keep human review for semantic changes.
+- Measure CPU/request, allocations/RSS, TTFT and full request latency separately from model prefill/decode tokens/s. Never add the API-layer percentage to a kernel speedup.
+
+This is a future R4/R5 evaluation, not a reason to rewrite the current C++ kernel prototype now. The first gate is a stable end-to-end RoninCPU request path with a pinned llama.cpp reference and deterministic replay.
