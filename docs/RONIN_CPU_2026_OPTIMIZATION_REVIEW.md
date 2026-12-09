@@ -58,9 +58,26 @@ GitHub Actions run 48299004985, hosted x86-64 CPU without AVX-512:
 
 This is approximately 3.3% over the original AVX2 path on this single runner/run. It is a hot-cache kernel result, not a model-level speedup. It requires repeat measurements before promotion.
 
-### Four-accumulator experiment
+### Four-accumulator and shared-activation multi-row experiments
 
-A four-independent-accumulator candidate is under test. Keep it only if it passes parity and gives a repeatable improvement; register pressure or instruction scheduling may make it slower.
+Commit `f665f38564475e70d0070801eb3f8560a1421fdd4f58ea9c40274b9fe60c57cb`, run 48299086661, AMD EPYC 9V74 (4 vCPU, AVX-512 VNNI available):
+- AVX2 original: 21.0424 ns/block.
+- AVX2 dual accumulator: 20.7497 ns/block (+1.4%).
+- AVX2 four accumulators: 21.0727 ns/block (-0.14% vs original).
+- AVX-512 VNNI: 20.7273 ns/block (+1.5% vs original).
+- All aggregate checksums matched; per-case parity passed.
+
+Four accumulators did not help. VNNI's gain over AVX2 was also too small to justify a promotion.
+
+### Four-row shared-activation GEMV experiment
+
+Commit `a3a70c22d17215ee547bd68a96465629dd0661eefa3bf8a6622fd9ee48636901`, run 48299193277, AMD EPYC 7763 (4 vCPU, AVX2; AVX-512 unavailable):
+- Four separate AVX2 row calls: 25.3527 ns/output block.
+- Batched four-row kernel, reusing each loaded Q8 activation slice: **23.3422 ns/output block**.
+- Improvement: approximately **7.9%** per output block in this hot-cache test.
+- Checksums match; four output rows pass scalar parity.
+
+This is the most promising current experiment because it tests data reuse rather than merely widening SIMD. It remains a single-run microbenchmark. Repeat on at least two CPU families and with LLC/streaming working sets before promotion.
 
 ## Next experiments, ordered by expected leverage
 
