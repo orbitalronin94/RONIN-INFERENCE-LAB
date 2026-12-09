@@ -85,7 +85,7 @@ void report_samples(Samples& samples) {
     std::sort(samples.begin(), samples.end());
 }
 
-int benchmark_real_model(const std::string& model_path) {
+int benchmark_real_model(const std::string& model_path, bool projection_only) {
     std::string error;
     const auto file = ronin::gguf::read_file(model_path, &error);
     if (!file) {
@@ -103,6 +103,9 @@ int benchmark_real_model(const std::string& model_path) {
     for (const auto& tensor : file->tensors) {
         if (tensor.ggml_type != ronin::gguf::kGgmlTypeQ4K ||
             tensor.dimensions.size() != 2) continue;
+        if (projection_only &&
+            (tensor.name.find("token_embd") != std::string::npos ||
+             tensor.name.find("output") != std::string::npos)) continue;
         const auto bytes = ronin::gguf::tensor_storage_bytes(tensor, &error);
         if (!bytes) continue;
         const auto k = tensor.dimensions[0];
@@ -116,7 +119,7 @@ int benchmark_real_model(const std::string& model_path) {
         }
     }
     if (!selected) {
-        std::cerr << "real GGUF has no packable 2-D Q4_K tensor" << '\n';
+        std::cerr << "real GGUF has no packable 2-D Q4_K tensor for requested selection" << '\n';
         return 22;
     }
 
@@ -207,7 +210,8 @@ std::string cpu_model_name() {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc > 1) return benchmark_real_model(argv[1]);
+    if (argc > 1) return benchmark_real_model(
+        argv[1], argc > 2 && std::string(argv[2]) == "projection");
     const auto path = std::filesystem::temp_directory_path() /
         ("ronincpu-q4k-pack-" + std::to_string(static_cast<long long>(getpid())) + ".gguf");
 
