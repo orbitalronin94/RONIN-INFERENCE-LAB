@@ -81,7 +81,8 @@ bool gated_delta_net_step_f32(
     float query_scale) noexcept {
     if (!query || !key || !value || !gate_log_decay || !beta ||
         !state || !output || value_heads == 0 || key_dim == 0 ||
-        value_dim == 0 || !std::isfinite(query_scale) || query_scale <= 0.0f)
+        value_dim == 0 || value_dim > 256 ||
+        !std::isfinite(query_scale) || query_scale <= 0.0f)
         return false;
 
     for (std::size_t head = 0; head < value_heads; ++head) {
@@ -105,26 +106,57 @@ bool gated_delta_net_step_f32(
         float* s = state + head * key_dim * value_dim;
         float* out = output + head * value_dim;
 
-        // S <- exp(g) S
-        for (std::size_t i = 0; i < key_dim * value_dim; ++i)
+        // Fixed-size per-head scratch keeps this hot path allocation-free.
+        // The Qwen3.5-4B contract uses value_dim=128.
+        float prediction[256] = {};
+        float result[256] = {};
+
+        // S <- exp(g) S. The state is row-major [key_dim, value_dim].
+        const std::size_t state_size = key_dim * value_dim;
+#if defined(_OPENMP)
+#pragma omp simd
+#endif
+        for (std::size_t i = 0; i < state_size; ++i)
             s[i] *= decay;
 
-        // delta <- beta * (v - S^T k)
-        for (std::size_t j = 0; j < value_dim; ++j) {
-            float prediction = 0.0f;
-            for (std::size_t i = 0; i < key_dim; ++i)
-                prediction += s[i * value_dim + j] * k[i];
-            const float delta = beta[head] * (v[j] - prediction);
-
-            // S <- S + k delta^T; o <- S^T q
-            float result = 0.0f;
-            for (std::size_t i = 0; i < key_dim; ++i) {
-                float& cell = s[i * value_dim + j];
-                cell += k[i] * delta;
-                result += cell * q[i];
-            }
-            out[j] = result * query_scale;
+        // prediction = S^T k. Iterate rows first so the inner value dimension
+        // is contiguous and auto-vectorizable (the former loop was strided).
+        for (std::size_t i = 0; i < key_dim; ++i) {
+            const float* row = s + i * value_dim;
+            const float key_value = k[i];
+#if defined(_OPENMP)
+#pragma omp simd
+#endif
+            for (std::size_t j = 0; j < value_dim; ++j)
+                prediction[j] += row[j] * key_value;
         }
+
+        // Reuse prediction as delta after the reduction.
+#if defined(_OPENMP)
+#pragma omp simd
+#endif
+        for (std::size_t j = 0; j < value_dim; ++j)
+            prediction[j] = beta[head] * (v[j] - prediction[j]);
+
+        // S <- S + k delta^T; output = S^T q. Both passes now stream
+        // contiguous state rows instead of walking columns with a 512B stride.
+        for (std::size_t i = 0; i < key_dim; ++i) {
+            float* row = s + i * value_dim;
+            const float key_value = k[i];
+            const float query_value = q[i];
+#if defined(_OPENMP)
+#pragma omp simd
+#endif
+            for (std::size_t j = 0; j < value_dim; ++j) {
+                row[j] += key_value * prediction[j];
+                result[j] += row[j] * query_value;
+            }
+        }
+#if defined(_OPENMP)
+#pragma omp simd
+#endif
+        for (std::size_t j = 0; j < value_dim; ++j)
+            out[j] = result[j] * query_scale;
     }
     return true;
 }
