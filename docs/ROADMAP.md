@@ -216,7 +216,7 @@ El lector GGUF, el registro de modelos y la sesión Qwen3.5 nativos siguen siend
 - **Salida:** tres ejecuciones upstream limpias y repetibles con artefactos JSON/CSV en bruto. Los baselines antiguos de llama.cpp son referencia histórica, no sustituyen esta nueva medición pareada.
 
 **M3 — Integrar un único delta Ronin**
-- Primer candidato: GEMV Q4_K full-row con pesos reales.
+- Primer candidato: helper AVX-512 VNNI mínimo para Q4_K × Q8_K dentro de la operación x86 upstream `ggml_vec_dot_q4_K_q8_K`; el GEMV full-row preparado queda como segunda hipótesis.
 - Inspeccionar qué operación GGML CPU selecciona upstream realmente para ese tensor, forma e ISA.
 - Implementar el candidato detrás del límite de operación/dispatch GGML existente; no sustituir el loader, el grafo ni la capa de modelo.
 - Mantener el kernel upstream como control y fallback. Conservar pruebas escalares/oráculo para corrección numérica.
