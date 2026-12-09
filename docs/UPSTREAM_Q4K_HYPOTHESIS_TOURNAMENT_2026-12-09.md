@@ -29,7 +29,7 @@ The V7 prepared-scale AVX2 kernel beat the pinned upstream x86 Q4_K × Q8_K kern
 | EPYC 7763 | 5.26 ms | 0.0442 ms | 119 |
 | EPYC 9V74 | 3.98 ms | 0.0247 ms | 161 |
 
-The prepared representation increases this test tensor from 9,437,184 to 9,699,328 bytes: **+262,144 bytes (+2.78%)**. Preparation is not free. The V7 candidate must account for model-load/cold-start cost, memory overhead and actual reuse frequency. The rough break-even estimate is about 119–161 invocations of this same projection, median about 140.
+The current harness allocates a separate prepared sidecar of **9,699,328 bytes (~9.25 MiB)** while the original 9,437,184-byte GGUF tensor remains mapped. The sidecar is 102.8% of the original tensor size. The earlier +262,144-byte figure was only the difference between the two representation sizes; it was **not** the incremental memory footprint. Preparation is not free. The rough break-even estimate is about 119–161 invocations of this same projection, median about 140.
 
 ## Other hypotheses
 
@@ -55,7 +55,7 @@ A second completed three-runner run [48412789821](https://github.com/orbitalroni
 | EPYC 7763 | 0.6516 ms | 0.6202 ms | 1.051× |
 | EPYC 9V74 | 0.4321 ms | 0.3990 ms | 1.083× |
 
-Median repeat speedup: **1.054×**. All three checksums still match. This second sample is more conservative than the first and supports a repeatable warm-kernel improvement of roughly 5–8%, not a whole-model claim. Preparation in this run was about 3.05–4.92 ms, with the same +262,144-byte prepared representation. The first and second runs therefore agree on direction, but full-model integration still needs a separate measured win.
+Median repeat speedup: **1.054×**. All three checksums still match. This second sample is more conservative than the first and supports a repeatable warm-kernel improvement of roughly 5–8%, not a whole-model claim. Preparation in this run was about 3.05–4.92 ms, The full prepared sidecar is about 9.70 MB per tested tensor; the earlier +262,144-byte delta did not account for the original mapped tensor remaining present. The first and second runs therefore agree on direction, but full-model integration still needs a separate measured win.
 
 ## Third synthetic repeat and independent block-parity test
 
@@ -83,13 +83,19 @@ The corrected harness [run 48420237579](https://github.com/orbitalronin94/RONIN-
 
 | Real tensor | Rows × K | Upstream median | V7 median | Speedup | Prep | Extra bytes | Break-even |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `blk.20.ffn_down.weight` | 2560 × 9216 | 0.8551 ms | 0.7995 ms | **1.069×** | 3.18 ms | 368,640 | 57 calls |
-| `blk.23.ffn_up.weight` | 9216 × 2560 | 0.9892 ms | 0.8875 ms | **1.115×** | 2.65 ms | 368,640 | 26 calls |
-| `blk.23.ffn_gate.weight` | 9216 × 2560 | 0.9258 ms | 0.8969 ms | **1.032×** | 2.60 ms | 368,640 | 90 calls |
+| `blk.20.ffn_down.weight` | 2560 × 9216 | 0.8551 ms | 0.7995 ms | **1.069×** | 3.18 ms | 13,639,680 | 57 calls |
+| `blk.23.ffn_up.weight` | 9216 × 2560 | 0.9892 ms | 0.8875 ms | **1.115×** | 2.65 ms | 13,639,680 | 26 calls |
+| `blk.23.ffn_gate.weight` | 9216 × 2560 | 0.9258 ms | 0.8969 ms | **1.032×** | 2.60 ms | 13,639,680 | 90 calls |
 
 Maximum absolute error was about (2\times10^{-6}); RMS relative error rounded to zero at the report precision. Checksums matched to the shown precision. Median warm speedup across the three tensors: **1.069×**.
 
 This is now a valid real-weight projection win, but still one CPU runner and deterministic synthetic Q8_K activations. It does not include actual model activations, GGML graph scheduling, cache lookup/lifetime, prefill/decode mix or end-to-end tokens/s. Next gate: repeat the real-weight A/B on three runners, then prototype a model-owned bounded prepared cache and run paired full-model A/B. No runtime patch is promoted yet.
+
+## Memory accounting correction and next optimization
+
+The table above reports the **full sidecar allocation**, not a net difference. For each real tensor the original mapped bytes are 13,271,040 and the prepared sidecar is 13,639,680 bytes. The earlier 368,640-byte value was only the difference between these sizes and understated incremental memory by a factor of about 37. The same correction applies to the synthetic +262,144-byte figure: the sidecar is 9,699,328 bytes, not 262,144 bytes.
+
+This full-copy representation is too expensive to promote as-is. The next candidate is a **scale-only sidecar**: store just the 16 unpacked scale/min bytes per Q4_K block and read `d`, `dmin` and `qs` from the original mapped tensor. Its estimated sidecar would be 1,048,576 bytes for the synthetic 4096×4096 tensor and 1,474,560 bytes for the tested real tensors. These are size calculations, not measured results. Implement and benchmark this layout; if it loses the speedup or cannot keep memory bounded, discard V7.
 
 ## Speed-only promotion rule
 
