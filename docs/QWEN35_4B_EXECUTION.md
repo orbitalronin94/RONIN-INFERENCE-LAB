@@ -175,3 +175,33 @@ Added `qwen35_linear.{h,cpp}`, a single `linear_f32` dispatcher for the three ma
 Actions **48379400035 — PASS** compiled the new dispatcher and verified Q8_0 and F32 automatic-vs-scalar parity on deterministic matrices. The real layer-0 FFN now routes through the generic dispatcher rather than calling the Q4_K kernel directly. The pinned real model still passes the complete FFN smoke and scalar/automatic parity checks.
 
 This closes the matrix-format gap for the current model's inventory. Next: use the Q8_0/F32 paths to build the complete Gated DeltaNet recurrent block, including the 8,192-channel causal convolution, per-head alpha/beta gates, repeated and L2-normalized Q/K, recurrent state update, gated RMSNorm and output projection.
+
+
+## Milestone: complete recurrent decoder block (Gated DeltaNet + FFN)
+
+Added `qwen35_recurrent_layer.{h,cpp}`. It now executes one token through a complete recurrent layer using the pinned model's real tensors and persistent state:
+
+1. `attn_norm` RMSNorm.
+2. Q8_0 projections for QKV-mix, output gate `z`, alpha and beta.
+3. Per-channel causal depthwise convolution with kernel 4; the 3-token raw-input history is kept in `Qwen35RecurrentState`.
+4. SiLU on the convolution output; split Q/K/V into 16 key heads and 32 value heads.
+5. Interleave-repeat Q/K from 16 to 32 heads and apply the Qwen GDN L2 normalization `x / sqrt(sum(x*x) + eps)`.
+6. `beta = sigmoid(beta_projection)`; `gate = ssm_a * softplus(alpha_projection + ssm_dt)`.
+7. Gated DeltaNet recurrent state update (32 heads, 128x128 state per head).
+8. Per-head RMSNorm gated by `SiLU(z)`, then Q8_0 `ssm_out` projection.
+9. Attention residual, then the already validated post-attention FFN subgraph and its residual.
+
+The arithmetic and tensor ordering follow the Qwen3.5 graph in llama.cpp: [qwen35.cpp](https://github.com/ggml-org/llama.cpp/blob/master/src/models/qwen35.cpp), [models.h GDN L2 norm](https://github.com/ggml-org/llama.cpp/blob/master/src/models/models.h), and [delta-net-base.cpp](https://github.com/ggml-org/llama.cpp/blob/master/src/models/delta-net-base.cpp).
+
+Actions **48380529304 — PASS** compiled the full block and ran it with actual layer-0 weights. It processed two sequential synthetic tokens from zero state, compared automatic and forced-scalar outputs, then compared both convolution history and the full 524,288-float DeltaNet state. All parity and finite-output checks passed.
+
+Runner timings for one recurrent-layer token step (including its FFN), three repetitions:
+
+| 4-vCPU runner | Automatic path | Scalar path | Scalar / automatic |
+|---|---:|---:|---:|
+| AMD EPYC 9V74 | 17.6787 ms | 48.4811 ms | 2.7423× |
+| AMD EPYC 7763 | 22.9880 ms | 59.3257 ms | 2.5807× |
+
+These are single-layer, same-runtime scalar-vs-automatic comparisons, not llama.cpp comparisons and not whole-model tokens/s. The benchmark includes state reset; the separate two-token test verifies persistent state across consecutive steps.
+
+**Remaining major execution block:** the eight full-attention layers (Q+gate projection, Q/K RMSNorm, partial MRoPE, GQA, KV cache, output gate and projection). After that: compose the 32-layer hybrid graph, add tokenizer/logits/sampling, then run the 50-question holdout against llama.cpp.
