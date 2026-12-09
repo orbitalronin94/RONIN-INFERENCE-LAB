@@ -170,6 +170,16 @@ std::vector<float> run_ronin_avx2_fused_row_v3_table(const Projection& p) {
     return out;
 }
 
+std::vector<float> run_ronin_avx2_fused_row_v4_f16c(const Projection& p) {
+    std::vector<float> out(kRows, 0.0f);
+    for (int row = 0; row < kRows; ++row) {
+        out[row] = dot_q4k_q8k_avx2_row_v4_f16c(
+            p.row_major.data() + static_cast<std::size_t>(row) * kBlocks,
+            p.activations.data(), kBlocks);
+    }
+    return out;
+}
+
 std::vector<float> run_ronin_vnni_fused_row_major(const Projection& p) {
     std::vector<float> out(kRows, 0.0f);
     for (int row = 0; row < kRows; ++row) {
@@ -278,6 +288,7 @@ int main() {
         std::cerr << "AVX2/FMA unavailable; benchmark skipped\n";
         return 3;
     }
+    const bool has_f16c = __builtin_cpu_supports("f16c");
     const bool has_vnni = __builtin_cpu_supports("avx512f") &&
                           __builtin_cpu_supports("avx512bw") &&
                           __builtin_cpu_supports("avx512vl") &&
@@ -301,6 +312,8 @@ int main() {
     const auto ronin_fused_row = run_ronin_avx2_fused_row_major(p);
     const auto ronin_fused_row_v2 = run_ronin_avx2_fused_row_v2(p);
     const auto ronin_fused_row_v3 = run_ronin_avx2_fused_row_v3_table(p);
+    std::vector<float> ronin_fused_row_v4;
+    if (has_f16c) ronin_fused_row_v4 = run_ronin_avx2_fused_row_v4_f16c(p);
     std::vector<float> ronin_vnni;
     if (has_vnni) ronin_vnni = run_ronin_vnni_fused_row_major(p);
     const auto ronin_block = run_ronin_block_major_individual(p);
@@ -311,10 +324,11 @@ int main() {
     const bool fused_row_ok = same("Ronin AVX2 fused full-row vs GGML generic", ggml_generic, ronin_fused_row);
     const bool fused_row_v2_ok = same("Ronin AVX2 vectorized-scale full-row vs GGML generic", ggml_generic, ronin_fused_row_v2);
     const bool fused_row_v3_ok = same("Ronin AVX2 FP16-table full-row vs GGML generic", ggml_generic, ronin_fused_row_v3);
+    const bool fused_row_v4_ok = !has_f16c || same("Ronin AVX2 F16C full-row vs GGML generic", ggml_generic, ronin_fused_row_v4);
     const bool vnni_ok = !has_vnni || same("Ronin AVX-512 VNNI full-row vs GGML generic", ggml_generic, ronin_vnni);
     const bool block_ok = same("Ronin AVX2 block vs GGML generic", ggml_generic, ronin_block);
     const bool shared_ok = same("Ronin AVX2 shared4 vs GGML generic", ggml_generic, ronin_shared);
-    if (!x86_ok || !scalar_ok || !row_ok || !fused_row_ok || !fused_row_v2_ok || !fused_row_v3_ok || !vnni_ok || !block_ok || !shared_ok) {
+    if (!x86_ok || !scalar_ok || !row_ok || !fused_row_ok || !fused_row_v2_ok || !fused_row_v3_ok || !fused_row_v4_ok || !vnni_ok || !block_ok || !shared_ok) {
         std::cerr << "upstream GGML / RoninCPU projection parity failed\n";
         return 2;
     }
@@ -330,6 +344,8 @@ int main() {
     measure("ronincpu_avx2_row_major_fused_full_row_v1", 0.0, [&] { return run_ronin_avx2_fused_row_major(p); });
     measure("ronincpu_avx2_row_major_fused_full_row_v2", 0.0, [&] { return run_ronin_avx2_fused_row_v2(p); });
     measure("ronincpu_avx2_row_major_fused_full_row_v3_fp16_table", 0.0, [&] { return run_ronin_avx2_fused_row_v3_table(p); });
+    if (has_f16c)
+        measure("ronincpu_avx2_row_major_fused_full_row_v4_f16c", 0.0, [&] { return run_ronin_avx2_fused_row_v4_f16c(p); });
     if (has_vnni)
         measure("ronincpu_avx512_vnni_row_major_fused_full_row", 0.0, [&] { return run_ronin_vnni_fused_row_major(p); });
     measure("ronincpu_avx2_block_major_individual", pack_ms, [&] { return run_ronin_block_major_individual(p); });
