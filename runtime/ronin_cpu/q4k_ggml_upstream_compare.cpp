@@ -220,32 +220,15 @@ int main() {
         return 3;
     }
 
+    // Directly calling GGML's internal dot kernels bypasses backend setup.
+    // Initialize CPU lookup tables (notably FP16 conversion tables) first.
+    ggml_cpu_init();
+
     Projection p;
     fill_projection(p);
     const double pack_ms = pack_block_major(p);
     if (pack_ms < 0.0) return 4;
 
-    std::cerr << "debug custom d=" << p.row_major[0].d
-              << " ggml d=" << p.ggml_row_major[0].d
-              << " custom dmin=" << p.row_major[0].dmin
-              << " ggml dmin=" << p.ggml_row_major[0].dmin
-              << " custom q8d=" << p.activations[0].d
-              << " ggml q8d=" << p.ggml_activations[0].d
-              << " custom q8[0]=" << static_cast<int>(p.activations[0].qs[0])
-              << " ggml q8[0]=" << static_cast<int>(p.ggml_activations[0].qs[0])
-              << " custom bs0=" << p.activations[0].bsums[0]
-              << " ggml bs0=" << p.ggml_activations[0].bsums[0] << '\\n';
-    float ggml_half_value = -1.0f;
-    ggml_cpu_fp16_to_fp32(&p.ggml_row_major[0].d, &ggml_half_value, 1);
-    std::cerr << "debug half custom=" << fp16_to_fp32(p.row_major[0].d)
-              << " ggml_api=" << ggml_half_value << '\\n';
-    float ggml_one_block = 123.0f;
-    ggml_vec_dot_q4_K_q8_K_generic(
-        256, &ggml_one_block, sizeof(float), p.ggml_row_major.data(),
-        sizeof(block_q4_K), p.ggml_activations.data(), sizeof(block_q8_K), 1);
-    const float ronin_one_block = dot_q4k_q8k_scalar(p.row_major[0], p.activations[0]);
-    std::cerr << "debug one_block ggml=" << ggml_one_block
-              << " ronin=" << ronin_one_block << '\\n';
     const auto ggml = run_ggml_upstream(p);
     const auto ggml_generic = run_ggml_generic(p);
     const auto ronin_scalar = run_ronin_scalar(p);
