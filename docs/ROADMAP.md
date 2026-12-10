@@ -73,6 +73,21 @@ The current work block has an **8-hour hard budget**. Order of work:
 
 The budget is not a reason to skip a gate or force a merge. If a candidate does not produce a repeatable net speed increase within the block, leave llama.cpp unchanged and report the blocker.
 
+### First build-profile win candidate — T05 (2026-12-10)
+
+The first full-model paired result for omitting frame pointers is positive:
+
+- Candidate compiler flag: `-fomit-frame-pointer`.
+- Model: Qwen3.5-4B Q4_K_M, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
+- Upstream: `756aea708a097e27c1aa437c4f1a2059c592ab8a`.
+- Threads: 4 decode / 1 batch; 50 prompts; 192-token generation cap.
+- Median decode: 7.058 → 7.608 tok/s (+7.79%).
+- Median prefill: 23.777 → 24.408 tok/s (+2.65%).
+- Median wall: 20.665 → 19.377 s (−6.23%).
+- Exact generated-text parity; 50/50 prompts succeeded; 0 failures; peak RSS effectively unchanged (12944.22 → 12944.05 MiB).
+
+This is a full-model result, not a microbenchmark. It is still one paired run on one hosted runner; promote the flag as the current Release build profile while independent paired repeats run. Do not claim a universal CPU uplift or combine it with other compiler flags until separately tested. Full evidence: [T05 report](T05_FRAME_POINTER_OMISSION_2026-12-10.md).
+
 ### Non-negotiable speed-only rule
 
 A code change to the maintained llama.cpp runtime is allowed only when it increases measured speed. Profiling, tests, baseline work, upstream synchronization and documentation may proceed without runtime changes. A candidate that only wins a microbenchmark is not mergeable; full-model paired A/B must show a net speed gain after charging setup, packing, preparation, memory and cold-start. A statistically inconclusive result is not a win. Only individually winning candidates may be combined, and every combination must pass the same full-model gate.
