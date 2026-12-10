@@ -114,8 +114,9 @@ A code change to the maintained llama.cpp runtime is allowed only when it increa
 - **Exit:** a new candidate must pass correctness and show a repeatable net full-model speed increase after setup, preparation, memory and cold-start costs. Otherwise it is not integrated.
 **M4 — Controlled hypothesis tournament and winner combinations**
 - Create isolated candidate patches, each derived independently from the same pinned upstream SHA; pristine upstream remains the control. No candidate inherits another candidate's changes.
-- Run the bounded manual tournament on the hypotheses that have a concrete profiling rationale: prepared Q4_K full-row, activation reuse, direct mmap/preparation, cache/dispatch and CPU scheduling. Microbenchmarks are a triage filter, not a promotion gate.
-- Only hypotheses with repeatable positive A/B evidence proceed to full-model testing. Reject losers immediately; do not carry them into combinations.
+- Run the bounded manual tournament on the hypotheses that have a concrete implementation rationale: prepared Q4_K full-row, activation reuse, direct mmap/preparation, cache/dispatch and CPU scheduling. **Every candidate is tested directly on the complete model.**
+- Tensor/projection microbenchmarks are explicitly excluded from the decision process: they previously showed gains that vanished in full-model inference. They may be retained as debugging diagnostics only, never as a filter, ranking signal or promotion gate.
+- A hypothesis is a winner only after repeatable positive paired full-model A/B evidence. Reject losers immediately; do not carry them into combinations.
 - Test combinations only among individual winners, first pairwise and then larger sets only when pairwise results show promise. Re-run the same complete-model gate for every combination.
 - Use paired/interleaved runs on the same runner, alternating order, minimum five measured repetitions after warmup. Keep one controlled experiment active at a time; no automatic loops or uncontrolled fan-out.
 - Repeat on at least three independent runners before a general CPU claim; otherwise scope the win to the measured CPU/ISA.
@@ -140,12 +141,12 @@ A result is eligible for promotion only when the report includes:
 2. exact model revision, filename and SHA-256;
 3. CPU, ISA, compiler, flags, threads and memory;
 4. same prompt corpus, order, context, sampling parameters and generation cap;
-5. tensor/logit or generated-token correctness evidence;
-6. cold preparation cost, warm performance and memory overhead;
-7. full-model prefill/decode, TTFT, p50/p95 and peak RSS;
-8. raw artifacts and repeated runs.
+5. exact generated-token agreement and failure counts on the full-model holdout;
+6. model load, cold preparation, cache creation, allocations and memory overhead;
+7. paired full-model end-to-end wall time, per-prompt latency, prefill/decode, TTFT, p50/p95 and peak RSS;
+8. raw artifacts and at least five interleaved repetitions after warmup.
 
-A microkernel speed ratio is a diagnostic only. It is not a product result. A faster kernel that makes the complete model slower is rejected.
+Microkernel and projection speed ratios are not part of the acceptance evidence. The product is the complete model: a candidate that does not make the complete workload faster is rejected, regardless of any local kernel result.
 
 ### License and upstream hygiene
 
