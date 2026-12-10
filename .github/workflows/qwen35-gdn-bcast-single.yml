@@ -2,6 +2,11 @@ name: Qwen3.5 CPU interleaved GDN broadcast — single full-model pair
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - experiment/q4k-prefetch-hypotheses
+    paths:
+      - .github/workflows/qwen35-gdn-bcast-single.yml
 
 permissions:
   contents: read
