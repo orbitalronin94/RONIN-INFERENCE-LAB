@@ -154,6 +154,10 @@ The selected upstream revision is MIT-licensed. Preserve the ggml authors' copyr
 
 ---
 
+### Baseline calibration (2026-12-10)
+
+A manual-only workflow now exists at `.github/workflows/benchmark-upstream-fullmodel-baseline-calibration.yml`. It builds pristine pinned upstream and runs five independent complete 50-prompt holdouts. Each run performs three in-process warmup prompts after loading the resident model, then measures all 50 prompts. The workflow skips `llama-bench` and all tensor/projection microbenchmarks. Its purpose is to quantify runner/run-to-run variance and establish a clean baseline before the next candidate. GitHub Actions recognizes it as active; it has **not** yet been dispatched, so there are no new calibration measurements to report.
+
 ## Castellano
 
 ### Misión
@@ -293,6 +297,10 @@ Un resultado solo se promociona si incluye:
 8. artefactos en bruto y ejecuciones repetidas.
 
 El ratio de un microkernel es solo una herramienta de diagnóstico. No es un resultado de producto. Un kernel más rápido que ralentiza el modelo completo se rechaza.
+
+### Calibración de baseline (2026-12-10)
+
+Ya existe el workflow manual `.github/workflows/benchmark-upstream-fullmodel-baseline-calibration.yml`. Compila upstream limpio y ejecuta cinco holdouts independientes de 50 prompts sobre el modelo completo. Cada repetición carga el modelo, hace tres prompts de calentamiento en el mismo proceso y después mide los 50 prompts. Omite `llama-bench` y cualquier microbenchmark de tensores/proyecciones. Sirve para cuantificar la variabilidad del runner y fijar una baseline limpia antes del siguiente candidato. GitHub Actions lo reconoce como workflow activo, pero **todavía no se ha lanzado**: no hay nuevas mediciones de calibración.
 
 ### Licencias y limpieza upstream
 
