@@ -2,7 +2,8 @@ diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
 index 0000000..0000000 100644
 --- a/ggml/include/ggml.h
 +++ b/ggml/include/ggml.h
-@@ -2479,4 +2479,8 @@
+@@ -2494,6 +2494,10 @@
+             struct ggml_tensor  * pend_gb,
              struct ggml_tensor  * n_rep,
              bool                  keep);
  
