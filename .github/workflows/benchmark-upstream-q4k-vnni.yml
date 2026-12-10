@@ -140,7 +140,9 @@ jobs:
         run: |
           set -euo pipefail
           cmake -S "$RUNNER_TEMP/llama-baseline" -B "$RUNNER_TEMP/llama-baseline/build" \
-            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
+            -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
             -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=ON \
             -DLLAMA_BUILD_SERVER=ON
           cmake --build "$RUNNER_TEMP/llama-baseline/build" --config Release \
@@ -152,7 +154,9 @@ jobs:
         run: |
           set -euo pipefail
           cmake -S "$RUNNER_TEMP/llama-vnni" -B "$RUNNER_TEMP/llama-vnni/build" \
-            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
+            -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
             -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=ON \
             -DLLAMA_BUILD_SERVER=ON
           cmake --build "$RUNNER_TEMP/llama-vnni/build" --config Release \
