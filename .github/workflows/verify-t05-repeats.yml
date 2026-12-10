@@ -29,10 +29,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
-      - name: Checkout Ronin harness
-        uses: actions/checkout@v4
-        with:
-          ref: main
+      - name: Download Ronin harness archive (avoid Git object-format mismatch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p harness
+          curl --fail --location --retry 4 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" \
+            -o /tmp/ronin-harness.tar.gz
+          tar -xzf /tmp/ronin-harness.tar.gz --strip-components=1 -C harness
+          test -f harness/scripts/run_llm_server_benchmark.py
+          test -f harness/benchmarks/text-holdout-50.jsonl
+          cp -a harness/. .
 
       - name: Install build dependencies
         run: |
