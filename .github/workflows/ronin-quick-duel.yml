@@ -67,46 +67,70 @@ jobs:
           path: models/${{ env.MODEL_FILE }}
           key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
 
-      - name: Restore frozen upstream and V8 build trees
-        id: build-cache
+      - name: Restore pristine upstream build
+        id: baseline-cache
         uses: actions/cache/restore@v4
         with:
-          path: |
-            .runtime/llama-baseline
-            .runtime/llama-v8
-          key: ${{ runner.os }}-ronin-quick-v1-${{ env.UPSTREAM_COMMIT }}-${{ hashFiles('scripts/patch_upstream_q4k_v8_scale_cache.py') }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}
+          path: .runtime/build-baseline
+          key: ${{ runner.os }}-ronin-quick-baseline-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}
 
-      - name: Build only on cache miss
-        if: steps.build-cache.outputs.cache-hit != 'true'
+      - name: Restore candidate build
+        id: v8-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .runtime/build-v8
+          key: ${{ runner.os }}-ronin-quick-v8-${{ env.UPSTREAM_COMMIT }}-${{ hashFiles('scripts/patch_upstream_q4k_v8_scale_cache.py') }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}
+
+      - name: Prepare only missing source trees
+        if: steps.baseline-cache.outputs.cache-hit != 'true' || steps.v8-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mkdir -p .runtime
           git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git .runtime/upstream-source
           git -C .runtime/upstream-source checkout --detach "$UPSTREAM_COMMIT"
           test "$(git -C .runtime/upstream-source rev-parse HEAD)" = "$UPSTREAM_COMMIT"
-          git -C .runtime/upstream-source worktree add --detach "$GITHUB_WORKSPACE/.runtime/llama-baseline" "$UPSTREAM_COMMIT"
-          git -C .runtime/upstream-source worktree add --detach "$GITHUB_WORKSPACE/.runtime/llama-v8" "$UPSTREAM_COMMIT"
-          python3 scripts/patch_upstream_q4k_v8_scale_cache.py .runtime/llama-v8
-          git -C .runtime/llama-v8 diff --check
-          git -C .runtime/llama-v8 diff > artifacts/v8.patch
-          for variant in baseline v8; do
-            cmake -S ".runtime/llama-$variant" -B ".runtime/llama-$variant/build" \
+          if [[ "${{ steps.baseline-cache.outputs.cache-hit }}" != "true" ]]; then
+            git -C .runtime/upstream-source worktree add --detach "$GITHUB_WORKSPACE/.runtime/src-baseline" "$UPSTREAM_COMMIT"
+          fi
+          if [[ "${{ steps.v8-cache.outputs.cache-hit }}" != "true" ]]; then
+            git -C .runtime/upstream-source worktree add --detach "$GITHUB_WORKSPACE/.runtime/src-v8" "$UPSTREAM_COMMIT"
+            python3 scripts/patch_upstream_q4k_v8_scale_cache.py .runtime/src-v8
+            git -C .runtime/src-v8 diff --check
+            git -C .runtime/src-v8 diff > artifacts/v8.patch
+          fi
+
+      - name: Build only cache misses
+        if: steps.baseline-cache.outputs.cache-hit != 'true' || steps.v8-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.baseline-cache.outputs.cache-hit }}" != "true" ]]; then
+            cmake -S .runtime/src-baseline -B .runtime/build-baseline \
               -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
               -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
               -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
-            cmake --build ".runtime/llama-$variant/build" --config Release \
-              --target llama-server -j4
-            test -x ".runtime/llama-$variant/build/bin/llama-server"
-          done
+            cmake --build .runtime/build-baseline --config Release --target llama-server -j4
+          fi
+          if [[ "${{ steps.v8-cache.outputs.cache-hit }}" != "true" ]]; then
+            cmake -S .runtime/src-v8 -B .runtime/build-v8 \
+              -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+              -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
+              -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
+            cmake --build .runtime/build-v8 --config Release --target llama-server -j4
+          fi
 
-      - name: Save frozen builds for the next iteration
-        if: steps.build-cache.outputs.cache-hit != 'true'
+      - name: Save pristine upstream build
+        if: steps.baseline-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            .runtime/llama-baseline
-            .runtime/llama-v8
-          key: ${{ runner.os }}-ronin-quick-v1-${{ env.UPSTREAM_COMMIT }}-${{ hashFiles('scripts/patch_upstream_q4k_v8_scale_cache.py') }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}
+          path: .runtime/build-baseline
+          key: ${{ runner.os }}-ronin-quick-baseline-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}
+
+      - name: Save candidate build for this exact patch
+        if: steps.v8-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .runtime/build-v8
+          key: ${{ runner.os }}-ronin-quick-v8-${{ env.UPSTREAM_COMMIT }}-${{ hashFiles('scripts/patch_upstream_q4k_v8_scale_cache.py') }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}
 
       - name: Validate frozen binaries and run tiny paired full-model A/B
         env:
@@ -117,7 +141,7 @@ jobs:
         run: |
           set -euo pipefail
           for variant in baseline v8; do
-            bin=".runtime/llama-$variant/build/bin/llama-server"
+            bin=".runtime/build-$variant/bin/llama-server"
             test -x "$bin"
             "$bin" --version 2>&1 | tee "artifacts/$variant-version.txt"
             echo "=== $variant ==="
