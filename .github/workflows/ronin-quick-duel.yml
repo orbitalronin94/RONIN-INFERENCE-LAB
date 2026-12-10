@@ -78,7 +78,10 @@ jobs:
         id: v8-cache
         uses: actions/cache/restore@v4
         with:
-          path: .runtime/build-v8
+          path: |
+            .runtime/upstream-source
+            .runtime/src-v8
+            .runtime/build-v8
           key: ${{ runner.os }}-ronin-quick-v8-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}-${{ hashFiles('scripts/patch_upstream_q4k_v8_scale_cache.py') }}
           restore-keys: |
             ${{ runner.os }}-ronin-quick-v8-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}-
@@ -88,14 +91,22 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .runtime
-          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git .runtime/upstream-source
-          git -C .runtime/upstream-source checkout --detach "$UPSTREAM_COMMIT"
+          if [[ ! -d .runtime/upstream-source/.git ]]; then
+            git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git .runtime/upstream-source
+            git -C .runtime/upstream-source checkout --detach "$UPSTREAM_COMMIT"
+          fi
           test "$(git -C .runtime/upstream-source rev-parse HEAD)" = "$UPSTREAM_COMMIT"
           if [[ "${{ steps.baseline-cache.outputs.cache-hit }}" != "true" ]]; then
-            git -C .runtime/upstream-source worktree add --detach "$GITHUB_WORKSPACE/.runtime/src-baseline" "$UPSTREAM_COMMIT"
+            if [[ ! -e .runtime/src-baseline/.git ]]; then
+              git -C .runtime/upstream-source worktree add --detach "$GITHUB_WORKSPACE/.runtime/src-baseline" "$UPSTREAM_COMMIT"
+            fi
           fi
           if [[ "${{ steps.v8-cache.outputs.cache-hit }}" != "true" ]]; then
-            git -C .runtime/upstream-source worktree add --detach "$GITHUB_WORKSPACE/.runtime/src-v8" "$UPSTREAM_COMMIT"
+            if [[ -e .runtime/src-v8/.git ]]; then
+              git -C .runtime/src-v8 reset --hard "$UPSTREAM_COMMIT"
+            else
+              git -C .runtime/upstream-source worktree add --detach "$GITHUB_WORKSPACE/.runtime/src-v8" "$UPSTREAM_COMMIT"
+            fi
             python3 scripts/patch_upstream_q4k_v8_scale_cache.py .runtime/src-v8
             git -C .runtime/src-v8 diff --check
             git -C .runtime/src-v8 diff > artifacts/v8.patch
@@ -131,7 +142,10 @@ jobs:
         if: steps.v8-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: .runtime/build-v8
+          path: |
+            .runtime/upstream-source
+            .runtime/src-v8
+            .runtime/build-v8
           key: ${{ runner.os }}-ronin-quick-v8-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}-${{ hashFiles('scripts/patch_upstream_q4k_v8_scale_cache.py') }}
 
       - name: Validate frozen binaries and run tiny paired full-model A/B
