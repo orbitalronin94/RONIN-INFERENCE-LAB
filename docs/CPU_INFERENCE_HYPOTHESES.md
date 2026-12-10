@@ -13,7 +13,7 @@ All hypotheses are evaluated on the **complete Qwen3.5-4B Q4_K_M model**, with t
 
 | ID | Hypothesis | Change | Main metric | Risk / falsifier |
 |---|---|---|---|---|
-| H1 | Q4_K/Q8_K block misses stall the inner dot loop | Software-prefetch the next weight and activation block while processing the current block | Full-model decode tok/s | Reject if median gain is below noise or prefill regresses; added in V9 |
+| H1 | Q4_K/Q8_K block misses stall the inner dot loop | Software-prefetch representative cache lines from the next Q4_K weight and Q8_K activation blocks while processing the current block | Full-model decode tok/s | Reject if median gain is below noise or prefill regresses; added in V9; this patch is isolated on pristine upstream and does not include V8 |
 | H2 | Repeated per-block scale extraction / shuffle setup costs more than expected | Compare V8 sidecar against a fused decode path that reads packed scales directly, with no sidecar allocation | Decode tok/s, RSS, model-load time | Reject if fewer memory bytes do not improve end-to-end decode |
 | H3 | Single-row dot dispatch leaves throughput on the table for matrix-shaped projections | Prototype a multi-row Q4_K dot tile that reuses each activation block across 2–4 weight rows | Decode tok/s | Must preserve exact outputs; reject if scheduler overhead or register pressure dominates |
 | H4 | The current row kernel is limited by instruction dependency chains, not bandwidth | Accumulate independent subgroups in separate AVX2 accumulators and combine at row end | Decode tok/s, cycles/token | Reject if extra registers cause spills or frequency loss |
@@ -22,7 +22,7 @@ All hypotheses are evaluated on the **complete Qwen3.5-4B Q4_K_M model**, with t
 
 ## Execution order
 
-1. Run H1 against pristine upstream using the manual Quick Duel workflow.
+1. Run H1 against pristine upstream using the manual Quick Duel workflow. V9 changes only the AVX2 Q4_K loop; it deliberately does not stack the previously neutral V8 sidecar.
 2. If H1 misses, retain the result as a rejected experiment and move to H2; do not stack optimizations.
 3. For any promising candidate, run the 50-prompt holdout in at least five interleaved baseline/candidate pairs, then repeat on an independent runner.
 4. Require exact deterministic output parity, no failed prompts, no material RSS regression, and a decode improvement whose paired confidence interval excludes 1.00x. The stretch gate remains 1.20x.
