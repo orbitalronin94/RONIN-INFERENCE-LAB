@@ -154,3 +154,31 @@ Pinned sources:
 - [CPU REPEAT implementation](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/ops.cpp#L1728-L1835)
 
 This is lower priority than R2: the tensors may be small in decode, but it is a direct pair of avoidable copies and a clear CPU-specific kernel opportunity.
+
+
+## Quick probe results (local synthetic, 2026-12-10)
+
+Added `benchmarks/quick_repeat_broadcast_probe.cpp`. It reproduces the exact interleaved head mapping from the Qwen3-Next graph builder, compares the existing materialize-then-consume path with direct broadcast indexing, and rejects any nonzero output mismatch.
+
+Environment: x86_64 AMD EPYC 9V74 virtualized runner, 3 visible CPUs, GCC 14.2.0, `-O3 -march=native -ffast-math`. This is a local microbenchmark, not the project's GitHub Actions runner and not a llama.cpp end-to-end result.
+
+Three repetitions produced these approximate ranges:
+
+| Tokens T | Repeat R | Avoided output writes (Q+K) | Materialize + consume | Direct broadcast consume | Ratio |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 2 | 8 KiB | 0.222–0.233 us | 0.127–0.138 us | 1.63–1.82x |
+| 1 | 4 | 16 KiB | 0.442–0.445 us | 0.253–0.267 us | 1.67–1.76x |
+| 8 | 2 | 64 KiB | 1.91–1.97 us | 1.02–1.06 us | 1.81–1.93x |
+| 8 | 4 | 128 KiB | 3.58–3.75 us | 2.07–2.19 us | 1.63–1.81x |
+| 32 | 2 | 256 KiB | 7.84–8.65 us | 4.05–4.66 us | 1.68–2.13x |
+| 32 | 4 | 512 KiB | 15.40–16.50 us | 8.20–8.91 us | 1.73–2.01x |
+| 128 | 2 | 1 MiB | 35.82–37.08 us | 16.11–16.53 us | 2.21–2.30x |
+| 128 | 4 | 2 MiB | 63.85–66.05 us | 34.02–40.84 us | 1.56–1.90x |
+
+All 8 shape combinations had exact parity (`parity_abs=0`). The ratio includes both repeat-copy loops and a simple consumer; it is **not** a prediction of whole-model speedup. It proves only that the copies are removable and that direct indexing is competitive in this synthetic access pattern. The production GDN kernel must be patched and tested against its current output before any performance conclusion.
+
+### Quick-test disposition
+
+- **R3 / QK repeat elimination:** advance to a CPU-only prototype. This is the only candidate with an executable parity + timing probe so far. Keep the existing interleaved semantics: source head = `value_head / repeat_factor`, not modulo.
+- **R2 / duplicate Q8_K packing:** source-level duplicate candidate confirmed; no runtime counter or pack-time measurement yet. Next fast test should instrument RHS conversion bytes/time by source tensor identity + dot type.
+- **R1 / Q4_K two-row dot:** source-level reuse opportunity confirmed; no AVX2 kernel prototype or arithmetic test yet. Do not rank it ahead of R3 until a prototype exists.
