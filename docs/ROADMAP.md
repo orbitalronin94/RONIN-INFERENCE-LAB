@@ -305,3 +305,12 @@ Ya existe el workflow manual `.github/workflows/benchmark-upstream-fullmodel-bas
 ### Licencias y limpieza upstream
 
 La revisión upstream elegida tiene licencia MIT. Al copiar archivos de upstream se conservan los avisos de copyright y la licencia MIT de los autores de ggml. Se mantienen los avisos del código escrito por Ronin, se registran por separado dependencias de terceros y no se asume que los pesos del modelo heredan la licencia del código. Cada archivo importado o modificado debe poder rastrearse a su revisión fuente.
+
+
+## M4 — Redundancy hunt / búsqueda de trabajo reutilizable (2026-12-10)
+
+- Start from the pinned upstream source, not assumptions. The audit confirms that the generic Q4_K matmul path already converts each RHS row to Q8_K once per matmul and reuses it across output rows; this is not a valid optimization target inside a single op.
+- First concrete kernel hypothesis: x86 Q4_K currently advertises `nrows=1`, so adjacent output-row dot products revisit the same Q8_K activation blocks. Prototype a two-row Q4_K × Q8_K dot path that loads/decodes each activation block once for two weight rows. Preserve the one-row fallback and implement the complete scheduler/dot ABI, not just a trait change.
+- Before any graph-level cache, trace the real Qwen3.5 graph and count repeated conversions of the same RHS tensor to the same dot type across separate matmul nodes. Only prototype cache reuse if actual duplicates are observed and their conversion cost is material.
+- Full investigation and falsifiers: [Redundancy hunt source audit](REDUNDANCY_HUNT_2026-12-10.md).
+- This is a separate hypothesis track. Do not combine with LTO/H4 compiler experiments; no runtime patch is accepted without the same five-pair, 50-prompt full-model gate and independent repeat.
