@@ -196,12 +196,12 @@ def run_bench(bench, model, threads, output, prompt_tokens=512, generation_token
         (output / "llama-bench.warning.txt").write_text(warning + "\n", encoding="utf-8")
     return rows, time.perf_counter() - started
 
-def build_server_command(server, model, port, threads, context_size):
+def build_server_command(server, model, port, threads, threads_batch, context_size):
     """Use only options supported by both pinned llama.cpp-family servers."""
     base = [
         str(server), "-m", str(model),
         "--host", "127.0.0.1", "--port", str(port),
-        "-t", str(threads), "-tb", str(threads),
+        "-t", str(threads), "-tb", str(threads_batch),
         "--ctx-size", str(context_size), "--parallel", "1",
         "--alias", "ronin-local", "--metrics",
     ]
@@ -241,6 +241,7 @@ def main():
     parser.add_argument("--skip-llama-bench", action="store_true", help="Run only the complete-model holdout; do not invoke llama-bench")
     parser.add_argument("--holdout", required=True)
     parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--threads-batch", type=int, default=None, help="CPU threads for prompt/batch processing; defaults to --threads")
     parser.add_argument("--context-size", type=int, default=2048)
     parser.add_argument("--max-items", type=int, default=0, help="0 runs the complete holdout")
     parser.add_argument("--warmup-items", type=int, default=0, help="Run the first N holdout prompts after model load, then measure the complete selected holdout")
@@ -253,12 +254,14 @@ def main():
     parser.add_argument("--output", default="artifacts/llm-server")
     args = parser.parse_args()
 
+    if args.threads_batch is None:
+        args.threads_batch = args.threads
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
     model = Path(args.model)
     if not model.is_file():
         raise SystemExit(f"model file missing: {model}")
-    if (args.threads < 1 or args.context_size < 128 or args.max_new_tokens < 1
+    if (args.threads < 1 or args.threads_batch < 1 or args.context_size < 128 or args.max_new_tokens < 1
             or args.bench_prompt_tokens < 1 or args.bench_generation_tokens < 1
             or args.bench_repetitions < 1):
         raise SystemExit("threads, context-size, token counts and repetitions must be positive and valid")
@@ -293,6 +296,7 @@ def main():
         "python": sys.version,
         "cpu_count": os.cpu_count(),
         "threads": args.threads,
+        "threads_batch": args.threads_batch,
         "engine": os.getenv("RONIN_ENGINE_ID", "llama.cpp"),
         "engine_revision": os.getenv("RONIN_ENGINE_COMMIT", "unknown"),
         "model_repo": os.getenv("RONIN_MODEL_REPO", "unknown"),
@@ -337,7 +341,7 @@ def main():
     port = choose_port()
     base_url = f"http://127.0.0.1:{port}"
     server_command = build_server_command(
-        args.llama_server, model, port, args.threads, args.context_size
+        args.llama_server, model, port, args.threads, args.threads_batch, args.context_size
     )
     (output / "server-command.json").write_text(json.dumps(server_command, indent=2) + "\n")
     server_log = output / "llama-server.log"
