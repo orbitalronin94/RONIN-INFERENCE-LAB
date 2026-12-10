@@ -62,7 +62,7 @@ diff --git a/src/models/qwen3next.cpp b/src/models/qwen3next.cpp
 index 0000000..0000000 100644
 --- a/src/models/qwen3next.cpp
 +++ b/src/models/qwen3next.cpp
-@@ -503,31 +503,12 @@
+@@ -503,30 +503,11 @@
 -    // if head keys and value keys are different, repeat to force tensors into matching shapes
 -    // TODO: avoid repeats for fused GDN, needs broadcast configuration for GDN op [TAG_GGML_GDN_BCAST]
 -    if (num_k_heads != num_v_heads) {
