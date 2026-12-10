@@ -317,6 +317,16 @@ El ratio de un microkernel es solo una herramienta de diagnóstico. No es un res
 
 Ya existe el workflow manual `.github/workflows/benchmark-upstream-fullmodel-baseline-calibration.yml`. Compila upstream limpio y ejecuta cinco holdouts independientes de 50 prompts sobre el modelo completo. Cada repetición carga el modelo, hace tres prompts de calentamiento en el mismo proceso y después mide los 50 prompts. Omite `llama-bench` y cualquier microbenchmark de tensores/proyecciones. Sirve para cuantificar la variabilidad del runner y fijar una baseline limpia antes del siguiente candidato. GitHub Actions lo reconoce como workflow activo, pero **todavía no se ha lanzado**: no hay nuevas mediciones de calibración.
 
+### Nueva cartera de optimizaciones H11–H20 (2026-12-10)
+
+Se documentaron diez hipótesis independientes orientadas a eliminar trabajo repetido en el camino real de Qwen3.5: GEMV Q4_K multi-row; reutilización de cuantización Q8_K; fusión RMSNorm→cuantización; reutilización de metadatos Q4_K; fusión de operaciones Gated DeltaNet; eliminación de conversiones redundantes; granularidad del scheduler; zero-fill evitable; reutilización segura de workspace; y afinidad/first-touch de workers.
+
+El análisis parte de una cautela nueva: la repetición T05 dio +3,75 %, +3,95 % y −8,07 % de decode en tres parejas, con media geométrica −0,28 %, aunque las respuestas fueron idénticas. Por tanto, la mejora no se considera repetible. El runner de esa ejecución expuso 4 CPU lógicas y 2 cores físicos AMD EPYC 7763; la variación de planificación/topología debe medirse.
+
+**Documento de trabajo:** [10 nuevas hipótesis de modelo completo](10_NEW_FULLMODEL_HYPOTHESES_2026-12-10.md).
+
+Estas son hipótesis, no resultados. H12/H14/H16/H18/H19 requieren demostrar primero que existe trabajo redundante. H11/H13/H15 requieren pruebas numéricas y de memoria antes del holdout. Cada candidato se probará aislado contra upstream limpio; mínimo cinco parejas intercaladas, 50 prompts, misma máquina y configuración. No se harán diez compilaciones concurrentes sobre runners distintos para fingir un torneo pareado. Ninguna mejora de microkernel autoriza un merge.
+
 ### Licencias y limpieza upstream
 
 La revisión upstream elegida tiene licencia MIT. Al copiar archivos de upstream se conservan los avisos de copyright y la licencia MIT de los autores de ggml. Se mantienen los avisos del código escrito por Ronin, se registran por separado dependencias de terceros y no se asume que los pesos del modelo heredan la licencia del código. Cada archivo importado o modificado debe poder rastrearse a su revisión fuente.
