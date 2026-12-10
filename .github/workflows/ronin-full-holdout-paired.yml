@@ -2,13 +2,6 @@ name: Ronin full-model paired validation
 
 on:
   workflow_dispatch:
-  # One-shot bootstrap trigger; removed immediately after this commit is queued.
-  push:
-    branches:
-      - experiment/q4k-prefetch-hypotheses
-    paths:
-      - docs/CPU_INFERENCE_HYPOTHESES.md
-
 permissions:
   contents: read
 
