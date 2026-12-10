@@ -199,3 +199,24 @@ Therefore the safe prototype must:
 5. Test exact GDN output and recurrent-state parity for single-token decode, multi-token prefill, multiple sequences, and non-unit repeat factors before the full-model run.
 
 The earlier copy/consumer probe validates the interleaved indexing arithmetic and zero parity for its synthetic consumer. It does **not** validate the stateful GDN recurrence or prove that the current CPU kernel can safely accept unexpanded Q/K. No production patch or full-model result is claimed yet.
+
+## CPU-only prototype staged: interleaved GDN broadcast (2026-12-10)
+
+An isolated patch and a manual full-model workflow are now staged on the experiment branch.
+
+Patch: `patches/qwen3next-interleaved-gdn-bcast.patch`
+
+- Adds an opt-in GDN op flag (op-param slot 3); the default tiled mapping remains unchanged.
+- In the CPU GDN kernel, opt-in mode maps each V head to its interleaved Q/K source head using `head / (H_v / H_k)`.
+- Removes the two Q/K `REPEAT` materializations from the Qwen3-Next graph and enables the flag on the underlying GDN result.
+- The patch is applied only to the candidate tree in the CPU-only validation workflow. It is not safe to use as a general multi-backend change until CUDA/Metal/Vulkan/SYCL implementations are audited and taught the same mapping.
+
+Workflow: `.github/workflows/qwen35-gdn-bcast-single.yml`
+
+- Manual `workflow_dispatch` only; no automatic triggers.
+- Builds pristine pinned upstream and the patched candidate separately.
+- Runs one complete 50-prompt baseline and one complete 50-prompt candidate against the same immutable Qwen3.5-4B Q4_K_M model.
+- Records decode/prefill throughput, TTFT, wall time, RSS, completion/truncation counts, and exact response parity.
+- This is a first end-to-end screening run, not statistical acceptance. A positive result must be repeated in paired runs before any merge.
+
+**Status at commit time:** patch and workflow files are committed, but no build or GitHub Actions run has yet validated this patch. The workflow is ready for manual dispatch; do not describe the candidate as compiled, parity-tested, or faster until its artifact says so.
