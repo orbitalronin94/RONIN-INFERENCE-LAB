@@ -11,7 +11,7 @@ index 0000000..0000000 100644
 +    // the GATED_DELTA_NET result; intended for CPU-only graph paths.
 +    GGML_API void ggml_gated_delta_net_set_interleaved_bcast(struct ggml_tensor * result);
 +
-     // the output packs the attention scores [S_v, H_v, n_tokens, n_seqs] followed by K state snapshots
+     // the output packs the attention scores [S_v, H_v, n_tokens, n_seqs] followed by the final state [S_v, S_v, H_v, n_seqs]
 diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
 index 0000000..0000000 100644
 --- a/ggml/src/ggml.c
