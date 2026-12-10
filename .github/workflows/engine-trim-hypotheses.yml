@@ -1,0 +1,187 @@
+name: Engine trimming hypotheses — 10 full-model pairs
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [experiment/q4k-prefetch-hypotheses]
+    paths:
+      - .github/workflows/engine-trim-hypotheses.yml
+      - patches/qwen3next-interleaved-gdn-bcast.patch
+      - scripts/run_llm_server_benchmark.py
+      - benchmarks/text-holdout-50.jsonl
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+  MAX_NEW_TOKENS: "192"
+
+jobs:
+  trim-pair:
+    name: ${{ matrix.id }} — ${{ matrix.hypothesis }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        include:
+          - { id: T01, hypothesis: "Remove Q/K repeat materialization in Qwen3-Next GDN", mode: patch, flags: "" }
+          - { id: T02, hypothesis: "Whole-program LTO", mode: flags, flags: "-flto=auto" }
+          - { id: T03, hypothesis: "Disable semantic interposition", mode: flags, flags: "-fno-semantic-interposition" }
+          - { id: T04, hypothesis: "Avoid PLT indirection", mode: flags, flags: "-fno-plt" }
+          - { id: T05, hypothesis: "Omit frame pointers", mode: flags, flags: "-fomit-frame-pointer" }
+          - { id: T06, hypothesis: "Loop unrolling", mode: flags, flags: "-funroll-loops" }
+          - { id: T07, hypothesis: "LTO plus no semantic interposition", mode: flags, flags: "-flto=auto -fno-semantic-interposition" }
+          - { id: T08, hypothesis: "LTO plus no PLT", mode: flags, flags: "-flto=auto -fno-plt" }
+          - { id: T09, hypothesis: "LTO plus frame-pointer omission", mode: flags, flags: "-flto=auto -fomit-frame-pointer" }
+          - { id: T10, hypothesis: "LTO plus loop unrolling", mode: flags, flags: "-flto=auto -funroll-loops" }
+
+    steps:
+      - name: Fetch harness and validate holdout
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" -o /tmp/harness.tar.gz
+          tar -xzf /tmp/harness.tar.gz --strip-components=1 -C "$GITHUB_WORKSPACE"
+          test "$(wc -l < benchmarks/text-holdout-50.jsonl)" -eq 50
+          python3 -m py_compile scripts/run_llm_server_benchmark.py
+
+      - name: Fingerprint runner
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts models .runtime
+          lscpu | tee artifacts/lscpu.txt
+          free -h | tee artifacts/memory.txt
+          c++ --version | head -n1 | tee artifacts/compiler.txt
+          printf 'id=%s\nhypothesis=%s\nmode=%s\nflags=%s\n' "${{ matrix.id }}" "${{ matrix.hypothesis }}" "${{ matrix.mode }}" "${{ matrix.flags }}" | tee artifacts/hypothesis.txt
+
+      - name: Checkout pinned upstream
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git .runtime/upstream
+          git -C .runtime/upstream checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C .runtime/upstream rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+
+      - name: Restore immutable model
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify model
+        run: |
+          set -euo pipefail
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 4 --retry-delay 2 "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+          stat --printf='model_bytes=%s\n' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+
+      - name: Save verified model
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Build pristine upstream baseline
+        run: |
+          set -euo pipefail
+          cmake -S .runtime/upstream -B .runtime/build-baseline -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
+          cmake --build .runtime/build-baseline --config Release --target llama-server -j4
+          .runtime/build-baseline/bin/llama-server --version 2>&1 | tee artifacts/baseline-version.txt
+
+      - name: Prepare isolated candidate source
+        run: |
+          set -euo pipefail
+          git -C .runtime/upstream worktree add --detach "$GITHUB_WORKSPACE/.runtime/candidate-src" "$UPSTREAM_COMMIT"
+          if [[ "${{ matrix.mode }}" == "patch" ]]; then
+            git -C .runtime/candidate-src apply --check "$GITHUB_WORKSPACE/patches/qwen3next-interleaved-gdn-bcast.patch"
+            git -C .runtime/candidate-src apply "$GITHUB_WORKSPACE/patches/qwen3next-interleaved-gdn-bcast.patch"
+            git -C .runtime/candidate-src diff --check
+            git -C .runtime/candidate-src diff --stat | tee artifacts/candidate-source-diff.txt
+          fi
+
+      - name: Build candidate with isolated hypothesis
+        env:
+          TRIM_FLAGS: ${{ matrix.flags }}
+        run: |
+          set -euo pipefail
+          cmake -S .runtime/candidate-src -B .runtime/build-candidate -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG $TRIM_FLAGS" -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG $TRIM_FLAGS"
+          cmake --build .runtime/build-candidate --config Release --target llama-server -j4
+          .runtime/build-candidate/bin/llama-server --version 2>&1 | tee artifacts/candidate-version.txt
+          size .runtime/build-baseline/bin/llama-server .runtime/build-candidate/bin/llama-server | tee artifacts/binary-size.txt
+
+      - name: Run baseline full-model holdout
+        env:
+          RONIN_ENGINE_ID: baseline-${{ matrix.id }}
+          RONIN_ENGINE_COMMIT: ${{ env.UPSTREAM_COMMIT }}
+          RONIN_MODEL_REPO: ${{ env.MODEL_REPO }}
+          RONIN_MODEL_REVISION: ${{ env.MODEL_REVISION }}
+          RONIN_MODEL_QUANT: Q4_K_M
+          RONIN_MODEL_LICENSE: apache-2.0
+        run: |
+          set -euo pipefail
+          python3 scripts/run_llm_server_benchmark.py --model "models/$MODEL_FILE" --llama-server .runtime/build-baseline/bin/llama-server --skip-llama-bench --holdout benchmarks/text-holdout-50.jsonl --threads 4 --threads-batch 4 --max-items 0 --warmup-items 3 --max-new-tokens "$MAX_NEW_TOKENS" --context-size 2048 --startup-timeout 900 --request-timeout 1200 --output artifacts/baseline
+
+      - name: Run candidate full-model holdout
+        env:
+          RONIN_ENGINE_ID: candidate-${{ matrix.id }}
+          RONIN_ENGINE_COMMIT: ${{ env.UPSTREAM_COMMIT }}
+          RONIN_MODEL_REPO: ${{ env.MODEL_REPO }}
+          RONIN_MODEL_REVISION: ${{ env.MODEL_REVISION }}
+          RONIN_MODEL_QUANT: Q4_K_M
+          RONIN_MODEL_LICENSE: apache-2.0
+        run: |
+          set -euo pipefail
+          python3 scripts/run_llm_server_benchmark.py --model "models/$MODEL_FILE" --llama-server .runtime/build-candidate/bin/llama-server --skip-llama-bench --holdout benchmarks/text-holdout-50.jsonl --threads 4 --threads-batch 4 --max-items 0 --warmup-items 3 --max-new-tokens "$MAX_NEW_TOKENS" --context-size 2048 --startup-timeout 900 --request-timeout 1200 --output artifacts/candidate
+
+      - name: Compare speed, parity, completion and memory
+        if: always()
+        env:
+          HYPOTHESIS_ID: ${{ matrix.id }}
+          HYPOTHESIS: ${{ matrix.hypothesis }}
+          TRIM_FLAGS: ${{ matrix.flags }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root=Path("artifacts")
+          def load(p): return json.loads(p.read_text()) if p.exists() else None
+          b=load(root/"baseline/summary.json"); c=load(root/"candidate/summary.json")
+          report={"hypothesis_id":os.environ["HYPOTHESIS_ID"],"hypothesis":os.environ["HYPOTHESIS"],"flags":os.environ["TRIM_FLAGS"],"baseline_present":b is not None,"candidate_present":c is not None}
+          metrics=("median_decode_tokens_per_second","p90_decode_tokens_per_second","median_prefill_tokens_per_second","p90_prefill_tokens_per_second","median_ttft_seconds","p90_ttft_seconds","median_wall_seconds","p90_wall_seconds","peak_child_rss_mb","successful_prompts","failed_prompts","length_truncated_prompts")
+          if b and c:
+              for m in metrics: report["baseline_"+m]=b.get(m); report["candidate_"+m]=c.get(m)
+              for m in ("median_decode_tokens_per_second","median_prefill_tokens_per_second"):
+                  x,y=b.get(m),c.get(m); report[m+"_ratio"]=y/x if x and y else None
+          def responses(p):
+              if not p.exists(): return None
+              return {x["id"]:x.get("response_text","").strip() for x in (json.loads(s) for s in p.read_text().splitlines() if s.strip())}
+          br=responses(root/"baseline/responses.jsonl"); cr=responses(root/"candidate/responses.jsonl")
+          report["exact_output_parity"]=bool(br is not None and cr is not None and br.keys()==cr.keys() and all(br[k]==cr[k] for k in br))
+          report["all_50_successful"]=bool(b and c and b.get("successful_prompts")==50 and c.get("successful_prompts")==50 and b.get("failed_prompts")==0 and c.get("failed_prompts")==0)
+          ratio=report.get("median_decode_tokens_per_second_ratio")
+          report["status"]="measured" if b and c else "incomplete"
+          report["recommendation"]="repeat_independent_pair" if report["status"]=="measured" and report["exact_output_parity"] and report["all_50_successful"] and ratio is not None and ratio>1.0 else "reject_or_retest"
+          (root/"trim-report.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          cat artifacts/trim-report.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-trim-${{ matrix.id }}-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
