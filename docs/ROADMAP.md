@@ -66,8 +66,8 @@ The old Ronin GGUF reader, model registry and Qwen3.5 session remain useful as i
 The current work block has an **8-hour hard budget**. Order of work:
 1. Reconcile benchmark reproducibility first: investigate why the earlier standalone baseline reported 33.96 tok/s prefill while the paired A/B baseline reported about 21.05 tok/s on a runner identified as the same EPYC 9V74 family. Do not mix these measurements or claim a speed ratio across them.
 2. Keep the pinned upstream SHA, model hash, build flags, benchmark arguments, thread settings and runner environment fixed; add a baseline calibration run before each tournament batch.
-3. Run isolated hypothesis candidates from the same pristine SHA; use quick tensor/projection profiling only to triage, never to promote.
-4. Run paired/interleaved full-model A/B for candidates that survive triage, charging preparation, cache, load and cold-start costs.
+3. Run every isolated hypothesis directly against the complete model from the same pristine SHA. No tensor/projection microbenchmark is used to filter, rank or promote candidates.
+4. Run paired/interleaved full-model A/B for every hypothesis, charging preparation, cache, load and cold-start costs.
 5. Combine only individually winning candidates; re-run the full-model gate for each combination.
 6. Run correctness/sanitizer checks, publish raw artifacts and merge only a repeatable speed winner.
 
@@ -216,8 +216,8 @@ El lector GGUF, el registro de modelos y la sesión Qwen3.5 nativos siguen siend
 Este bloque de trabajo tiene un **límite estricto de 8 horas**. Orden:
 1. Resolver primero la reproducibilidad: investigar por qué el baseline standalone anterior dio 33,96 tok/s de prefill y el baseline del A/B pareado unos 21,05 tok/s en un runner identificado como la misma familia EPYC 9V74. No mezclar esas mediciones ni calcular ratios entre ellas.
 2. Fijar SHA upstream, hash del modelo, flags, argumentos de benchmark, hilos y entorno del runner; añadir una calibración upstream antes de cada lote de torneo.
-3. Ejecutar candidatos aislados desde el mismo SHA limpio; usar profiling rápido de tensores/proyecciones solo para filtrar, nunca para promocionar.
-4. Ejecutar A/B pareado/intercalado de modelo completo para los candidatos que sobrevivan, contabilizando preparación, caché, carga y arranque en frío.
+3. Ejecutar cada hipótesis aislada directamente contra el modelo completo desde el mismo SHA limpio. Ningún microbenchmark de tensores/proyecciones filtra, ordena ni promociona candidatos.
+4. Ejecutar A/B pareado/intercalado de modelo completo para cada hipótesis, contabilizando preparación, caché, carga y arranque en frío.
 5. Combinar solo candidatos que hayan ganado individualmente y repetir el gate integral para cada combinación.
 6. Ejecutar corrección/sanitizers, publicar artefactos en bruto y mergear únicamente una mejora de velocidad repetible.
 
@@ -225,7 +225,7 @@ El presupuesto no justifica saltarse puertas ni forzar un merge. Si no aparece u
 
 ### Regla innegociable: solo cambios que aumenten velocidad
 
-Solo se permite modificar el runtime mantenido de llama.cpp cuando el cambio aumenta la velocidad medida. El profiling, las pruebas, el baseline, la sincronización con upstream y la documentación pueden avanzar sin alterar el runtime. Ganar un microbenchmark no permite mergear: el A/B pareado de modelo completo debe demostrar una mejora neta incluyendo setup, empaquetado, preparación, memoria y arranque en frío. Un resultado estadísticamente inconcluso no cuenta como victoria. Solo se combinan hipótesis que hayan ganado individualmente y cada combinación debe superar el mismo gate integral.
+Solo se permite modificar el runtime mantenido de llama.cpp cuando el cambio aumenta la velocidad medida. El profiling, las pruebas, el baseline, la sincronización con upstream y la documentación pueden avanzar sin alterar el runtime. Las ganancias de microbenchmark no cuentan como evidencia de aceptación: el A/B pareado de modelo completo debe demostrar una mejora neta incluyendo setup, empaquetado, preparación, memoria y arranque en frío. Un resultado estadísticamente inconcluso no cuenta como victoria. Solo se combinan hipótesis que hayan ganado individualmente y cada combinación debe superar el mismo gate integral.
 
 **M0 — Congelar el laboratorio (en curso)**
 - Eliminar torneos y matrices automáticas disparados por push/PR.
@@ -261,8 +261,8 @@ Solo se permite modificar el runtime mantenido de llama.cpp cuando el cambio aum
 - **Salida:** cualquier candidato nuevo debe superar corrección y demostrar una mejora neta repetible del modelo completo, incluyendo setup, preparación, memoria y arranque en frío. Si no, no se integra.
 **M4 — Torneo controlado de hipótesis y combinaciones ganadoras**
 - Crear parches aislados, cada uno derivado independientemente del mismo SHA upstream; upstream limpio siempre será el control. Ninguna variante hereda los cambios de otra.
-- Torneo manual acotado de hipótesis con justificación de profiling: GEMV Q4_K preparado, reutilización de activaciones, preparación/mmap directo, caché/dispatch y planificación CPU. Los microbenchmarks solo filtran candidatos.
-- Solo las hipótesis con A/B positivo y repetible pasan al modelo completo. Los perdedores se descartan; no se arrastran a combinaciones.
+- Torneo manual acotado de hipótesis con justificación de profiling: GEMV Q4_K preparado, reutilización de activaciones, preparación/mmap directo, caché/dispatch y planificación CPU. Todas las hipótesis se prueban directamente en el modelo completo. Los microbenchmarks de tensores/proyecciones quedan excluidos del proceso de decisión: ya mostraron mejoras locales que desaparecieron en inferencia integral. Solo pueden usarse después, como diagnóstico de por qué ganó o perdió una variante.
+- Una hipótesis solo gana si mejora de forma repetible el A/B del modelo completo. Los perdedores se descartan; no se arrastran a combinaciones.
 - Combinar únicamente ganadores individuales: primero por parejas y después conjuntos mayores solo si las parejas muestran sinergia. Cada combinación debe superar de nuevo el gate integral.
 - A/B pareado/intercalado en el mismo runner, alternando orden y con al menos cinco repeticiones tras calentamiento. Un experimento controlado activo cada vez; sin bucles automáticos ni fan-out descontrolado.
 - Repetir en al menos tres runners antes de afirmar una victoria CPU general; si no, limitar la afirmación a la CPU/ISA medida.
