@@ -50,6 +50,19 @@ jobs:
           free -h | tee artifacts/memory.txt
           c++ --version | head -n1 | tee artifacts/compiler.txt
 
+      - name: Checkout pinned upstream and create trees
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git .runtime/upstream
+          git -C .runtime/upstream checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C .runtime/upstream rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          git -C .runtime/upstream worktree add --detach "$GITHUB_WORKSPACE/.runtime/baseline" "$UPSTREAM_COMMIT"
+          git -C .runtime/upstream worktree add --detach "$GITHUB_WORKSPACE/.runtime/candidate" "$UPSTREAM_COMMIT"
+          git -C .runtime/candidate apply "$GITHUB_WORKSPACE/patches/qwen3next-interleaved-gdn-bcast.patch"
+          git -C .runtime/candidate diff --check
+          git -C .runtime/candidate diff --stat | tee artifacts/candidate-diff-stat.txt
+          git -C .runtime/candidate diff | tee artifacts/candidate.patch
+
       - name: Restore immutable model
         id: model-cache
         uses: actions/cache/restore@v4
@@ -73,19 +86,6 @@ jobs:
         with:
           path: models/${{ env.MODEL_FILE }}
           key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
-
-      - name: Checkout pinned upstream and create trees
-        run: |
-          set -euo pipefail
-          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git .runtime/upstream
-          git -C .runtime/upstream checkout --detach "$UPSTREAM_COMMIT"
-          test "$(git -C .runtime/upstream rev-parse HEAD)" = "$UPSTREAM_COMMIT"
-          git -C .runtime/upstream worktree add --detach "$GITHUB_WORKSPACE/.runtime/baseline" "$UPSTREAM_COMMIT"
-          git -C .runtime/upstream worktree add --detach "$GITHUB_WORKSPACE/.runtime/candidate" "$UPSTREAM_COMMIT"
-          git -C .runtime/candidate apply "$GITHUB_WORKSPACE/patches/qwen3next-interleaved-gdn-bcast.patch"
-          git -C .runtime/candidate diff --check
-          git -C .runtime/candidate diff --stat | tee artifacts/candidate-diff-stat.txt
-          git -C .runtime/candidate diff | tee artifacts/candidate.patch
 
       - name: Build pristine baseline
         run: |
