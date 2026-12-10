@@ -31,6 +31,8 @@ jobs:
     steps:
       - name: Checkout Ronin harness
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Install build dependencies
         run: |
@@ -122,6 +124,7 @@ jobs:
           import json, math
           from pathlib import Path
           root=Path("artifacts")
+          root.mkdir(parents=True, exist_ok=True)
           rows=[]
           for pair in (1,2,3):
               bp=root/f"pair-{pair}-baseline"
@@ -138,7 +141,8 @@ jobs:
               br,cr=responses(bp),responses(cp)
               parity=bool(br is not None and cr is not None and br.keys()==cr.keys()
                           and all(br[k]==cr[k] for k in br))
-              ok=bool(b and c and b.get("successful_prompts")==50 and c.get("successful_prompts")==50
+              ok=bool(b and c and b.get("prompt_count")==50 and c.get("prompt_count")==50
+                      and b.get("successful_prompts")==50 and c.get("successful_prompts")==50
                       and b.get("failed_prompts")==0 and c.get("failed_prompts")==0)
               bd=b.get("median_decode_tokens_per_second") if b else None
               cd=c.get("median_decode_tokens_per_second") if c else None
