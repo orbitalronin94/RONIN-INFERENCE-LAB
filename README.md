@@ -46,6 +46,8 @@ We are not trying to maintain a second general-purpose runtime. The engineering 
 
 - [Upstream-first architecture](docs/ARCHITECTURE.md)
 - [Roadmap 3.0 — upstream-first](docs/ROADMAP.md)
+
+- [Redundancy hunt — reusable work and multi-row Q4_K hypothesis](docs/REDUNDANCY_HUNT_2026-12-10.md)
 - [Upstream base strategy](docs/UPSTREAM_BASE_STRATEGY.md)
 - [Q4_K upstream kernel integration audit](docs/UPSTREAM_KERNEL_AUDIT_2026-12-09.md)
 - [Native Qwen3.5 tournament defeat and profile](docs/QWEN35_NATIVE_DECODE_TOURNAMENT_2026-12-09.md)
