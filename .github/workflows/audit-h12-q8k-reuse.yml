@@ -78,7 +78,7 @@ jobs:
               (src1->type == GGML_TYPE_F32 || src1->type == GGML_TYPE_BF16)) {
               fprintf(stderr,
                   "RONIN_Q8K_AUDIT dst=%s src=%s src_tensor=%p src_data=%p "
-                  "src_type=%d ne=%lld,%lld,%lld,%lld\\n",
+                  "src_type=%d ne=%lld,%lld,%lld,%lld\n",
                   dst->name, src1->name, (const void *)src1, src1->data,
                   (int)src1->type,
                   (long long)src1->ne[0], (long long)src1->ne[1],
@@ -148,8 +148,8 @@ jobs:
           log = root / "fullmodel-audit" / "llama-server.log"
           pattern = re.compile(
               r"RONIN_Q8K_AUDIT dst=(.*?) src=(.*?) src_tensor=(0x[0-9a-fA-F]+) "
-              r"src_data=(0x[0-9a-fA-F]+) src_type=(\\d+) "
-              r"ne=(\\d+),(\\d+),(\\d+),(\\d+)"
+              r"src_data=(0x[0-9a-fA-F]+) src_type=(\d+) "
+              r"ne=(\d+),(\d+),(\d+),(\d+)"
           )
           events = []
           if log.exists():
@@ -202,7 +202,7 @@ jobs:
                   "Any optimization must preserve graph lifetime, thread ownership, strides, and numerical parity."
               ]
           }
-          (root / "h12-q8k-audit.json").write_text(json.dumps(summary, indent=2) + "\\n")
+          (root / "h12-q8k-audit.json").write_text(json.dumps(summary, indent=2) + "\n")
           print(json.dumps(summary, indent=2))
           if not log.exists():
               raise SystemExit("server log missing; audit did not run")
