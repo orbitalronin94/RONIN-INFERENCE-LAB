@@ -34,7 +34,7 @@ jobs:
       - name: Checkout exact Ronin harness revision
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.ref_name }}
 
       - name: Record runner and compiler fingerprint
         id: host
