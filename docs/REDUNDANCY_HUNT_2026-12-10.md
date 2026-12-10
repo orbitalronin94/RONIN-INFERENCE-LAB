@@ -151,6 +151,6 @@ Pinned sources:
 - [GDN API's broadcast TODO and shape contract](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/include/ggml.h#L2466-L2490)
 - [CPU GDN tiled-head indexing](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/ops.cpp#L11378-L11395)
 - [REPEAT creates an output tensor](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml.c#L2599-L2620)
-- [CPU REPEAT implementation](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/ops.cpp#L1100-L1180)
+- [CPU REPEAT implementation](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/ops.cpp#L1728-L1835)
 
 This is lower priority than R2: the tensors may be small in decode, but it is a direct pair of avoidable copies and a clear CPU-specific kernel opportunity.
