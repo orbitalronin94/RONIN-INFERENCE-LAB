@@ -1,0 +1,197 @@
+name: Upstream full-model baseline calibration
+
+on:
+  workflow_dispatch:
+    inputs:
+      repetitions:
+        description: Independent full 50-prompt model runs
+        required: true
+        default: "5"
+        type: choice
+        options: ["5"]
+      holdout_items:
+        description: Must remain the complete 50-prompt holdout
+        required: true
+        default: "50"
+        type: choice
+        options: ["50"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-fullmodel-baseline-calibration
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+
+jobs:
+  baseline-calibration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Download exact benchmark harness snapshot
+        env:
+          SOURCE_REF: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ronin-source"
+          curl --fail --location --retry 4 "https://codeload.github.com/$GITHUB_REPOSITORY/tar.gz/$SOURCE_REF" -o "$RUNNER_TEMP/ronin-source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/ronin-source.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/ronin-source"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git python3
+
+      - name: Record runner and toolchain
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          lscpu | tee artifacts/lscpu.txt
+          free -h | tee artifacts/memory.txt
+          c++ --version | head -n1 | tee artifacts/compiler-version.txt
+          cmake --version | head -n1 | tee artifacts/cmake-version.txt
+          grep -m1 -E '^flags[[:space:]]*:' /proc/cpuinfo | tee artifacts/cpu-flags.txt
+          printf 'upstream_commit=%s\nmodel_sha256=%s\n' "$UPSTREAM_COMMIT" "$MODEL_SHA256" | tee artifacts/pins.txt
+
+      - name: Restore pinned model cache
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify pinned model
+        run: |
+          set -euo pipefail
+          mkdir -p models
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+              -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+          stat --printf='model_bytes=%s\n' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+
+      - name: Save verified model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Fetch and verify pristine upstream
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-upstream"
+          git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/llama-upstream" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+
+      - name: Build pristine upstream llama-server
+        run: |
+          set -euo pipefail
+          cmake -S "$RUNNER_TEMP/llama-upstream" -B "$RUNNER_TEMP/llama-upstream/build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
+          cmake --build "$RUNNER_TEMP/llama-upstream/build" --config Release --target llama-server -j4
+          test -x "$RUNNER_TEMP/llama-upstream/build/bin/llama-server"
+
+      - name: Run five independent full-model holdouts (no microbenchmarks)
+        env:
+          REPETITIONS: ${{ github.event.inputs.repetitions || '5' }}
+          HOLDOUT_ITEMS: ${{ github.event.inputs.holdout_items || '50' }}
+        run: |
+          set -euo pipefail
+          server="$RUNNER_TEMP/llama-upstream/build/bin/llama-server"
+          for repetition in $(seq 1 "$REPETITIONS"); do
+            echo "::group::Full-model baseline repetition $repetition/$REPETITIONS"
+            python3 "$RUNNER_TEMP/ronin-source/scripts/run_llm_server_benchmark.py" \
+              --model "models/$MODEL_FILE" \
+              --llama-server "$server" \
+              --skip-llama-bench \
+              --holdout "$RUNNER_TEMP/ronin-source/benchmarks/text-holdout-50.jsonl" \
+              --threads 4 --max-items "$HOLDOUT_ITEMS" --max-new-tokens 256 \
+              --context-size 2048 --output "artifacts/repetition-$repetition"
+            echo "::endgroup::"
+          done
+
+      - name: Aggregate full-model baseline distribution
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, statistics
+          from pathlib import Path
+          root = Path("artifacts")
+          keys = (
+              "median_ttft_seconds", "p90_ttft_seconds",
+              "median_wall_seconds", "p90_wall_seconds",
+              "median_prefill_tokens_per_second", "p90_prefill_tokens_per_second",
+              "median_decode_tokens_per_second", "p90_decode_tokens_per_second",
+              "peak_child_rss_mb", "server_startup_seconds",
+          )
+          runs = []
+          for i in range(1, 6):
+              path = root / f"repetition-{i}" / "summary.json"
+              if path.exists():
+                  item = json.loads(path.read_text())
+                  runs.append({"repetition": i, **item})
+          aggregate = {
+              "gate": "full_model_only",
+              "upstream_commit": "756aea708a097e27c1aa437c4f1a2059c592ab8a",
+              "model_sha256": "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14",
+              "expected_repetitions": 5,
+              "completed_repetitions": len(runs),
+              "runs": runs,
+              "distribution": {},
+          }
+          for key in keys:
+              vals = [r.get(key) for r in runs if isinstance(r.get(key), (int, float))]
+              aggregate["distribution"][key] = {
+                  "values": vals,
+                  "median": statistics.median(vals) if vals else None,
+                  "min": min(vals) if vals else None,
+                  "max": max(vals) if vals else None,
+              }
+          (root / "baseline-calibration.json").write_text(json.dumps(aggregate, indent=2) + "\n")
+          lines = [
+              "# Pristine upstream full-model baseline calibration",
+              "",
+              f"Completed repetitions: {len(runs)}/5",
+              "",
+              "| Metric | Median across runs | Min | Max |",
+              "|---|---:|---:|---:|",
+          ]
+          for key, label in (
+              ("median_wall_seconds", "Per-prompt median wall (s)"),
+              ("median_ttft_seconds", "Per-prompt median TTFT (s)"),
+              ("median_prefill_tokens_per_second", "Per-prompt median prefill (tok/s)"),
+              ("median_decode_tokens_per_second", "Per-prompt median decode (tok/s)"),
+              ("peak_child_rss_mb", "Peak child RSS (MB)"),
+              ("server_startup_seconds", "Server startup (s)"),
+          ):
+              d = aggregate["distribution"][key]
+              fmt = lambda x: "—" if x is None else f"{x:.3f}"
+              lines.append(f"| {label} | {fmt(d['median'])} | {fmt(d['min'])} | {fmt(d['max'])} |")
+          lines += ["", "No llama-bench, tensor benchmark or projection microbenchmark was executed."]
+          (root / "baseline-calibration.md").write_text("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          PY
+          cat artifacts/baseline-calibration.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload calibration evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-fullmodel-baseline-calibration-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
