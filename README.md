@@ -20,7 +20,7 @@ We are not trying to maintain a second general-purpose runtime. The engineering 
 - Model pin: `ggml-org/Qwen3.5-4B-GGUF`, revision `8d43d97`, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
 - The pinned upstream branch import is prepared as a manual workflow; it has **not** yet been run. Ronin uses SHA-256 Git object IDs, so the import rewrites upstream's SHA-1 history while preserving its commit graph and source tree.
 - First full-model build-profile candidate: `-fomit-frame-pointer` (T05), with a **single paired 50-prompt run** showing +7.79% median decode, +2.65% median prefill and −6.23% median wall time versus pristine upstream; exact output parity, 50/50 successful prompts and no failures. This is promising but provisional until independent repeats. See [T05 evidence](docs/T05_FRAME_POINTER_OMISSION_2026-12-10.md).
-- The default Release build profile now includes `-fomit-frame-pointer`; the flag is a compiler/build setting, not a source-level runtime patch. Keep the pristine benchmark comparison available and repeat T05 before making a general CPU performance claim.
+- The Release build profile in the paired upstream benchmark workflow now includes `-fomit-frame-pointer`; the flag is a compiler/build setting, not a source-level runtime patch. Keep the pristine benchmark comparison available and repeat T05 before making a general CPU performance claim.
 
 ### Evidence we keep—without overclaiming
 
