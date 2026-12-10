@@ -1,0 +1,176 @@
+name: T05 — three independent full-model A/B repeats
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/verify-t05-repeats.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-t05-repeat-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+  MAX_NEW_TOKENS: "192"
+
+jobs:
+  repeat-t05:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Checkout Ronin harness
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake git python3
+
+      - name: Record runner and compiler
+        run: |
+          mkdir -p artifacts models
+          lscpu | tee artifacts/lscpu.txt
+          free -h | tee artifacts/memory.txt
+          c++ --version | head -n1 | tee artifacts/compiler.txt
+
+      - name: Fetch pinned upstream
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git upstream
+          git -C upstream checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C upstream rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+
+      - name: Restore model cache
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify model
+        run: |
+          set -euo pipefail
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+              -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+
+      - name: Save model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Build pristine upstream and T05 candidate
+        run: |
+          set -euo pipefail
+          cmake -S upstream -B build-baseline \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
+          cmake --build build-baseline --config Release --target llama-server -j4
+
+          cmake -S upstream -B build-t05 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
+            -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
+          cmake --build build-t05 --config Release --target llama-server -j4
+          build-baseline/bin/llama-server --version 2>&1 | tee artifacts/baseline-version.txt
+          build-t05/bin/llama-server --version 2>&1 | tee artifacts/t05-version.txt
+
+      - name: Run three paired full-model holdouts with alternating order
+        run: |
+          set -euo pipefail
+          for pair in 1 2 3; do
+            if (( pair % 2 == 1 )); then order="baseline t05"; else order="t05 baseline"; fi
+            for variant in $order; do
+              if [[ "$variant" == baseline ]]; then bin="build-baseline/bin/llama-server"; else bin="build-t05/bin/llama-server"; fi
+              echo "===== pair=$pair variant=$variant ====="
+              python3 scripts/run_llm_server_benchmark.py \
+                --model "models/$MODEL_FILE" \
+                --llama-server "$bin" \
+                --skip-llama-bench \
+                --holdout benchmarks/text-holdout-50.jsonl \
+                --threads 4 --threads-batch 1 --max-items 0 \
+                --warmup-items 3 --max-new-tokens "$MAX_NEW_TOKENS" \
+                --context-size 2048 --startup-timeout 900 --request-timeout 1200 \
+                --output "artifacts/pair-${pair}-${variant}"
+            done
+          done
+
+      - name: Compare each pair, exact outputs and aggregate gate
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, math
+          from pathlib import Path
+          root=Path("artifacts")
+          rows=[]
+          for pair in (1,2,3):
+              bp=root/f"pair-{pair}-baseline"
+              cp=root/f"pair-{pair}-t05"
+              def load(p):
+                  f=p/"summary.json"
+                  return json.loads(f.read_text()) if f.exists() else None
+              b,c=load(bp),load(cp)
+              def responses(p):
+                  f=p/"responses.jsonl"
+                  if not f.exists(): return None
+                  return {x["id"]:x.get("response_text","").strip()
+                          for x in (json.loads(s) for s in f.read_text().splitlines() if s.strip())}
+              br,cr=responses(bp),responses(cp)
+              parity=bool(br is not None and cr is not None and br.keys()==cr.keys()
+                          and all(br[k]==cr[k] for k in br))
+              ok=bool(b and c and b.get("successful_prompts")==50 and c.get("successful_prompts")==50
+                      and b.get("failed_prompts")==0 and c.get("failed_prompts")==0)
+              bd=b.get("median_decode_tokens_per_second") if b else None
+              cd=c.get("median_decode_tokens_per_second") if c else None
+              bpref=b.get("median_prefill_tokens_per_second") if b else None
+              cpref=c.get("median_prefill_tokens_per_second") if c else None
+              bw=b.get("median_wall_seconds") if b else None
+              cw=c.get("median_wall_seconds") if c else None
+              ratio=cd/bd if bd and cd else None
+              rows.append({"pair":pair,"baseline_decode":bd,"t05_decode":cd,
+                           "decode_gain_pct":(ratio-1)*100 if ratio else None,
+                           "baseline_prefill":bpref,"t05_prefill":cpref,
+                           "baseline_wall":bw,"t05_wall":cw,
+                           "wall_change_pct":(cw/bw-1)*100 if bw and cw else None,
+                           "exact_output_parity":parity,"all_50_successful":ok,
+                           "pair_pass":bool(parity and ok and ratio and ratio>1.0)})
+          valid=[x for x in rows if x["decode_gain_pct"] is not None]
+          geo=math.prod(1+x["decode_gain_pct"]/100 for x in valid)**(1/len(valid))-1 if valid else None
+          report={"hypothesis":"T05 -fomit-frame-pointer","pairs":rows,
+                  "geometric_mean_decode_gain_pct":geo*100 if geo is not None else None,
+                  "all_three_pairs_positive_and_exact":len(rows)==3 and all(x["pair_pass"] for x in rows)}
+          (root/"t05-repeat-report.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          if not report["all_three_pairs_positive_and_exact"]:
+              raise SystemExit("T05 repeat gate not passed: inspect per-pair results.")
+          PY
+          cat artifacts/t05-repeat-report.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload raw repeat evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: t05-three-paired-repeats-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
