@@ -243,6 +243,7 @@ def main():
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--context-size", type=int, default=2048)
     parser.add_argument("--max-items", type=int, default=0, help="0 runs the complete holdout")
+    parser.add_argument("--warmup-items", type=int, default=0, help="Run the first N holdout prompts after model load, then measure the complete selected holdout")
     parser.add_argument("--max-new-tokens", type=int, default=128)
     parser.add_argument("--bench-prompt-tokens", type=int, default=512)
     parser.add_argument("--bench-generation-tokens", type=int, default=128)
@@ -269,6 +270,8 @@ def main():
     ]
     if args.max_items < 0:
         raise SystemExit("--max-items must be >= 0")
+    if args.warmup_items < 0 or args.warmup_items > len(rows):
+        raise SystemExit("--warmup-items must be between 0 and the holdout size")
     if args.max_items == 0:
         selected = rows
     else:
@@ -300,6 +303,7 @@ def main():
         "model_bytes": model.stat().st_size,
         "model_sha256": sha256(model),
         "items": [row["id"] for row in selected],
+        "warmup_items_requested": args.warmup_items,
         "max_new_tokens": args.max_new_tokens,
         "context_size": args.context_size,
         "llama_bench_config": None if args.skip_llama_bench else {
@@ -346,6 +350,32 @@ def main():
         try:
             startup_seconds = wait_ready(process, base_url, args.startup_timeout, server_log)
             manifest["server_startup_seconds"] = round(startup_seconds, 3)
+            warmup_started = time.perf_counter()
+            warmup_records = []
+            for warmup_row in rows[:args.warmup_items]:
+                warmup_messages = [
+                    {
+                        "role": "system",
+                        "content": (
+                            "Responde en español con la solución final directamente. "
+                            "No incluyas razonamiento interno ni pasos privados. "
+                            "Ofrece solo una justificación breve y verificable. No inventes datos."
+                        ),
+                    },
+                    {"role": "user", "content": warmup_row["prompt"]},
+                ]
+                warmup_result = stream_chat(
+                    base_url, warmup_messages, args.max_new_tokens, 424242, args.request_timeout
+                )
+                if not warmup_result["text"]:
+                    raise RuntimeError(f"warmup prompt {warmup_row['id']} returned empty content")
+                warmup_records.append({
+                    "id": warmup_row["id"],
+                    "wall_seconds": warmup_result["wall_seconds"],
+                })
+            manifest["warmup_seconds"] = round(time.perf_counter() - warmup_started, 3)
+            manifest["warmup_items_completed"] = len(warmup_records)
+            manifest["warmup_records"] = warmup_records
             for row in selected:
                 messages = [
                     {
