@@ -1,0 +1,220 @@
+name: H12 — audit repeated Q8_K activation quantization
+
+on:
+  push:
+    branches: [audit/h12-q8k-activation-reuse]
+    paths:
+      - .github/workflows/audit-h12-q8k-reuse.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-h12-audit
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Download Ronin benchmark harness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p harness artifacts models
+          curl --fail --location --retry 4 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" \
+            -o /tmp/ronin-harness.tar.gz
+          tar -xzf /tmp/ronin-harness.tar.gz --strip-components=1 -C harness
+          cp -a harness/. .
+          test -f scripts/run_llm_server_benchmark.py
+          test -f benchmarks/text-holdout-50.jsonl
+
+      - name: Install build dependencies and record runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake git python3
+          lscpu | tee artifacts/lscpu.txt
+          free -h | tee artifacts/memory.txt
+          c++ --version | head -n1 | tee artifacts/compiler.txt
+
+      - name: Fetch pinned upstream
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git upstream
+          git -C upstream checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C upstream rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+
+      - name: Instrument Q8_K conversion sites (audit only)
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("upstream/ggml/src/ggml-cpu/ggml-cpu.c")
+          if not p.exists():
+              raise SystemExit(f"expected CPU source not found: {p}")
+          s = p.read_text()
+          start = s.find("void ggml_compute_forward_mul_mat(")
+          if start < 0:
+              raise SystemExit("ggml_compute_forward_mul_mat not found")
+          needle = "    if (src1->type != vec_dot_type) {"
+          pos = s.find(needle, start)
+          if pos < 0:
+              raise SystemExit("mul_mat conversion block anchor not found")
+          audit = """    if (ith == 0 && vec_dot_type == GGML_TYPE_Q8_K &&
+              (src1->type == GGML_TYPE_F32 || src1->type == GGML_TYPE_BF16)) {
+              fprintf(stderr,
+                  "RONIN_Q8K_AUDIT dst=%s src=%s src_tensor=%p src_data=%p "
+                  "src_type=%d ne=%lld,%lld,%lld,%lld\\n",
+                  dst->name, src1->name, (const void *)src1, src1->data,
+                  (int)src1->type,
+                  (long long)src1->ne[0], (long long)src1->ne[1],
+                  (long long)src1->ne[2], (long long)src1->ne[3]);
+          }
+
+          """
+          s = s[:pos] + audit + s[pos:]
+          p.write_text(s)
+          print(f"Inserted diagnostic at byte {pos} in {p}")
+          PY
+
+      - name: Build instrumented llama-server
+        run: |
+          set -euo pipefail
+          cmake -S upstream -B build-audit \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
+          cmake --build build-audit --config Release --target llama-server -j4
+          build-audit/bin/llama-server --version 2>&1 | tee artifacts/server-version.txt
+
+      - name: Restore model cache
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify model
+        run: |
+          set -euo pipefail
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+              -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+
+      - name: Save model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Run complete-model holdout with Q8_K audit
+        run: |
+          set -euo pipefail
+          python3 scripts/run_llm_server_benchmark.py \
+            --model "models/$MODEL_FILE" \
+            --llama-server build-audit/bin/llama-server \
+            --skip-llama-bench \
+            --holdout benchmarks/text-holdout-50.jsonl \
+            --threads 4 --threads-batch 1 --max-items 0 \
+            --warmup-items 3 --max-new-tokens 64 \
+            --context-size 2048 --startup-timeout 900 --request-timeout 1200 \
+            --output artifacts/fullmodel-audit
+
+      - name: Aggregate repeated-source Q8_K opportunities
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, re
+          from pathlib import Path
+          root = Path("artifacts")
+          log = root / "fullmodel-audit" / "llama-server.log"
+          pattern = re.compile(
+              r"RONIN_Q8K_AUDIT dst=(.*?) src=(.*?) src_tensor=(0x[0-9a-fA-F]+) "
+              r"src_data=(0x[0-9a-fA-F]+) src_type=(\\d+) "
+              r"ne=(\\d+),(\\d+),(\\d+),(\\d+)"
+          )
+          events = []
+          if log.exists():
+              for line in log.read_text(errors="replace").splitlines():
+                  m = pattern.search(line)
+                  if m:
+                      dst, src, tensor, data, typ, *dims = m.groups()
+                      dims = [int(x) for x in dims]
+                      events.append({
+                          "dst": dst, "src": src, "src_tensor": tensor,
+                          "src_data": data, "src_type": int(typ), "ne": dims,
+                          "activation_bytes_f32": 4 * dims[0] * dims[1] * dims[2] * dims[3],
+                      })
+          # Events are emitted once per matmul by worker 0. Consecutive runs
+          # with the same tensor object identify sibling consumers in one graph.
+          clusters, current = [], []
+          for event in events:
+              if current and event["src_tensor"] != current[-1]["src_tensor"]:
+                  clusters.append(current)
+                  current = []
+              current.append(event)
+          if current:
+              clusters.append(current)
+          repeated = [
+              c for c in clusters
+              if len(c) > 1 and len({x["dst"] for x in c}) > 1
+          ]
+          summary = {
+              "audit": "Q8_K activation quantization source-reuse audit",
+              "upstream_commit": "756aea708a097e27c1aa437c4f1a2059c592ab8a",
+              "model": "Qwen3.5-4B-Q4_K_M",
+              "events": len(events),
+              "consecutive_same_tensor_clusters": len(repeated),
+              "candidate_repeated_quantizations": sum(len(c)-1 for c in repeated),
+              "candidate_repeated_activation_bytes_per_graph_occurrence":
+                  sum((len(c)-1) * c[0]["activation_bytes_f32"] for c in repeated),
+              "examples": [
+                  {
+                      "src": c[0]["src"], "src_tensor": c[0]["src_tensor"],
+                      "src_data": c[0]["src_data"], "shape": c[0]["ne"],
+                      "destinations": [x["dst"] for x in c],
+                      "repeated_quantizations": len(c)-1,
+                      "activation_bytes_requantized": (len(c)-1) * c[0]["activation_bytes_f32"],
+                  }
+                  for c in repeated[:100]
+              ],
+              "limitations": [
+                  "Diagnostic instrumentation changes timing; this run is not a performance benchmark.",
+                  "Consecutive identical source-tensor consumers are candidates, not proof that a cache is safe.",
+                  "Any optimization must preserve graph lifetime, thread ownership, strides, and numerical parity."
+              ]
+          }
+          (root / "h12-q8k-audit.json").write_text(json.dumps(summary, indent=2) + "\\n")
+          print(json.dumps(summary, indent=2))
+          if not log.exists():
+              raise SystemExit("server log missing; audit did not run")
+          if len(events) == 0:
+              raise SystemExit("no Q8_K conversion events captured; inspect server log and source anchor")
+          PY
+
+      - name: Upload audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h12-q8k-activation-audit-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
