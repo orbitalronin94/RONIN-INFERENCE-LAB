@@ -1,0 +1,192 @@
+name: Ronin Quick Duel — 4 prompts, frozen model
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-quick-duel
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+
+jobs:
+  quick-duel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - name: Checkout exact Ronin harness revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Record runner and compiler fingerprint
+        id: host
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          lscpu | tee artifacts/lscpu.txt
+          free -h | tee artifacts/memory.txt
+          echo "cpu=$(lscpu | awk -F: '/Model name:/ {gsub(/^[ \\t]+/, "", $2); print $2; exit}')" >> "$GITHUB_OUTPUT"
+          echo "compiler=$(c++ -dumpfullversion -dumpversion)" >> "$GITHUB_OUTPUT"
+          echo "cmake=$(cmake --version | head -n1 | tr ' ' '-')" >> "$GITHUB_OUTPUT"
+          grep -m1 -E '^flags[[:space:]]*:' /proc/cpuinfo > artifacts/cpu-flags.txt
+
+      - name: Restore frozen Qwen3.5 GGUF
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download once on cache miss and verify immutable bytes
+        run: |
+          set -euo pipefail
+          mkdir -p models
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 4 --retry-delay 2 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+              -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+          stat --printf='model_bytes=%s\\n' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+
+      - name: Save verified model for subsequent iterations
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Restore frozen upstream and V8 build trees
+        id: build-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .runtime/llama-baseline
+            .runtime/llama-v8
+          key: ${{ runner.os }}-ronin-quick-v1-${{ env.UPSTREAM_COMMIT }}-${{ hashFiles('scripts/patch_upstream_q4k_v8_scale_cache.py') }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}
+
+      - name: Build only on cache miss
+        if: steps.build-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p .runtime
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git .runtime/upstream-source
+          git -C .runtime/upstream-source checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C .runtime/upstream-source rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          git -C .runtime/upstream-source worktree add --detach "$GITHUB_WORKSPACE/.runtime/llama-baseline" "$UPSTREAM_COMMIT"
+          git -C .runtime/upstream-source worktree add --detach "$GITHUB_WORKSPACE/.runtime/llama-v8" "$UPSTREAM_COMMIT"
+          python3 scripts/patch_upstream_q4k_v8_scale_cache.py .runtime/llama-v8
+          git -C .runtime/llama-v8 diff --check
+          git -C .runtime/llama-v8 diff > artifacts/v8.patch
+          for variant in baseline v8; do
+            cmake -S ".runtime/llama-$variant" -B ".runtime/llama-$variant/build" \
+              -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+              -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
+              -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
+            cmake --build ".runtime/llama-$variant/build" --config Release \
+              --target llama-server -j4
+            test -x ".runtime/llama-$variant/build/bin/llama-server"
+          done
+
+      - name: Save frozen builds for the next iteration
+        if: steps.build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .runtime/llama-baseline
+            .runtime/llama-v8
+          key: ${{ runner.os }}-ronin-quick-v1-${{ env.UPSTREAM_COMMIT }}-${{ hashFiles('scripts/patch_upstream_q4k_v8_scale_cache.py') }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}
+
+      - name: Validate frozen binaries and run tiny paired full-model A/B
+        env:
+          RONIN_MODEL_REPO: ${{ env.MODEL_REPO }}
+          RONIN_MODEL_REVISION: ${{ env.MODEL_REVISION }}
+          RONIN_MODEL_QUANT: Q4_K_M
+          RONIN_MODEL_LICENSE: apache-2.0
+        run: |
+          set -euo pipefail
+          for variant in baseline v8; do
+            bin=".runtime/llama-$variant/build/bin/llama-server"
+            test -x "$bin"
+            "$bin" --version 2>&1 | tee "artifacts/$variant-version.txt"
+            echo "=== $variant ==="
+            RONIN_ENGINE_ID="$variant" RONIN_ENGINE_COMMIT="$UPSTREAM_COMMIT" \
+              python3 scripts/run_llm_server_benchmark.py \
+                --model "models/$MODEL_FILE" \
+                --llama-server "$bin" --skip-llama-bench \
+                --holdout benchmarks/text-holdout-50.jsonl \
+                --threads 4 --max-items 4 --warmup-items 1 \
+                --max-new-tokens 64 --context-size 2048 \
+                --startup-timeout 600 --request-timeout 300 \
+                --output "artifacts/$variant"
+          done
+
+      - name: Calculate paired speed ratios and short-gate result
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, statistics
+          from pathlib import Path
+          root = Path("artifacts")
+          bpath, cpath = root/"baseline/summary.json", root/"v8/summary.json"
+          lines = ["# Ronin Quick Duel", ""]
+          if not bpath.exists() or not cpath.exists():
+              lines += ["**Status: incomplete** — one or both model runs did not produce summary.json."]
+              (root/"quick-duel.md").write_text("\\n".join(lines)+"\\n")
+              print("\\n".join(lines))
+              raise SystemExit(0)
+          b, c = json.loads(bpath.read_text()), json.loads(cpath.read_text())
+          metrics = {
+              "decode": ("median_decode_tokens_per_second", True),
+              "prefill": ("median_prefill_tokens_per_second", True),
+              "TTFT": ("median_ttft_seconds", False),
+              "wall": ("median_wall_seconds", False),
+          }
+          ratios = {}
+          lines += ["| Metric | Baseline | V8 | Ratio |", "|---|---:|---:|---:|"]
+          for label, (key, higher) in metrics.items():
+              x, y = b.get(key), c.get(key)
+              ratio = (y/x if higher else x/y) if isinstance(x,(int,float)) and isinstance(y,(int,float)) and x and y else None
+              ratios[label] = ratio
+              fmt = lambda v: "n/a" if v is None else f"{v:.4f}"
+              lines.append(f"| {label} | {fmt(x)} | {fmt(y)} | {fmt(ratio)+'x' if ratio is not None else 'n/a'} |")
+          def responses(path):
+              return {r["id"]:r.get("response_text","").strip() for r in
+                      (json.loads(s) for s in path.read_text().splitlines() if s.strip())}
+          bp, cp = root/"baseline/responses.jsonl", root/"v8/responses.jsonl"
+          same = False
+          if bp.exists() and cp.exists():
+              br, cr = responses(bp), responses(cp)
+              same = bool(br) and br.keys() == cr.keys() and all(br[k] == cr[k] for k in br)
+          decode = ratios["decode"]
+          prefill = ratios["prefill"]
+          passed = decode is not None and decode >= 1.20 and prefill is not None and prefill >= 0.98 and same
+          lines += ["", f"- Identical deterministic outputs: **{same}**",
+                    f"- 1.20x short-screen passed: **{passed}**",
+                    "- This 4-prompt screen is a filter, not merge evidence. Any apparent win must be repeated with 50 prompts, five interleaved pairs and independent runners.",
+                    "- Model SHA-256 and exact upstream revision are pinned; model and build caches are keyed to immutable inputs."]
+          (root/"quick-duel.md").write_text("\\n".join(lines)+"\\n")
+          (root/"quick-duel.json").write_text(json.dumps({"baseline":b,"candidate":c,"ratios":ratios,"outputs_identical":same,"short_gate_passed":passed},indent=2)+"\\n")
+          print("\\n".join(lines))
+          PY
+          cat artifacts/quick-duel.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload compact evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-quick-duel-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
