@@ -1,31 +1,31 @@
 #!/usr/bin/env python3
-"""Apply the V8 Q4_K scale-cache path, then add a conservative AVX2 software-prefetch experiment.
+"""Patch only the pinned upstream AVX2 Q4_K dot loop with a prefetch experiment.
 
-Hypothesis H1: prefetching the next Q4_K weight block and Q8_K activation block
-while the current block is being accumulated may hide a portion of L1/L2 miss
-latency. This is intentionally opt-in and keeps the upstream fallback intact.
+No V8 sidecar, model-loader change, cache allocation or alternate dispatch is
+included: the candidate differs from pristine upstream only by two prefetch
+hints per Q4_K block iteration.
 """
 from pathlib import Path
-import subprocess
 import sys
 
 root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
-base = Path(__file__).with_name("patch_upstream_q4k_v8_scale_cache.py")
-subprocess.run([sys.executable, str(base), str(root)], check=True)
-
 path = root / "ggml/src/ggml-cpu/arch/x86/quants.c"
 source = path.read_text()
-needle = """    for (int i = 0; i < nb; ++i) {
-        const uint8_t * sm = scale_cache + (size_t) i * 16;"""
-replacement = """    for (int i = 0; i < nb; ++i) {
-        // H1: issue next-block hints early; no out-of-range prefetch on the tail.
+needle = """   for (int i = 0; i < nb; ++i) {
+
+        const float d = y[i].d * GGML_CPU_FP16_TO_FP32(x[i].d);"""
+replacement = """   for (int i = 0; i < nb; ++i) {
+
+        // H1: prefetch the next packed weight and activation blocks.
+        // The guard avoids forming a one-past-end block address on the tail.
         if (i + 1 < nb) {
             _mm_prefetch((const char *) &x[i + 1], _MM_HINT_T0);
             _mm_prefetch((const char *) &y[i + 1], _MM_HINT_T0);
         }
-        const uint8_t * sm = scale_cache + (size_t) i * 16;"""
-if "H1: issue next-block hints early" not in source:
+
+        const float d = y[i].d * GGML_CPU_FP16_TO_FP32(x[i].d);"""
+if "H1: prefetch the next packed weight" not in source:
     if needle not in source:
-        raise SystemExit("H1 insertion marker missing in V8 Q4_K kernel")
+        raise SystemExit("H1 marker missing in upstream AVX2 Q4_K dot loop")
     path.write_text(source.replace(needle, replacement, 1))
-print("V9 H1 software-prefetch experiment applied")
+print("V9 H1 upstream-only Q4_K prefetch patch applied")
