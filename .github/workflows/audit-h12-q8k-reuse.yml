@@ -218,3 +218,5 @@ jobs:
           path: artifacts/
           if-no-files-found: warn
           retention-days: 30
+
+# Trigger a clean run with the corrected Python regex parser.
