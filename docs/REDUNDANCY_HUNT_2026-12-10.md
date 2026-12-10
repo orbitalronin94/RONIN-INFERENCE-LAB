@@ -97,15 +97,15 @@ In `src/models/qwen3next.cpp`:
 3. Back in `build_layer_attn_linear`, it also constructs:
    - `build_lora_mm(layer.ssm_beta_alpha, cur)`.
 
-The same `cur` tensor is passed as the RHS to all three independent projection nodes. These are separate `MUL_MAT` operations, not one fused operation. The generic CPU `MUL_MAT` path packs a non-dot-type RHS into the selected `vec_dot_type` inside each operation's work buffer. Therefore, when these three weight tensors select the same dot input type (Q4_K/Q5_K/Q6_K all use Q8_K in the CPU traits at this pin), the same activation row is a candidate for three independent Q8_K packings per linear-attention layer.
+The same `cur` tensor is passed as the RHS to all three independent projection nodes. These are separate `MUL_MAT` operations, not one fused operation. The generic CPU `MUL_MAT` path packs a non-dot-type RHS into the selected `vec_dot_type` inside each operation's work buffer. Therefore, when these three weight tensors select the same dot input type (Q3_K/Q4_K/Q5_K/Q6_K all use Q8_K in the CPU traits at this pin), the same activation row is a candidate for three independent Q8_K packings per linear-attention layer.
 
 This is a **source-level duplicate-work candidate**, not yet a runtime-confirmed count for the exact downloaded GGUF. The exact weight types and graph-node execution need a diagnostic trace. The cache must key on source tensor identity, source layout/shape/strides, target dot type, and graph execution lifetime; pointer equality alone is insufficient if storage is reused or views differ.
 
 Pinned sources:
-- [Qwen3-Next projection builder](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/src/models/qwen3next.cpp#L380-L445)
-- [Qwen3-Next linear-attention block](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/src/models/qwen3next.cpp#L510-L560)
+- [Qwen3-Next projection builder](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/src/models/qwen3next.cpp#L304-L329)
+- [Qwen3-Next linear-attention block](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/src/models/qwen3next.cpp#L385-L420)
 - [CPU RHS packing inside MUL_MAT](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/ggml-cpu.c#L1419-L1473)
-- [Q4_K/Q5_K/Q6_K CPU dot-type traits](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/ggml-cpu.c#L320-L365)
+- [Q4_K/Q5_K/Q6_K CPU dot-type traits](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/ggml-cpu.c#L315-L370)
 
 ### R1 scope correction: tiled matmul already addresses the large-batch case
 
