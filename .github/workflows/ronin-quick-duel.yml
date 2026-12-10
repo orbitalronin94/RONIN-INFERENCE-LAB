@@ -1,8 +1,7 @@
-name: Ronin Quick Duel — 4 prompts, frozen model
+name: Ronin Quick Duel — H1 software prefetch
 
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
 
@@ -24,10 +23,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout exact Ronin harness revision
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
+      - name: Fetch harness source without Git object-format assumptions
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE"
+          curl --fail --location --retry 4 \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" \
+            -o /tmp/ronin-source.tar.gz
+          tar -xzf /tmp/ronin-source.tar.gz --strip-components=1 -C "$GITHUB_WORKSPACE"
+          test -f scripts/run_llm_server_benchmark.py
 
       - name: Record runner and compiler fingerprint
         id: host
@@ -75,19 +79,19 @@ jobs:
           key: ${{ runner.os }}-ronin-quick-baseline-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}
 
       - name: Restore candidate build
-        id: v8-cache
+        id: v9-cache
         uses: actions/cache/restore@v4
         with:
           path: |
             .runtime/upstream-source
-            .runtime/src-v8
-            .runtime/build-v8
-          key: ${{ runner.os }}-ronin-quick-v8-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}-${{ hashFiles('scripts/patch_upstream_q4k_v8_scale_cache.py') }}
+            .runtime/src-v9
+            .runtime/build-v9
+          key: ${{ runner.os }}-ronin-quick-v9-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}-${{ hashFiles('scripts/patch_upstream_q4k_v9_prefetch.py') }}
           restore-keys: |
-            ${{ runner.os }}-ronin-quick-v8-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}-
+            ${{ runner.os }}-ronin-quick-v9-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}-
 
       - name: Prepare only missing source trees
-        if: steps.baseline-cache.outputs.cache-hit != 'true' || steps.v8-cache.outputs.cache-hit != 'true'
+        if: steps.baseline-cache.outputs.cache-hit != 'true' || steps.v9-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mkdir -p .runtime
@@ -101,19 +105,19 @@ jobs:
               git -C .runtime/upstream-source worktree add --detach "$GITHUB_WORKSPACE/.runtime/src-baseline" "$UPSTREAM_COMMIT"
             fi
           fi
-          if [[ "${{ steps.v8-cache.outputs.cache-hit }}" != "true" ]]; then
-            if [[ -e .runtime/src-v8/.git ]]; then
-              git -C .runtime/src-v8 reset --hard "$UPSTREAM_COMMIT"
+          if [[ "${{ steps.v9-cache.outputs.cache-hit }}" != "true" ]]; then
+            if [[ -e .runtime/src-v9/.git ]]; then
+              git -C .runtime/src-v9 reset --hard "$UPSTREAM_COMMIT"
             else
-              git -C .runtime/upstream-source worktree add --detach "$GITHUB_WORKSPACE/.runtime/src-v8" "$UPSTREAM_COMMIT"
+              git -C .runtime/upstream-source worktree add --detach "$GITHUB_WORKSPACE/.runtime/src-v9" "$UPSTREAM_COMMIT"
             fi
-            python3 scripts/patch_upstream_q4k_v8_scale_cache.py .runtime/src-v8
-            git -C .runtime/src-v8 diff --check
-            git -C .runtime/src-v8 diff > artifacts/v8.patch
+            python3 scripts/patch_upstream_q4k_v9_prefetch.py .runtime/src-v9
+            git -C .runtime/src-v9 diff --check
+            git -C .runtime/src-v9 diff > artifacts/v9.patch
           fi
 
       - name: Build only cache misses
-        if: steps.baseline-cache.outputs.cache-hit != 'true' || steps.v8-cache.outputs.cache-hit != 'true'
+        if: steps.baseline-cache.outputs.cache-hit != 'true' || steps.v9-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           if [[ "${{ steps.baseline-cache.outputs.cache-hit }}" != "true" ]]; then
@@ -123,12 +127,12 @@ jobs:
               -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
             cmake --build .runtime/build-baseline --config Release --target llama-server -j4
           fi
-          if [[ "${{ steps.v8-cache.outputs.cache-hit }}" != "true" ]]; then
-            cmake -S .runtime/src-v8 -B .runtime/build-v8 \
+          if [[ "${{ steps.v9-cache.outputs.cache-hit }}" != "true" ]]; then
+            cmake -S .runtime/src-v9 -B .runtime/build-v9 \
               -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
               -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
               -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
-            cmake --build .runtime/build-v8 --config Release --target llama-server -j4
+            cmake --build .runtime/build-v9 --config Release --target llama-server -j4
           fi
 
       - name: Save pristine upstream build
@@ -139,14 +143,14 @@ jobs:
           key: ${{ runner.os }}-ronin-quick-baseline-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}
 
       - name: Save candidate build for this exact patch
-        if: steps.v8-cache.outputs.cache-hit != 'true'
+        if: steps.v9-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
             .runtime/upstream-source
-            .runtime/src-v8
-            .runtime/build-v8
-          key: ${{ runner.os }}-ronin-quick-v8-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}-${{ hashFiles('scripts/patch_upstream_q4k_v8_scale_cache.py') }}
+            .runtime/src-v9
+            .runtime/build-v9
+          key: ${{ runner.os }}-ronin-quick-v9-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}-${{ hashFiles('scripts/patch_upstream_q4k_v9_prefetch.py') }}
 
       - name: Validate frozen binaries and run tiny paired full-model A/B
         env:
@@ -156,7 +160,7 @@ jobs:
           RONIN_MODEL_LICENSE: apache-2.0
         run: |
           set -euo pipefail
-          for variant in baseline v8; do
+          for variant in baseline v9; do
             bin=".runtime/build-$variant/bin/llama-server"
             test -x "$bin"
             "$bin" --version 2>&1 | tee "artifacts/$variant-version.txt"
@@ -179,7 +183,7 @@ jobs:
           import json, statistics
           from pathlib import Path
           root = Path("artifacts")
-          bpath, cpath = root/"baseline/summary.json", root/"v8/summary.json"
+          bpath, cpath = root/"baseline/summary.json", root/"v9/summary.json"
           lines = ["# Ronin Quick Duel", ""]
           if not bpath.exists() or not cpath.exists():
               lines += ["**Status: incomplete** — one or both model runs did not produce summary.json."]
@@ -194,7 +198,7 @@ jobs:
               "wall": ("median_wall_seconds", False),
           }
           ratios = {}
-          lines += ["| Metric | Baseline | V8 | Ratio |", "|---|---:|---:|---:|"]
+          lines += ["| Metric | Baseline | V9 | Ratio |", "|---|---:|---:|---:|"]
           for label, (key, higher) in metrics.items():
               x, y = b.get(key), c.get(key)
               ratio = (y/x if higher else x/y) if isinstance(x,(int,float)) and isinstance(y,(int,float)) and x and y else None
@@ -204,7 +208,7 @@ jobs:
           def responses(path):
               return {r["id"]:r.get("response_text","").strip() for r in
                       (json.loads(s) for s in path.read_text().splitlines() if s.strip())}
-          bp, cp = root/"baseline/responses.jsonl", root/"v8/responses.jsonl"
+          bp, cp = root/"baseline/responses.jsonl", root/"v9/responses.jsonl"
           same = False
           if bp.exists() and cp.exists():
               br, cr = responses(bp), responses(cp)
