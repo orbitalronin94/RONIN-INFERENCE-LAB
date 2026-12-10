@@ -237,7 +237,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", required=True)
     parser.add_argument("--llama-server", required=True)
-    parser.add_argument("--llama-bench", required=True)
+    parser.add_argument("--llama-bench", default=None)
+    parser.add_argument("--skip-llama-bench", action="store_true", help="Run only the complete-model holdout; do not invoke llama-bench")
     parser.add_argument("--holdout", required=True)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--context-size", type=int, default=2048)
@@ -301,11 +302,12 @@ def main():
         "items": [row["id"] for row in selected],
         "max_new_tokens": args.max_new_tokens,
         "context_size": args.context_size,
-        "llama_bench_config": {
+        "llama_bench_config": None if args.skip_llama_bench else {
             "prompt_tokens": args.bench_prompt_tokens,
             "generation_tokens": args.bench_generation_tokens,
             "repetitions": args.bench_repetitions,
         },
+        "performance_gate": "full_model_only" if args.skip_llama_bench else "full_model_plus_llama_bench_diagnostic",
         "temperature": 0,
         "seed": 424242,
         "model_loads_per_prompt": 0,
@@ -315,14 +317,17 @@ def main():
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
     bench_rows, bench_seconds, bench_error = [], None, None
-    try:
-        bench_rows, bench_seconds = run_bench(
-            args.llama_bench, model, args.threads, output,
-            args.bench_prompt_tokens, args.bench_generation_tokens, args.bench_repetitions,
-        )
-    except Exception as error:
-        bench_error = f"{type(error).__name__}: {error}"[:2000]
-        (output / "llama-bench.error.txt").write_text(bench_error + "\n", encoding="utf-8")
+    if not args.skip_llama_bench:
+        if not args.llama_bench:
+            parser.error("--llama-bench is required unless --skip-llama-bench is set")
+        try:
+            bench_rows, bench_seconds = run_bench(
+                args.llama_bench, model, args.threads, output,
+                args.bench_prompt_tokens, args.bench_generation_tokens, args.bench_repetitions,
+            )
+        except Exception as error:
+            bench_error = f"{type(error).__name__}: {error}"[:2000]
+            (output / "llama-bench.error.txt").write_text(bench_error + "\n", encoding="utf-8")
     manifest["llama_bench_wall_seconds"] = round(bench_seconds, 3) if bench_seconds is not None else None
 
     port = choose_port()
@@ -458,7 +463,7 @@ def main():
         "llama_bench_exit_code": int((output / "llama-bench.exit-code.txt").read_text().strip()) if (output / "llama-bench.exit-code.txt").exists() else None,
         "llama_bench_error": bench_error,
         "llama_bench_warning": (output / "llama-bench.warning.txt").read_text(encoding="utf-8").strip() if (output / "llama-bench.warning.txt").exists() else None,
-        "llama_bench": [
+        "llama_bench": None if args.skip_llama_bench else [
             {
                 "test": row.get("test"), "threads": row.get("n_threads"),
                 "prompt_tokens": row.get("n_prompt"), "generation_tokens": row.get("n_gen"),
