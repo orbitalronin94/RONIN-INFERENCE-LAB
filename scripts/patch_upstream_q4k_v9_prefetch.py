@@ -19,8 +19,10 @@ replacement = """   for (int i = 0; i < nb; ++i) {
         // H1: prefetch the next packed weight and activation blocks.
         // The guard avoids forming a one-past-end block address on the tail.
         if (i + 1 < nb) {
-            _mm_prefetch((const char *) &x[i + 1], _MM_HINT_T0);
-            _mm_prefetch((const char *) &y[i + 1], _MM_HINT_T0);
+            _mm_prefetch((const char *) x[i + 1].qs, _MM_HINT_T0);
+            _mm_prefetch((const char *) (x[i + 1].qs + 64), _MM_HINT_T0);
+            _mm_prefetch((const char *) y[i + 1].qs, _MM_HINT_T0);
+            _mm_prefetch((const char *) (y[i + 1].qs + 128), _MM_HINT_T0);
         }
 
         const float d = y[i].d * GGML_CPU_FP16_TO_FP32(x[i].d);"""
