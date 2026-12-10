@@ -1,0 +1,306 @@
+# DRAFT — Short single-prompt A/B workflow (1 prompt, frozen artifacts)
+#
+# This file lives in docs/ because the installed Muse GitHub App has no
+# `workflows` permission and cannot create files under .github/workflows/.
+# To use it: copy it to .github/workflows/benchmark-short-single-prompt-ab.yml
+# (browser UI or an authenticated git push), then dispatch it with
+# ref ronin/muse-1-2x-work, arm = control | pinning | fa | kvq8,
+# prompts = 1 (default), repetitions = 1 (default).
+#
+# Design: same frozen pins as the full gate (model SHA, upstream commit,
+# 4 threads, ctx 2048, temp 0, seed 424242) but ONE prompt per run and
+# 1 repetition by default, so a run finishes in minutes instead of hours.
+# The llama.cpp build is restored from cache when possible (keyed by
+# commit+compiler+CPU+ISA) and the model from cache (keyed by SHA-256);
+# only a cache miss pays the download/build again. Control and arm are
+# interleaved per repetition on the same runner (paired A/B).
+# Arms are runtime config only, no code change (same as H1):
+#   control: plain upstream, no pinning, FA auto, KV f16
+#   pinning: taskset -c 0-3 around the harness (server inherits affinity)
+#   fa:      LLAMA_ARG_FLASH_ATTN=on (llama-server env)
+#   kvq8:    LLAMA_ARG_CACHE_TYPE_K=q8_0 + LLAMA_ARG_CACHE_TYPE_V=q8_0
+# Each run also does ONE llama-bench diagnostic per arm (-p 512 -n 128 -r 3),
+# which is where the prefill/decode ratio vs upstream comes from.
+# The full 50-prompt x 5-repetition holdout is ONLY for the final A/B gate,
+# when a short run already points at >=1.2x.
+#
+name: Short single-prompt A/B — control vs arm (frozen artifacts)
+
+on:
+  workflow_dispatch:
+    inputs:
+      arm:
+        description: Candidate arm (control runs the baseline alone)
+        required: true
+        default: "control"
+        type: choice
+        options: ["control", "pinning", "fa", "kvq8"]
+      prompts:
+        description: Holdout prompts per run (1 = single prompt, fastest)
+        required: true
+        default: "1"
+        type: choice
+        options: ["1", "3", "5", "10"]
+      repetitions:
+        description: Paired repetitions (control + arm per repetition)
+        required: true
+        default: "1"
+        type: choice
+        options: ["1", "2", "3"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-h1-ab
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+
+jobs:
+  h1-ab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Download exact benchmark harness snapshot
+        env:
+          SOURCE_REF: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ronin-source"
+          curl --fail --location --retry 4 "https://codeload.github.com/$GITHUB_REPOSITORY/tar.gz/$SOURCE_REF" -o "$RUNNER_TEMP/ronin-source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/ronin-source.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/ronin-source"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git python3
+
+      - name: Record runner and toolchain
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          lscpu | tee artifacts/lscpu.txt
+          free -h | tee artifacts/memory.txt
+          c++ --version | head -n1 | tee artifacts/compiler-version.txt
+          cmake --version | head -n1 | tee artifacts/cmake-version.txt
+          grep -m1 -E '^flags[[:space:]]*:' /proc/cpuinfo | tee artifacts/cpu-flags.txt
+          printf 'upstream_commit=%s\nmodel_sha256=%s\narm=%s\n' "$UPSTREAM_COMMIT" "$MODEL_SHA256" "${{ github.event.inputs.arm }}" | tee artifacts/pins.txt
+
+      - name: Restore pinned model cache
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify pinned model
+        run: |
+          set -euo pipefail
+          mkdir -p models
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+              -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+          stat --printf='model_bytes=%s\n' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+
+      - name: Save verified model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Validate full-model harness syntax
+        run: python3 -m py_compile "$RUNNER_TEMP/ronin-source/scripts/run_llm_server_benchmark.py"
+
+      - name: Record toolchain for the frozen build cache key
+        id: toolchain
+        run: |
+          set -euo pipefail
+          compiler="$(c++ -dumpfullversion -dumpversion)"
+          cmake_version="$(cmake --version | head -n1 | tr ' ' '-')"
+          cpu_model="$(lscpu | awk -F: '/Model name:/ {sub(/^[[:space:]]+/, "", $2); print $2; exit}' | sed 's/[^A-Za-z0-9._-]/-/g')"
+          isa_hash="$(awk -F: 'tolower($1) ~ /^flags[[:space:]]*$/ {print $2; exit}' /proc/cpuinfo | tr ' ' '\n' | sort -u | tr '\n' ' ' | sha256sum | cut -c1-12)"
+          test -n "$cpu_model"
+          [[ "$isa_hash" =~ ^[a-f0-9]{12}$ ]]
+          echo "compiler=$compiler" >> "$GITHUB_OUTPUT"
+          echo "cmake=$cmake_version" >> "$GITHUB_OUTPUT"
+          echo "cpu_model=$cpu_model" >> "$GITHUB_OUTPUT"
+          echo "isa_hash=$isa_hash" >> "$GITHUB_OUTPUT"
+
+      - name: Restore frozen llama.cpp build
+        id: llama-build-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/llama-upstream
+          key: ${{ runner.os }}-ronin-llama-${{ env.UPSTREAM_COMMIT }}-short-ab-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}-${{ steps.toolchain.outputs.cpu_model }}-${{ steps.toolchain.outputs.isa_hash }}
+
+      - name: Fetch and verify pristine upstream (cache miss only)
+        run: |
+          set -euo pipefail
+          if git -C "$RUNNER_TEMP/llama-upstream" rev-parse HEAD >/dev/null 2>&1 && \
+             [[ "$(git -C "$RUNNER_TEMP/llama-upstream" rev-parse HEAD)" == "$UPSTREAM_COMMIT" ]] && \
+             [[ -x "$RUNNER_TEMP/llama-upstream/build/bin/llama-server" ]]; then
+            echo "Reusing frozen llama.cpp source/build tree."
+          else
+            rm -rf "$RUNNER_TEMP/llama-upstream"
+            git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-upstream"
+            git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
+            test "$(git -C "$RUNNER_TEMP/llama-upstream" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          fi
+
+      - name: Build pristine upstream llama-server and llama-bench
+        run: |
+          set -euo pipefail
+          cmake -S "$RUNNER_TEMP/llama-upstream" -B "$RUNNER_TEMP/llama-upstream/build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
+          cmake --build "$RUNNER_TEMP/llama-upstream/build" --config Release --target llama-server llama-bench -j4
+          test -x "$RUNNER_TEMP/llama-upstream/build/bin/llama-server"
+          test -x "$RUNNER_TEMP/llama-upstream/build/bin/llama-bench"
+
+      - name: Save verified llama.cpp build cache
+        if: steps.llama-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/llama-upstream
+          key: ${{ runner.os }}-ronin-llama-${{ env.UPSTREAM_COMMIT }}-short-ab-${{ steps.toolchain.outputs.compiler }}-${{ steps.toolchain.outputs.cmake }}-${{ steps.toolchain.outputs.cpu_model }}-${{ steps.toolchain.outputs.isa_hash }}
+
+      - name: Run paired A/B holdouts (control vs arm, interleaved order)
+        env:
+          ARM: ${{ github.event.inputs.arm }}
+          PROMPTS: ${{ github.event.inputs.prompts }}
+          REPETITIONS: ${{ github.event.inputs.repetitions }}
+        run: |
+          set -euo pipefail
+          server="$RUNNER_TEMP/llama-upstream/build/bin/llama-server"
+          harness="$RUNNER_TEMP/ronin-source/scripts/run_llm_server_benchmark.py"
+          holdout="$RUNNER_TEMP/ronin-source/benchmarks/text-holdout-50.jsonl"
+          run_one() {
+            local label="$1" out="$2"
+            case "$label" in
+              control) env -u LLAMA_ARG_FLASH_ATTN -u LLAMA_ARG_CACHE_TYPE_K -u LLAMA_ARG_CACHE_TYPE_V \
+                  python3 "$harness" --model "models/$MODEL_FILE" --llama-server "$server" \
+                  --skip-llama-bench --holdout "$holdout" --threads 4 --max-items "$PROMPTS" \
+                  --warmup-items 0 --max-new-tokens 256 --context-size 2048 --output "$out" ;;
+              pinning) taskset -c 0-3 env -u LLAMA_ARG_FLASH_ATTN -u LLAMA_ARG_CACHE_TYPE_K -u LLAMA_ARG_CACHE_TYPE_V \
+                  python3 "$harness" --model "models/$MODEL_FILE" --llama-server "$server" \
+                  --skip-llama-bench --holdout "$holdout" --threads 4 --max-items "$PROMPTS" \
+                  --warmup-items 0 --max-new-tokens 256 --context-size 2048 --output "$out" ;;
+              fa) LLAMA_ARG_FLASH_ATTN=on \
+                  python3 "$harness" --model "models/$MODEL_FILE" --llama-server "$server" \
+                  --skip-llama-bench --holdout "$holdout" --threads 4 --max-items "$PROMPTS" \
+                  --warmup-items 0 --max-new-tokens 256 --context-size 2048 --output "$out" ;;
+              kvq8) LLAMA_ARG_CACHE_TYPE_K=q8_0 LLAMA_ARG_CACHE_TYPE_V=q8_0 \
+                  python3 "$harness" --model "models/$MODEL_FILE" --llama-server "$server" \
+                  --skip-llama-bench --holdout "$holdout" --threads 4 --max-items "$PROMPTS" \
+                  --warmup-items 0 --max-new-tokens 256 --context-size 2048 --output "$out" ;;
+            esac
+          }
+          for repetition in $(seq 1 "$REPETITIONS"); do
+            echo "::group::Paired repetition $repetition/$REPETITIONS (arm=$ARM, prompts=$PROMPTS)"
+            if [[ "$ARM" == "control" ]]; then
+              run_one control "artifacts/repetition-$repetition/control"
+            elif (( repetition % 2 == 1 )); then
+              run_one control "artifacts/repetition-$repetition/control"
+              run_one "$ARM" "artifacts/repetition-$repetition/$ARM"
+            else
+              run_one "$ARM" "artifacts/repetition-$repetition/$ARM"
+              run_one control "artifacts/repetition-$repetition/control"
+            fi
+            echo "::endgroup::"
+          done
+
+      - name: llama-bench diagnostic per arm (prefill/decode ratio source)
+        env:
+          ARM: ${{ github.event.inputs.arm }}
+        run: |
+          set -euo pipefail
+          bench="$RUNNER_TEMP/llama-upstream/build/bin/llama-bench"
+          run_bench() {
+            local label="$1"
+            case "$label" in
+              control) env -u LLAMA_ARG_FLASH_ATTN -u LLAMA_ARG_CACHE_TYPE_K -u LLAMA_ARG_CACHE_TYPE_V \
+                  "$bench" -m "models/$MODEL_FILE" -p 512 -n 128 -t 4 -r 3 -o json | tee "artifacts/llama-bench-$label.json" ;;
+              pinning) taskset -c 0-3 env -u LLAMA_ARG_FLASH_ATTN -u LLAMA_ARG_CACHE_TYPE_K -u LLAMA_ARG_CACHE_TYPE_V \
+                  "$bench" -m "models/$MODEL_FILE" -p 512 -n 128 -t 4 -r 3 -o json | tee "artifacts/llama-bench-$label.json" ;;
+              fa) LLAMA_ARG_FLASH_ATTN=on \
+                  "$bench" -m "models/$MODEL_FILE" -p 512 -n 128 -t 4 -r 3 -o json | tee "artifacts/llama-bench-$label.json" ;;
+              kvq8) LLAMA_ARG_CACHE_TYPE_K=q8_0 LLAMA_ARG_CACHE_TYPE_V=q8_0 \
+                  "$bench" -m "models/$MODEL_FILE" -p 512 -n 128 -t 4 -r 3 -o json | tee "artifacts/llama-bench-$label.json" ;;
+            esac
+          }
+          run_bench control
+          if [[ "$ARM" != "control" ]]; then run_bench "$ARM"; fi
+
+      - name: Aggregate paired A/B ratios
+        if: always()
+        env:
+          ARM: ${{ github.event.inputs.arm }}
+          PROMPTS: ${{ github.event.inputs.prompts }}
+          REPETITIONS: ${{ github.event.inputs.repetitions }}
+        run: |
+          python3 - <<'PY'
+          import json, statistics, os
+          from pathlib import Path
+          arm = os.environ["ARM"]
+          root = Path("artifacts")
+          keys = ("median_decode_tokens_per_second", "median_prefill_tokens_per_second",
+                  "median_wall_seconds", "median_ttft_seconds", "peak_child_rss_mb")
+          pairs = []
+          reps = int(os.environ.get("REPETITIONS", "1"))
+          for i in range(1, reps + 1):
+              c = root / f"repetition-{i}" / "control" / "summary.json"
+              a = root / f"repetition-{i}" / arm / "summary.json"
+              if c.exists() and a.exists():
+                  pairs.append({"repetition": i, "control": json.loads(c.read_text()),
+                                "arm": json.loads(a.read_text())})
+          ratios = {}
+          for key in keys:
+              vals = []
+              for p in pairs:
+                  cv, av = p["control"].get(key), p["arm"].get(key)
+                  if isinstance(cv, (int, float)) and isinstance(av, (int, float)) and cv:
+                      vals.append(av / cv if "wall" not in key and "ttft" not in key else cv / av)
+              ratios[key] = {"values": vals, "median": statistics.median(vals) if vals else None,
+                             "min": min(vals) if vals else None, "max": max(vals) if vals else None}
+          out = {"gate": "short_single_prompt_NOT_full_holdout", "arm": arm, "prompts": os.environ.get("PROMPTS", "1"), "paired_repetitions": len(pairs),
+                 "pairs": pairs, "ratio_arm_over_control": ratios,
+                 "note": "Ratios are arm/control for decode/prefill/RSS, control/arm for wall/TTFT (higher is better in all cases)."}
+          (root / f"short-{arm}-ab.json").write_text(json.dumps(out, indent=2) + "\n")
+          lines = [f"# Short single-prompt A/B: {arm} vs control", "", f"Paired repetitions: {len(pairs)}/{reps} (prompts per run: {os.environ.get(\"PROMPTS\", \"1\")})", "", "SHORT RUN — not the full 50-prompt gate.", "",
+                   "| Metric | Median ratio (higher is better) | Min | Max |", "|---|---:|---:|---:|"]
+          for key, label in (("median_decode_tokens_per_second", "Decode tok/s"),
+                             ("median_prefill_tokens_per_second", "Prefill tok/s"),
+                             ("median_wall_seconds", "Wall (inverted)"),
+                             ("median_ttft_seconds", "TTFT (inverted)"),
+                             ("peak_child_rss_mb", "Peak RSS")):
+              d = ratios[key]
+              fmt = lambda x: "—" if x is None else f"{x:.4f}"
+              lines.append(f"| {label} | {fmt(d['median'])} | {fmt(d['min'])} | {fmt(d['max'])} |")
+          (root / f"short-{arm}-ab.md").write_text("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          PY
+          cat "artifacts/short-${ARM}-ab.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload short A/B evidence
+        if: always()
+        env:
+          ARM: ${{ github.event.inputs.arm }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-short-${{ env.ARM }}-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
