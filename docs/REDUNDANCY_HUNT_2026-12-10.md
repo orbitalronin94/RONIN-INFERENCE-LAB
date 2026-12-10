@@ -182,3 +182,20 @@ All 8 shape combinations had exact parity (`parity_abs=0`). The ratio includes b
 - **R3 / QK repeat elimination:** advance to a CPU-only prototype. This is the only candidate with an executable parity + timing probe so far. Keep the existing interleaved semantics: source head = `value_head / repeat_factor`, not modulo.
 - **R2 / duplicate Q8_K packing:** source-level duplicate candidate confirmed; no runtime counter or pack-time measurement yet. Next fast test should instrument RHS conversion bytes/time by source tensor identity + dot type.
 - **R1 / Q4_K two-row dot:** source-level reuse opportunity confirmed; no AVX2 kernel prototype or arithmetic test yet. Do not rank it ahead of R3 until a prototype exists.
+
+## R3 implementation constraint: explicit CPU GDN broadcast mode
+
+A deeper check of the pinned implementation confirms that the repeat removal cannot be done by deleting the graph nodes alone:
+
+- `src/models/qwen3next.cpp` explicitly reshapes Q/K as `[head_dim, 1, num_k_heads, tokens]`, repeats the singleton dimension, then reshapes to `[head_dim, num_v_heads, tokens, seqs]`. The resulting head mapping is interleaved: destination head `h` reads source head `floor(h / repeat_factor)`.
+- `ggml/src/ggml-cpu/ops.cpp`, in `ggml_compute_forward_gated_delta_net_one_chunk`, currently computes `iq1 = iv1 % neq1` and `ik1 = iv1 % nek1`. That is not the interleaved mapping for an unexpanded Q/K tensor.
+- `ggml/src/ggml.c` validates GDN types and state dimensions but does not require Q/K head counts to equal V's head count. The CPU kernel does, however, currently assume its input Q/K heads are already expanded when it uses modulo indexing.
+
+Therefore the safe prototype must:
+1. Add an explicit opt-in GDN op parameter for interleaved Q/K broadcast, set only by the Qwen3-Next graph.
+2. In the CPU GDN kernel, when that flag is set, validate `H % q_heads == 0` and `H % k_heads == 0`, then map `iq1 = iv1 / (H / q_heads)` and `ik1 = iv1 / (H / k_heads)`.
+3. Leave the existing modulo path unchanged for every other architecture and for the default op.
+4. Remove the two Q/K `ggml_repeat_4d` materializations only in that Qwen3-Next graph path.
+5. Test exact GDN output and recurrent-state parity for single-token decode, multi-token prefill, multiple sequences, and non-unit repeat factors before the full-model run.
+
+The earlier copy/consumer probe validates the interleaved indexing arithmetic and zero parity for its synthetic consumer. It does **not** validate the stateful GDN recurrence or prove that the current CPU kernel can safely accept unexpanded Q/K. No production patch or full-model result is claimed yet.
