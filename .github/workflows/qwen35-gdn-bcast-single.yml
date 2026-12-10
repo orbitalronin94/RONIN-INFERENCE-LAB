@@ -1,4 +1,5 @@
 name: Qwen3.5 CPU interleaved GDN broadcast — single full-model pair
+# Patch validation rerun: corrected unified diff hunk counts.
 
 on:
   workflow_dispatch:
