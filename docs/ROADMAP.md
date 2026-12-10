@@ -86,7 +86,7 @@ The first full-model paired result for omitting frame pointers is positive:
 - Median wall: 20.665 → 19.377 s (−6.23%).
 - Exact generated-text parity; 50/50 prompts succeeded; 0 failures; peak RSS effectively unchanged (12944.22 → 12944.05 MiB).
 
-This is a full-model result, not a microbenchmark. It is still one paired run on one hosted runner; promote the flag as the current Release build profile while independent paired repeats run. Do not claim a universal CPU uplift or combine it with other compiler flags until separately tested. Full evidence: [T05 report](T05_FRAME_POINTER_OMISSION_2026-12-10.md).
+This is a full-model result, not a microbenchmark. It is still one paired run on one hosted runner; use the flag in the maintained Release benchmark build profile while independent paired repeats run. Do not claim a universal CPU uplift or combine it with other compiler flags until separately tested. Full evidence: [T05 report](T05_FRAME_POINTER_OMISSION_2026-12-10.md).
 
 ### Non-negotiable speed-only rule
 
