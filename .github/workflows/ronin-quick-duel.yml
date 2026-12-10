@@ -58,7 +58,7 @@ jobs:
               -o "models/$MODEL_FILE"
           fi
           echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
-          stat --printf='model_bytes=%s\\n' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+          stat --printf='model_bytes=%s\n' "models/$MODEL_FILE" | tee artifacts/model-size.txt
 
       - name: Save verified model for subsequent iterations
         if: steps.model-cache.outputs.cache-hit != 'true'
@@ -143,8 +143,8 @@ jobs:
           lines = ["# Ronin Quick Duel", ""]
           if not bpath.exists() or not cpath.exists():
               lines += ["**Status: incomplete** — one or both model runs did not produce summary.json."]
-              (root/"quick-duel.md").write_text("\\n".join(lines)+"\\n")
-              print("\\n".join(lines))
+              (root/"quick-duel.md").write_text("\n".join(lines)+"\n")
+              print("\n".join(lines))
               raise SystemExit(0)
           b, c = json.loads(bpath.read_text()), json.loads(cpath.read_text())
           metrics = {
@@ -176,9 +176,9 @@ jobs:
                     f"- 1.20x short-screen passed: **{passed}**",
                     "- This 4-prompt screen is a filter, not merge evidence. Any apparent win must be repeated with 50 prompts, five interleaved pairs and independent runners.",
                     "- Model SHA-256 and exact upstream revision are pinned; model and build caches are keyed to immutable inputs."]
-          (root/"quick-duel.md").write_text("\\n".join(lines)+"\\n")
-          (root/"quick-duel.json").write_text(json.dumps({"baseline":b,"candidate":c,"ratios":ratios,"outputs_identical":same,"short_gate_passed":passed},indent=2)+"\\n")
-          print("\\n".join(lines))
+          (root/"quick-duel.md").write_text("\n".join(lines)+"\n")
+          (root/"quick-duel.json").write_text(json.dumps({"baseline":b,"candidate":c,"ratios":ratios,"outputs_identical":same,"short_gate_passed":passed},indent=2)+"\n")
+          print("\n".join(lines))
           PY
           cat artifacts/quick-duel.md >> "$GITHUB_STEP_SUMMARY"
 
