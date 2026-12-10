@@ -19,7 +19,8 @@ We are not trying to maintain a second general-purpose runtime. The engineering 
 - First target: Qwen3.5-4B Q4_K_M.
 - Model pin: `ggml-org/Qwen3.5-4B-GGUF`, revision `8d43d97`, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
 - The pinned upstream branch import is prepared as a manual workflow; it has **not** yet been run. Ronin uses SHA-256 Git object IDs, so the import rewrites upstream's SHA-1 history while preserving its commit graph and source tree.
-- No RoninCPU end-to-end speed win over upstream has been accepted. Do not treat kernel measurements as model-level results.
+- First full-model build-profile candidate: `-fomit-frame-pointer` (T05), with a **single paired 50-prompt run** showing +7.79% median decode, +2.65% median prefill and −6.23% median wall time versus pristine upstream; exact output parity, 50/50 successful prompts and no failures. This is promising but provisional until independent repeats. See [T05 evidence](docs/T05_FRAME_POINTER_OMISSION_2026-12-10.md).
+- The default Release build profile now includes `-fomit-frame-pointer`; the flag is a compiler/build setting, not a source-level runtime patch. Keep the pristine benchmark comparison available and repeat T05 before making a general CPU performance claim.
 
 ### Evidence we keep—without overclaiming
 
@@ -31,6 +32,7 @@ We are not trying to maintain a second general-purpose runtime. The engineering 
 | Prepared full-row GEMV on one real Qwen3.5 tensor | 1.046–1.138× vs upstream x86 in the recorded three-runner comparison | Single layer, synthetic Q8_K activations, with preparation and extra-memory cost; not full-model throughput. |
 | Pinned llama.cpp Qwen3.5-4B full-model baseline | 21.97 prompt tok/s; 9.40 decode tok/s in llama-bench | Historical external baseline only. |
 | Native Qwen3.5 decode tournament, best VNNI/4t | 3.06 tok/s vs llama.cpp 10.14 tok/s (0.302×) | Paired 72-token decode harness; native implementation loses badly and is rejected as the production path. This is not a test of the new upstream-integrated VNNI patch. |
+| T05 `-fomit-frame-pointer`, Qwen3.5-4B Q4_K_M full-model holdout | Decode 7.058 → 7.608 tok/s (+7.79%); prefill 23.777 → 24.408 (+2.65%); median wall 20.665 → 19.377 s (−6.23%) | One paired GitHub-hosted runner, 50 prompts, exact output parity, 0 failures, same model SHA and 4 decode / 1 batch threads. Promising single-run evidence; independent repeats pending. [Run 48547271814](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48547271814). |
 
 ### Rules
 
@@ -74,7 +76,8 @@ No queremos mantener un segundo runtime generalista. El objetivo es que el motor
 - Primer objetivo: Qwen3.5-4B Q4_K_M.
 - Pin del modelo: `ggml-org/Qwen3.5-4B-GGUF`, revisión `8d43d97`, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
 - La importación de upstream a una rama propia está preparada como workflow manual; **todavía no se ha ejecutado**. Ronin usa IDs Git SHA-256, por lo que la importación reescribe los IDs del historial SHA-1 de upstream conservando su grafo de commits y el árbol fuente.
-- Aún no hay una mejora end-to-end de RoninCPU aceptada frente a upstream. Los microbenchmarks no son resultados de modelo completo.
+- Primera candidata de perfil de compilación a nivel de modelo completo: `-fomit-frame-pointer` (T05). Una ejecución A/B pareada de 50 prompts midió +7,79% en decode mediano, +2,65% en prefill y −6,23% en tiempo mediano total frente a upstream limpio; paridad exacta, 50/50 prompts completados y cero fallos. Es prometedor, pero provisional hasta repetirlo de forma independiente. Véase [la evidencia T05](docs/T05_FRAME_POINTER_OMISSION_2026-12-10.md).
+- El perfil Release por defecto incorpora ahora `-fomit-frame-pointer`. Es una opción de compilación, no un parche del runtime. Se conserva la comparación contra upstream limpio y se repetirán las mediciones antes de afirmar una mejora general para todas las CPU.
 
 ### Evidencia que conservamos, sin inflarla
 
@@ -86,6 +89,7 @@ No queremos mantener un segundo runtime generalista. El objetivo es que el motor
 | GEMV full-row preparado en un tensor Qwen3.5 real | 1,046–1,138× frente a upstream x86 en la comparación registrada de tres runners | Una capa, activaciones Q8_K sintéticas y coste de preparación/memoria; no es throughput integral. |
 | Baseline de llama.cpp con Qwen3.5-4B completo | 21,97 tok/s de prompt; 9,40 tok/s de decode en llama-bench | Solo baseline externo histórico. |
 | Torneo de decode nativo Qwen3.5, mejor VNNI/4h | 3,06 tok/s frente a 10,14 tok/s de llama.cpp (0,302×) | Harness pareado de 72 tokens; la implementación nativa pierde claramente y se descarta como ruta de producción. No es una prueba del nuevo VNNI integrado en upstream. |
+| T05 `-fomit-frame-pointer`, holdout Qwen3.5-4B Q4_K_M completo | Decode 7,058 → 7,608 tok/s (+7,79%); prefill 23,777 → 24,408 (+2,65%); tiempo mediano 20,665 → 19,377 s (−6,23%) | Una ejecución pareada en GitHub Actions, 50 prompts, paridad exacta, cero fallos, mismo SHA del modelo y 4 hilos decode / 1 batch. Señal prometedora de una sola ejecución; faltan repeticiones independientes. [Run 48547271814](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48547271814). |
 
 ### Reglas
 
