@@ -31,10 +31,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout exact Ronin harness revision
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref_name }}
+      - name: Fetch harness source without Git object-format assumptions
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE"
+          curl --fail --location --retry 4 \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" \
+            -o /tmp/ronin-source.tar.gz
+          tar -xzf /tmp/ronin-source.tar.gz --strip-components=1 -C "$GITHUB_WORKSPACE"
+          test -f scripts/run_llm_server_benchmark.py
 
       - name: Record runner and compiler fingerprint
         id: host
