@@ -51,7 +51,7 @@ Do not maintain a parallel GGUF reader, tokenizer, scheduler, sampler, graph eng
 - Include setup, packing, preparation, synchronization, cache misses and extra memory in the candidate's total cost. Report warm-only numbers separately and never use them as the sole promotion basis.
 - If the confidence interval overlaps zero, the result is inconclusive: do not merge. Repeat or discard.
 - If a patch is faster only on a documented CPU/ISA family, keep it behind safe dispatch and retain upstream fallback; do not make it the universal default.
-- Remove any candidate that fails the full-model speed gate, even if its microbenchmark wins.
+- Microbenchmark wins are not evidence and do not rescue a candidate that fails the full-model speed gate.
 - Roadmap work continues in parallel through profiling, reproducible baselines, test coverage, upstream sync and documentation; none of those tasks authorizes a slower runtime patch.
 
 
@@ -63,12 +63,12 @@ The first clean 50-prompt upstream holdout completed in [run 48414330093](https:
 
 Qwen3.5-4B Q4_K_M, exact model revision and SHA-256 already recorded in the benchmark manifests.
 
-1. Build pristine upstream at the pinned revision on the runner and establish the 50-prompt Qwen3.5 holdout baseline.
-2. Validate a candidate against real Q4_K weight tensors and identical activation bytes before writing any llama.cpp runtime patch.
-3. Only after real-weight correctness passes, create one isolated patch behind the existing GGML CPU operation boundary; upstream remains the default/fallback.
-4. Run paired `llama-bench` prefill/decode and deterministic output smoke on the same runner, model bytes, compiler flags and thread count.
-5. If the short gate wins, run the full 50-prompt holdout and collect TTFT, p50/p95 latency, load time and peak RSS.
-6. Keep the patch only if correctness passes and the complete workload improves. Include dispatch, packing/preparation and memory costs; no microbenchmark-only promotion.
+1. Build pristine upstream at the pinned revision on the runner and establish the 50-prompt Qwen3.5 full-model baseline.
+2. Create each hypothesis as an isolated patch from that exact pristine SHA; keep upstream as the control and fallback.
+3. Test every hypothesis directly on the complete model. Run paired/interleaved 50-prompt holdout A/B, alternating baseline/candidate order, with at least five measured repetitions after warmup.
+4. Do not use tensor, projection, synthetic-activation or `llama-bench` microbenchmark results to rank, filter or promote hypotheses. Those measurements have already produced a false lead: local Q4_K gains did not improve full-model inference.
+5. Charge all model load, preparation, cache construction, allocations, memory and cold-start costs. Compare end-to-end wall time and per-prompt latency first; also report prefill/decode, TTFT, p50/p95, RSS, failures and generated-token agreement.
+6. Keep a patch only if the complete workload is repeatably faster without a material regression elsewhere. Combine only individual full-model winners, then repeat the same complete-model A/B gate.
 
 The current preferred candidate is **V8 AVX2 full-row with a scale-only sidecar**, not V7 full-copy or VNNI. V8 passed the independent 10,000-block reference test and beat upstream on all nine real-Q4_K tensor/runner comparisons: median 1.074×, range 1.042×–1.121×. Its sidecar is 1,474,560 bytes per 13,271,040-byte tensor and preparation costs 0.81–1.11 ms. Q8_K activations were synthetic; this is not yet a full-model win. Preparation costs about 3.1–5.4 ms. Memory correction: the current full sidecar is 9,699,328 bytes, in addition to the 9,437,184-byte mapped tensor; +262,144 was only a size delta. A scale-only sidecar would be about 1,048,576 bytes, estimated, and must be benchmarked. The first real-weight attempts appeared to fail on `blk.20.ffn_down.weight`, but debugging found a benchmark setup error: the standalone harness omitted `ggml_cpu_init()`, so upstream FP16 lookup tables were uninitialized and upstream returned zero. The corrected harness passed parity on three real Qwen3.5 Q4_K tensors and measured V7 at 1.032×–1.115× (median 1.069×) on one Intel Xeon 8573C, with max absolute error ~2e-6. The current full sidecar is 13,639,680 bytes per tensor, in addition to the 13,271,040-byte mapped source; +368,640 was only a size delta. A scale-only sidecar is estimated at 1,474,560 bytes per tensor. Activations were deterministic synthetic Q8_K, not captured model activations. The three-runner repeat [48420739479](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48420739479) showed V7 full-copy was CPU-dependent: it beat upstream on EPYC 9V74 but lost on EPYC 7763, and its sidecar was 13,639,680 bytes per 13,271,040-byte tensor. V8 resolves that tradeoff with a 16-byte/block scale-only sidecar; [run 48422329821](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48422329821) shows all nine real-weight comparisons win. Next: integrate V8 behind the upstream Q4_K operation, retain upstream default/fallback, and run paired full-model A/B with RSS accounting. VNNI is rejected (about 2.5× slower than upstream). The next task is to determine whether V7 can be integrated with safe tensor lifetime/cache handling and still improve complete Qwen3.5 inference after all costs.
 
@@ -76,7 +76,7 @@ The current preferred candidate is **V8 AVX2 full-row with a scale-only sidecar*
 
 - One pinned upstream SHA, one model, same runner/toolchain/threads, and clean upstream as the immutable control.
 - Hypotheses are tested in isolated patches, each derived independently from the same upstream SHA. A bounded manual tournament is allowed; no self-triggering loops or uncontrolled fan-out.
-- Only hypotheses with positive, repeatable kernel/projection evidence proceed to full-model testing. Failed hypotheses are closed, not combined.
+- Every hypothesis is tested directly on the complete model. Kernel/projection microbenchmarks are not used to filter or rank candidates. Failed full-model hypotheses are closed, not combined.
 - Combine only individually winning patches, then re-run the complete paired gate; synergy is not assumed.
 - Workflows run only by `workflow_dispatch`; keep a single controlled experiment active at a time unless the explicit tournament requires a small fixed matrix.
 - Keep clean upstream and candidate builds/artifacts separate.
@@ -135,3 +135,10 @@ Solo se conserva un cambio si compila, pasa corrección y aumenta la velocidad i
 El torneo nativo Qwen3.5 de diez variantes terminó sin victoria: la mejor configuración VNNI/4 hilos dio 3,06 tok/s frente a 10,14 tok/s de llama.cpp (0,302×). Se descarta el runtime nativo como ruta de producción; no es una prueba del nuevo kernel VNNI integrado en upstream. Ver [el informe medido](QWEN35_NATIVE_DECODE_TOURNAMENT_2026-12-09.md).
 
 Mientras se estabiliza esta arquitectura, los workflows quedan bajo ejecución manual; nada de torneos paralelos ni matrices automáticas.
+
+
+## Full-model-only decision (2026-12-10)
+
+The V8 scale-cache experiment is rejected for runtime integration. Although its real-tensor microbenchmarks showed approximately 1.04×–1.12× speedups, the paired 50-prompt complete-model result was effectively flat: prefill 0.9984×, decode 1.0034×, holdout wall 1.0039×, TTFT 0.9863×, RSS +37.8 MiB, with 50/50 exact outputs. This is the concrete reason for removing microbenchmarks from the candidate-selection process.
+
+From this point forward, all optimization hypotheses go straight to full-model paired A/B against pristine upstream. Microbenchmarks may be inspected only after a full-model result to diagnose *why* a candidate won or lost; they cannot qualify, disqualify, rank or promote it. Primary success is repeatable end-to-end workload speed, not an isolated kernel rate. Workflows remain manual-only and bounded.
