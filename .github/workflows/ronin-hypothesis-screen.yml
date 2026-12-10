@@ -2,12 +2,6 @@ name: Ronin CPU compiler hypothesis screen
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - experiment/q4k-prefetch-hypotheses
-    paths:
-      - .github/workflows/ronin-hypothesis-screen.yml
-
 permissions:
   contents: read
 
