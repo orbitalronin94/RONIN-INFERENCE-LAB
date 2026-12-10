@@ -88,6 +88,9 @@ jobs:
           path: models/${{ env.MODEL_FILE }}
           key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
 
+      - name: Validate full-model harness syntax
+        run: python3 -m py_compile "$RUNNER_TEMP/ronin-source/scripts/run_llm_server_benchmark.py"
+
       - name: Fetch and verify pristine upstream
         run: |
           set -euo pipefail
