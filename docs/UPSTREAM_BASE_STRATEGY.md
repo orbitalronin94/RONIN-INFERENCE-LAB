@@ -130,7 +130,7 @@ Qwen3.5-4B Q4_K_M. El mejor candidato de microkernel sintético es V7 AVX2 full-
 
 ### Regla de aceptación
 
-Solo se conserva un cambio si compila, pasa corrección y aumenta la velocidad integral medida. No se aceptan regresiones de prefill/decode, latencia, arranque o memoria que anulen la ganancia. Un microbenchmark no basta. Las hipótesis que pierden se eliminan; solo se combinan ganadoras y la combinación debe volver a superar upstream.
+Solo se conserva un cambio si compila, pasa corrección y aumenta la velocidad integral medida. No se aceptan regresiones de prefill/decode, latencia, arranque o memoria que anulen la ganancia. Los microbenchmarks quedan fuera de la decisión: cada hipótesis va directamente al A/B de modelo completo. Solo se combinan ganadoras integrales y la combinación debe volver a superar upstream.
 
 El torneo nativo Qwen3.5 de diez variantes terminó sin victoria: la mejor configuración VNNI/4 hilos dio 3,06 tok/s frente a 10,14 tok/s de llama.cpp (0,302×). Se descarta el runtime nativo como ruta de producción; no es una prueba del nuevo kernel VNNI integrado en upstream. Ver [el informe medido](QWEN35_NATIVE_DECODE_TOURNAMENT_2026-12-09.md).
 
