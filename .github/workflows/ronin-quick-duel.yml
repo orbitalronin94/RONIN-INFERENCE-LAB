@@ -107,7 +107,7 @@ jobs:
             else
               git -C .runtime/upstream-source worktree add --detach "$GITHUB_WORKSPACE/.runtime/src-v9" "$UPSTREAM_COMMIT"
             fi
-            python3 scripts/patch_upstream_q4k_v9_scale_cache.py .runtime/src-v9
+            python3 scripts/patch_upstream_q4k_v9_prefetch.py .runtime/src-v9
             git -C .runtime/src-v9 diff --check
             git -C .runtime/src-v9 diff > artifacts/v9.patch
           fi
@@ -146,7 +146,7 @@ jobs:
             .runtime/upstream-source
             .runtime/src-v9
             .runtime/build-v9
-          key: ${{ runner.os }}-ronin-quick-v9-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}-${{ hashFiles('scripts/patch_upstream_q4k_v9_scale_cache.py') }}
+          key: ${{ runner.os }}-ronin-quick-v9-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}-${{ hashFiles('scripts/patch_upstream_q4k_v9_prefetch.py') }}
 
       - name: Validate frozen binaries and run tiny paired full-model A/B
         env:
