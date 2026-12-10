@@ -58,7 +58,7 @@ jobs:
               "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" -o "models/$MODEL_FILE"
           fi
           echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
-          stat --printf='model_bytes=%s\\n' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+          stat --printf='model_bytes=%s\n' "models/$MODEL_FILE" | tee artifacts/model-size.txt
 
       - name: Save verified model
         if: steps.model-cache.outputs.cache-hit != 'true'
@@ -155,7 +155,7 @@ jobs:
           report["recommendation"]="repeat_on_independent_runner" if (
               report["status"]=="measured" and report["exact_output_parity"] and report["all_50_successful"]
               and report.get("median_decode_tokens_per_second_ratio",0)>1.0) else "do_not_merge"
-          (root/"single-pair-report.json").write_text(json.dumps(report,indent=2)+"\\n")
+          (root/"single-pair-report.json").write_text(json.dumps(report,indent=2)+"\n")
           print(json.dumps(report,indent=2))
           PY
           cat artifacts/single-pair-report.json >> "$GITHUB_STEP_SUMMARY"
