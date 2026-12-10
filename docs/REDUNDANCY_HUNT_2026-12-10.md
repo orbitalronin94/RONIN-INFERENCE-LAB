@@ -54,8 +54,9 @@ Sources:
 
 | ID | Potential waste | Proposed experiment | Main risk | Priority |
 |---|---|---|---|---|
-| R1 | Re-reading/re-decoding the same Q8_K activation blocks for adjacent Q4_K output rows in the stock single-row dot path | Implement Q4_K × Q8_K `nrc=2` on x86 and enable two-row scheduling for this type only; scope it to decode/small batches because tiled matmul already handles larger batches | Register pressure, changed accumulation order, poor decode shape occupancy | 2 |
+| R1 | Re-reading/re-decoding the same Q8_K activation blocks for adjacent Q4_K output rows in the stock single-row dot path | Implement Q4_K × Q8_K `nrc=2` on x86 and enable two-row scheduling for this type only; scope it to decode/small batches because tiled matmul already handles larger batches | Register pressure, changed accumulation order, poor decode shape occupancy | 3 |
 | R2 | Qwen3-Next linear-attention block feeds the same `cur` tensor to three independent projections (`wqkv`, `wqkv_gate`, `ssm_beta_alpha`); each `mul_mat` can independently pack that same activation to Q8_K | Add a diagnostic conversion trace keyed by source tensor identity + target dot type + shape; then prototype graph-lifetime reuse if duplicate bytes/time are material | Cache lifetime, graph concurrency, differing target dot types, aliasing | **1** |
+| R3 | Qwen3-Next repeats Q/K heads into a larger V-head count before GDN, materializing two expanded tensors | Add explicit interleaved Q/K broadcast mode to GDN and bypass both `REPEAT` ops on CPU; audit every backend before making the graph change global | Tiled vs interleaved head mapping, backend compatibility, contiguous-row assumptions | 2 |
 | R2 | The same hidden-state row may be converted to Q8_K independently by separate matmul nodes (e.g. sibling projections or expert paths) | Trace graph node inputs and count repeated (source tensor, target quant type, shape) conversions; only then prototype graph-lifetime packed-RHS reuse | Lifetime, aliasing, thread synchronization, extra memory, graph reuse semantics | 2 |
 | R3 | Same activation data may be packed to the same dot type for separate operators with different weight types | Extend R2 trace across Q4_K/Q5_K/Q6_K consumers; cache only when the exact source tensor and quantized representation match | Cache key correctness and memory lifetime | 3 |
 | R4 | Temporary work-buffer setup and repeated per-op dispatch/barriers may dominate small decode matmuls | Profile graph node timings and count barriers/bytes before changing scheduler | Instrumentation overhead; changes can shift scheduling | 4 |
@@ -129,3 +130,27 @@ Pinned sources:
 5. Keep R1 as a separate decode-only experiment; do not combine it with R2.
 6. Run arithmetic correctness and exact output parity, then the five interleaved full-model 50-prompt pairs.
 7. Only retain a candidate with repeatable end-to-end speed gain and no material memory regression.
+
+
+## Additional candidate: remove Q/K head-repeat materialization before Gated Delta Net
+
+The Qwen3-Next builder has an explicit conditional expansion when `num_k_heads != num_v_heads`:
+
+- reshape Q and K to insert a singleton head dimension;
+- call `ggml_repeat_4d` on both tensors by `repeat_factor = num_v_heads / num_k_heads`;
+- reshape each expanded result back to the full value-head count.
+
+At the pinned revision, `ggml_repeat_4d` creates a new tensor with `GGML_OP_REPEAT`, and the CPU implementation writes repeated values into that output. This is not a view-only reshape: it materializes two expanded activation tensors every linear-attention layer where the head counts differ.
+
+The GDN API header itself contains a TODO for explicit Q/K broadcast configuration and documents `H_v % H_k == 0`. The CPU GDN kernel already indexes source Q/K heads with modulo (`iv1 % neq1`, `iv1 % nek1`), which implements **tiled** broadcasting. But the model builder's repeat/reshape sequence produces an **interleaved** repetition pattern. Removing the repeats and relying on modulo would therefore silently change head-to-vector mapping and is not correct.
+
+A viable experiment is to add an explicit GDN broadcast mode (tiled vs interleaved), preserve the builder's current interleaved semantics, and have the CPU kernel select source head `iv1 / repeat_factor` for the interleaved case. Then the graph can pass the smaller Q/K tensors directly and avoid two repeat materializations. This needs parity tests against the current expanded tensors and backend-by-backend audit before a global graph change.
+
+Pinned sources:
+- [Qwen3-Next Q/K repeat sequence](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/src/models/qwen3next.cpp#L505-L535)
+- [GDN API's broadcast TODO and shape contract](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/include/ggml.h#L2466-L2490)
+- [CPU GDN tiled-head indexing](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/ops.cpp#L11378-L11395)
+- [REPEAT creates an output tensor](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml.c#L2599-L2620)
+- [CPU REPEAT implementation](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/ops.cpp#L1100-L1180)
+
+This is lower priority than R2: the tensors may be small in decode, but it is a direct pair of avoidable copies and a clear CPU-specific kernel opportunity.
