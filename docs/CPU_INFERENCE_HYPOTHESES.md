@@ -33,3 +33,28 @@ All hypotheses are evaluated on the **complete Qwen3.5-4B Q4_K_M model**, with t
 - Decode is the primary target; prefill must not regress materially (screen floor 0.98x).
 - TTFT and wall time are reported separately; startup/model loading is not mixed into steady-state decode.
 - A 4-prompt run is only a cheap falsification screen, not merge evidence.
+
+
+## 2026-12-10 compiler-screen results
+
+The four-prompt pilot is a rejection screen only. All four prompts completed, but all four reached the 64-token generation cap, so none of these numbers is merge evidence.
+
+| Candidate | Decode ratio | Prefill ratio | Exact output parity | Decision |
+|---|---:|---:|---|---|
+| V9 software prefetch | 0.9845x | 1.0127x | yes | Reject: decode regressed |
+| H2 `-flto=auto` | 1.0143x | 1.0002x | yes | Advance to full holdout |
+| H3 `-fno-semantic-interposition` | 0.9699x | 0.9817x | yes | Reject |
+| H4 `-funroll-loops` | 0.9951x | 1.0534x | yes | Advance only to verify prefill signal |
+
+Pilot artifacts: Quick Duel run 48519456658; compiler screen run 48519465901.
+These are four-prompt smoke tests, not the 50-prompt holdout.
+
+## Full validation protocol queued
+
+- H2 LTO and H4 loop-unroll are tested independently against pristine upstream.
+- Five paired cycles per candidate, each side running all 50 prompts with the full model resident.
+- Order alternates baseline/candidate then candidate/baseline to reduce drift bias.
+- 4 CPU threads, identical GGUF SHA, upstream commit, prompt order, context, seed and 192-token generation cap.
+- Report per-pair decode and prefill ratios, geometric mean, 95% Student-t interval on log ratios, exact response parity, success counts, truncation counts and peak RSS.
+- A candidate advances only if the decode interval excludes 1.00x, all 50 prompts succeed in every run, output parity holds and peak RSS does not regress by more than 3%.
+- Any apparent winner must be repeated on a second independent hosted runner before merge. The 1.20x decode target remains the stretch goal, not an assumed result.
