@@ -39,6 +39,8 @@ This is important: do not propose a duplicate conversion that upstream already r
 
 On x86, Q4_K advertises `nrows=1`. For a given activation vector, each output-row dot therefore processes the same Q8_K activation blocks again while reading a different Q4_K weight row. The scheduler has a multi-row contract (`num_rows_per_vec_dot`, temporary interleaved results, then `ggml_deinterleave_f32`), but the x86 Q4_K kernel currently asserts `nrc == 1`.
 
+There is already a useful upstream precedent: the ARM Q4_K implementation accepts `nrc=2` under its SVE + MATMUL_INT8 path and interleaves two weight rows. This proves the scheduler/dot ABI is used for real multi-row Q4_K work on another architecture, but it does not mean the ARM implementation can be copied to AVX2. See [pinned ARM implementation](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/arch/arm/quants.c#L2567-L2676).
+
 This makes a two-row Q4_K × Q8_K kernel the first concrete redundancy experiment: load/decode an activation block once, apply it to two independent weight rows, and accumulate two outputs. Start with two rows, not four; expand only if register pressure and measured decode throughput justify it.
 
 The change must update the dot implementation and the CPU trait together. Merely changing `nrows` is invalid because the x86 dot function currently asserts one row and the scheduler's output layout must be respected.
