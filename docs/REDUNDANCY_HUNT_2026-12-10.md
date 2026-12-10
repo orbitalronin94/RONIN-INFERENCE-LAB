@@ -54,7 +54,8 @@ Sources:
 
 | ID | Potential waste | Proposed experiment | Main risk | Priority |
 |---|---|---|---|---|
-| R1 | Re-reading/re-decoding the same Q8_K activation blocks for adjacent Q4_K output rows | Implement Q4_K × Q8_K `nrc=2` on x86 and enable two-row scheduling for this type only | Register pressure, changed accumulation order, poor decode shape occupancy | **1** |
+| R1 | Re-reading/re-decoding the same Q8_K activation blocks for adjacent Q4_K output rows in the stock single-row dot path | Implement Q4_K × Q8_K `nrc=2` on x86 and enable two-row scheduling for this type only; scope it to decode/small batches because tiled matmul already handles larger batches | Register pressure, changed accumulation order, poor decode shape occupancy | 2 |
+| R2 | Qwen3-Next linear-attention block feeds the same `cur` tensor to three independent projections (`wqkv`, `wqkv_gate`, `ssm_beta_alpha`); each `mul_mat` can independently pack that same activation to Q8_K | Add a diagnostic conversion trace keyed by source tensor identity + target dot type + shape; then prototype graph-lifetime reuse if duplicate bytes/time are material | Cache lifetime, graph concurrency, differing target dot types, aliasing | **1** |
 | R2 | The same hidden-state row may be converted to Q8_K independently by separate matmul nodes (e.g. sibling projections or expert paths) | Trace graph node inputs and count repeated (source tensor, target quant type, shape) conversions; only then prototype graph-lifetime packed-RHS reuse | Lifetime, aliasing, thread synchronization, extra memory, graph reuse semantics | 2 |
 | R3 | Same activation data may be packed to the same dot type for separate operators with different weight types | Extend R2 trace across Q4_K/Q5_K/Q6_K consumers; cache only when the exact source tensor and quantized representation match | Cache key correctness and memory lifetime | 3 |
 | R4 | Temporary work-buffer setup and repeated per-op dispatch/barriers may dominate small decode matmuls | Profile graph node timings and count barriers/bytes before changing scheduler | Instrumentation overhead; changes can shift scheduling | 4 |
@@ -81,3 +82,50 @@ Sources:
 ## Current conclusion
 
 The source audit has found one concrete, testable reuse opportunity (R1), not proof that llama.cpp is full of waste. Upstream already quantizes the RHS once per matmul and reuses it across output rows at the scheduler level. The next question is whether x86 Q4_K can share the *loaded/decoded activation block* across two adjacent weight rows without paying more in registers or scheduling overhead.
+
+
+## Additional source-audit finding: repeated RHS packing in Qwen3-Next linear-attention blocks
+
+The pinned model graph builder contains a stronger graph-level candidate than the original R1 kernel idea.
+
+In `src/models/qwen3next.cpp`:
+
+1. `build_layer_attn_linear(cur, il)` calls `build_qkvz(cur, il)`.
+2. In the optimized `wqkv` path, `build_qkvz` constructs:
+   - `build_lora_mm(layer.wqkv, input)`;
+   - `build_lora_mm(layer.wqkv_gate, input)`.
+3. Back in `build_layer_attn_linear`, it also constructs:
+   - `build_lora_mm(layer.ssm_beta_alpha, cur)`.
+
+The same `cur` tensor is passed as the RHS to all three independent projection nodes. These are separate `MUL_MAT` operations, not one fused operation. The generic CPU `MUL_MAT` path packs a non-dot-type RHS into the selected `vec_dot_type` inside each operation's work buffer. Therefore, when these three weight tensors select the same dot input type (Q4_K/Q5_K/Q6_K all use Q8_K in the CPU traits at this pin), the same activation row is a candidate for three independent Q8_K packings per linear-attention layer.
+
+This is a **source-level duplicate-work candidate**, not yet a runtime-confirmed count for the exact downloaded GGUF. The exact weight types and graph-node execution need a diagnostic trace. The cache must key on source tensor identity, source layout/shape/strides, target dot type, and graph execution lifetime; pointer equality alone is insufficient if storage is reused or views differ.
+
+Pinned sources:
+- [Qwen3-Next projection builder](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/src/models/qwen3next.cpp#L380-L445)
+- [Qwen3-Next linear-attention block](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/src/models/qwen3next.cpp#L510-L560)
+- [CPU RHS packing inside MUL_MAT](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/ggml-cpu.c#L1419-L1473)
+- [Q4_K/Q5_K/Q6_K CPU dot-type traits](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/ggml-cpu.c#L320-L365)
+
+### R1 scope correction: tiled matmul already addresses the large-batch case
+
+The same pinned source has an x86 tiled K-quant matmul path. It accepts Q4_K and Q8_K/F32 inputs, builds activation tiles, and reuses the packed/reordered activation tile across multiple weight rows in its microkernel. However, the tiled path is only selected when the RHS row count is at least 8 (unless explicitly forced for testing). For decode with one token/row, it falls back to the stock dot-product path.
+
+Consequently:
+- R1 is a decode/small-batch hypothesis, not a general claim that all x86 Q4_K matmuls reread activations inefficiently.
+- Prefill at batch sizes >= 8 may already use the tiled path; a new two-row dot kernel may not run there.
+- R2 is now the top audit priority because it targets redundant activation packing across separate graph nodes, which the per-op tiled kernel cannot automatically share.
+
+Pinned sources:
+- [tiled Q4_K support and activation unpack](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/tiled/tiled.cpp#L29800-L29900)
+- [tiled minimum batch gate](https://github.com/ggml-org/llama.cpp/blob/756aea708a097e27c1aa437c4f1a2059c592ab8a/ggml/src/ggml-cpu/tiled/tiled.cpp#L56400-L57400)
+
+## Revised investigation sequence
+
+1. Finish the current isolated compiler-flag validation.
+2. Confirm the exact model architecture and the presence/types of `wqkv`, `wqkv_gate`, and `ssm_beta_alpha` in the benchmark GGUF.
+3. Add a diagnostic-only trace for repeated RHS packing, keyed by source tensor identity, shape/strides and dot type; count bytes and time per graph execution.
+4. If the three Qwen3-Next projections really pack the same source to Q8_K independently, prototype graph-lifetime packed-RHS reuse. Preserve the existing per-op fallback.
+5. Keep R1 as a separate decode-only experiment; do not combine it with R2.
+6. Run arithmetic correctness and exact output parity, then the five interleaved full-model 50-prompt pairs.
+7. Only retain a candidate with repeatable end-to-end speed gain and no material memory regression.
