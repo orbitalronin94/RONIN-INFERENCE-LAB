@@ -79,7 +79,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .runtime/build-v8
-          key: ${{ runner.os }}-ronin-quick-v8-${{ env.UPSTREAM_COMMIT }}-${{ hashFiles('scripts/patch_upstream_q4k_v8_scale_cache.py') }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}
+          key: ${{ runner.os }}-ronin-quick-v8-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}-${{ hashFiles('scripts/patch_upstream_q4k_v8_scale_cache.py') }}
+          restore-keys: |
+            ${{ runner.os }}-ronin-quick-v8-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}-
 
       - name: Prepare only missing source trees
         if: steps.baseline-cache.outputs.cache-hit != 'true' || steps.v8-cache.outputs.cache-hit != 'true'
@@ -130,7 +132,9 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .runtime/build-v8
-          key: ${{ runner.os }}-ronin-quick-v8-${{ env.UPSTREAM_COMMIT }}-${{ hashFiles('scripts/patch_upstream_q4k_v8_scale_cache.py') }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}
+          key: ${{ runner.os }}-ronin-quick-v8-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}-${{ hashFiles('scripts/patch_upstream_q4k_v8_scale_cache.py') }}
+          restore-keys: |
+            ${{ runner.os }}-ronin-quick-v8-${{ env.UPSTREAM_COMMIT }}-${{ steps.host.outputs.compiler }}-${{ steps.host.outputs.cmake }}-${{ steps.host.outputs.cpu }}-
 
       - name: Validate frozen binaries and run tiny paired full-model A/B
         env:
