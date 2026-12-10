@@ -1,4 +1,4 @@
-# Validate GDN declaration context against pinned upstream before model restore.
+# Validate exact GDN declaration context against pinned upstream before model restore.
 name: Qwen3.5 CPU interleaved GDN broadcast — single full-model pair
 # Patch validation rerun: corrected unified diff hunk counts.
 
