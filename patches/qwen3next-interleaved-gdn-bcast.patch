@@ -2,12 +2,12 @@ diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
 index 0000000..0000000 100644
 --- a/ggml/include/ggml.h
 +++ b/ggml/include/ggml.h
-@@ -2479,6 +2479,9 @@
+@@ -2479,4 +2479,8 @@
              struct ggml_tensor  * n_rep,
              bool                  keep);
  
 +    // Opt in to interleaved Q/K head broadcasting for GDN. The tensor must be
-+       // the GATED_DELTA_NET result; intended for CPU-only graph paths.
++    // the GATED_DELTA_NET result; intended for CPU-only graph paths.
 +    GGML_API void ggml_gated_delta_net_set_interleaved_bcast(struct ggml_tensor * result);
 +
      // the output packs the attention scores [S_v, H_v, n_tokens, n_seqs] followed by K state snapshots
@@ -15,7 +15,7 @@ diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
 index 0000000..0000000 100644
 --- a/ggml/src/ggml.c
 +++ b/ggml/src/ggml.c
-@@ -6632,6 +6632,13 @@ struct ggml_tensor * ggml_gated_delta_net_ext(
+@@ -6632,6 +6632,12 @@ struct ggml_tensor * ggml_gated_delta_net_ext(
      return ggml_gated_delta_net_impl(ctx, q, k, v, g, beta, state, pend_k, pend_v, pend_gb, n_rep, 1, keep);
  }
  
@@ -32,7 +32,7 @@ diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
 index 0000000..0000000 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
-@@ -11378,8 +11378,19 @@ static void ggml_compute_forward_gated_delta_net_one_chunk(
+@@ -11378,7 +11378,12 @@ static void ggml_compute_forward_gated_delta_net_one_chunk(
      const float * state_in_base = (const float *)src_state->data;
  
    //const int64_t rq1 = nev1 / neq1;
@@ -45,7 +45,7 @@ index 0000000..0000000 100644
      const int64_t rq3 = nev3 / neq3;
      const int64_t rk3 = nev3 / nek3;
  
-@@ -11390,8 +11401,8 @@ static void ggml_compute_forward_gated_delta_net_one_chunk(
+@@ -11390,9 +11395,9 @@ static void ggml_compute_forward_gated_delta_net_one_chunk(
      for (int64_t ir = ir0; ir < ir1; ++ir) {
          const int64_t iv1 = ir % H; // head_index
          const int64_t iv3 = ir / H; // sequence
@@ -61,7 +61,7 @@ diff --git a/src/models/qwen3next.cpp b/src/models/qwen3next.cpp
 index 0000000..0000000 100644
 --- a/src/models/qwen3next.cpp
 +++ b/src/models/qwen3next.cpp
-@@ -503,27 +503,6 @@
+@@ -503,30 +503,11 @@
 -    // if head keys and value keys are different, repeat to force tensors into matching shapes
 -    // TODO: avoid repeats for fused GDN, needs broadcast configuration for GDN op [TAG_GGML_GDN_BCAST]
 -    if (num_k_heads != num_v_heads) {
