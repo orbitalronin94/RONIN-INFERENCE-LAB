@@ -1,0 +1,228 @@
+# DRAFT — H1 paired full-model A/B workflow
+#
+# This file lives in docs/ because the installed Muse GitHub App has no
+# `workflows` permission and cannot create files under .github/workflows/.
+# To use it: copy it to .github/workflows/benchmark-upstream-h1-ab.yml
+# (browser UI or an authenticated git push), then dispatch it with
+# ref ronin/muse-1-2x-work, arm = pinning | fa | kvq8, repetitions = 5.
+#
+# Design: one job, one runner, control and arm interleaved per repetition
+# (odd reps: control first; even reps: arm first) so the comparison is
+# paired on the same host. Arms are runtime config only, no code change:
+#   pinning: taskset -c 0-3 around the harness (server inherits affinity)
+#   fa:      LLAMA_ARG_FLASH_ATTN=on (llama-server env)
+#   kvq8:    LLAMA_ARG_CACHE_TYPE_K=q8_0 + LLAMA_ARG_CACHE_TYPE_V=q8_0
+# Gate (repo rules): accept an arm only if median decode >=1.05x AND median
+# wall >=1.05x, TTFT no worse than 2%, identical outputs, RSS +<=1%.
+# Expected honest gain for H1 as a whole: 0-5%, NOT 1.2x. Its job is to
+# quantify overhead/variance and close the config route before kernels.
+
+name: H1 phase-plan — paired full-model A/B
+
+on:
+  workflow_dispatch:
+    inputs:
+      arm:
+        description: Candidate arm (control is always the paired baseline)
+        required: true
+        default: "pinning"
+        type: choice
+        options: ["pinning", "fa", "kvq8"]
+      repetitions:
+        description: Paired repetitions (control + arm per repetition)
+        required: true
+        default: "5"
+        type: choice
+        options: ["5"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-h1-ab
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+
+jobs:
+  h1-ab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Download exact benchmark harness snapshot
+        env:
+          SOURCE_REF: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ronin-source"
+          curl --fail --location --retry 4 "https://codeload.github.com/$GITHUB_REPOSITORY/tar.gz/$SOURCE_REF" -o "$RUNNER_TEMP/ronin-source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/ronin-source.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/ronin-source"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git python3
+
+      - name: Record runner and toolchain
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          lscpu | tee artifacts/lscpu.txt
+          free -h | tee artifacts/memory.txt
+          c++ --version | head -n1 | tee artifacts/compiler-version.txt
+          cmake --version | head -n1 | tee artifacts/cmake-version.txt
+          grep -m1 -E '^flags[[:space:]]*:' /proc/cpuinfo | tee artifacts/cpu-flags.txt
+          printf 'upstream_commit=%s\nmodel_sha256=%s\narm=%s\n' "$UPSTREAM_COMMIT" "$MODEL_SHA256" "${{ github.event.inputs.arm }}" | tee artifacts/pins.txt
+
+      - name: Restore pinned model cache
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify pinned model
+        run: |
+          set -euo pipefail
+          mkdir -p models
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+              -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+          stat --printf='model_bytes=%s\n' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+
+      - name: Save verified model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Validate full-model harness syntax
+        run: python3 -m py_compile "$RUNNER_TEMP/ronin-source/scripts/run_llm_server_benchmark.py"
+
+      - name: Fetch and verify pristine upstream
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-upstream"
+          git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/llama-upstream" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+
+      - name: Build pristine upstream llama-server
+        run: |
+          set -euo pipefail
+          cmake -S "$RUNNER_TEMP/llama-upstream" -B "$RUNNER_TEMP/llama-upstream/build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
+          cmake --build "$RUNNER_TEMP/llama-upstream/build" --config Release --target llama-server -j4
+          test -x "$RUNNER_TEMP/llama-upstream/build/bin/llama-server"
+
+      - name: Run paired A/B holdouts (control vs arm, interleaved order)
+        env:
+          ARM: ${{ github.event.inputs.arm }}
+          REPETITIONS: ${{ github.event.inputs.repetitions }}
+        run: |
+          set -euo pipefail
+          server="$RUNNER_TEMP/llama-upstream/build/bin/llama-server"
+          harness="$RUNNER_TEMP/ronin-source/scripts/run_llm_server_benchmark.py"
+          holdout="$RUNNER_TEMP/ronin-source/benchmarks/text-holdout-50.jsonl"
+          run_one() {
+            local label="$1" out="$2"
+            case "$label" in
+              control) env -u LLAMA_ARG_FLASH_ATTN -u LLAMA_ARG_CACHE_TYPE_K -u LLAMA_ARG_CACHE_TYPE_V \
+                  python3 "$harness" --model "models/$MODEL_FILE" --llama-server "$server" \
+                  --skip-llama-bench --holdout "$holdout" --threads 4 --max-items 50 \
+                  --warmup-items 3 --max-new-tokens 256 --context-size 2048 --output "$out" ;;
+              pinning) taskset -c 0-3 env -u LLAMA_ARG_FLASH_ATTN -u LLAMA_ARG_CACHE_TYPE_K -u LLAMA_ARG_CACHE_TYPE_V \
+                  python3 "$harness" --model "models/$MODEL_FILE" --llama-server "$server" \
+                  --skip-llama-bench --holdout "$holdout" --threads 4 --max-items 50 \
+                  --warmup-items 3 --max-new-tokens 256 --context-size 2048 --output "$out" ;;
+              fa) LLAMA_ARG_FLASH_ATTN=on \
+                  python3 "$harness" --model "models/$MODEL_FILE" --llama-server "$server" \
+                  --skip-llama-bench --holdout "$holdout" --threads 4 --max-items 50 \
+                  --warmup-items 3 --max-new-tokens 256 --context-size 2048 --output "$out" ;;
+              kvq8) LLAMA_ARG_CACHE_TYPE_K=q8_0 LLAMA_ARG_CACHE_TYPE_V=q8_0 \
+                  python3 "$harness" --model "models/$MODEL_FILE" --llama-server "$server" \
+                  --skip-llama-bench --holdout "$holdout" --threads 4 --max-items 50 \
+                  --warmup-items 3 --max-new-tokens 256 --context-size 2048 --output "$out" ;;
+            esac
+          }
+          for repetition in $(seq 1 "$REPETITIONS"); do
+            echo "::group::Paired repetition $repetition/$REPETITIONS (arm=$ARM)"
+            if (( repetition % 2 == 1 )); then
+              run_one control "artifacts/repetition-$repetition/control"
+              run_one "$ARM" "artifacts/repetition-$repetition/$ARM"
+            else
+              run_one "$ARM" "artifacts/repetition-$repetition/$ARM"
+              run_one control "artifacts/repetition-$repetition/control"
+            fi
+            echo "::endgroup::"
+          done
+
+      - name: Aggregate paired A/B ratios
+        if: always()
+        env:
+          ARM: ${{ github.event.inputs.arm }}
+        run: |
+          python3 - <<'PY'
+          import json, statistics, os
+          from pathlib import Path
+          arm = os.environ["ARM"]
+          root = Path("artifacts")
+          keys = ("median_decode_tokens_per_second", "median_prefill_tokens_per_second",
+                  "median_wall_seconds", "median_ttft_seconds", "peak_child_rss_mb")
+          pairs = []
+          for i in range(1, 6):
+              c = root / f"repetition-{i}" / "control" / "summary.json"
+              a = root / f"repetition-{i}" / arm / "summary.json"
+              if c.exists() and a.exists():
+                  pairs.append({"repetition": i, "control": json.loads(c.read_text()),
+                                "arm": json.loads(a.read_text())})
+          ratios = {}
+          for key in keys:
+              vals = []
+              for p in pairs:
+                  cv, av = p["control"].get(key), p["arm"].get(key)
+                  if isinstance(cv, (int, float)) and isinstance(av, (int, float)) and cv:
+                      vals.append(av / cv if "wall" not in key and "ttft" not in key else cv / av)
+              ratios[key] = {"values": vals, "median": statistics.median(vals) if vals else None,
+                             "min": min(vals) if vals else None, "max": max(vals) if vals else None}
+          out = {"gate": "full_model_only", "arm": arm, "paired_repetitions": len(pairs),
+                 "pairs": pairs, "ratio_arm_over_control": ratios,
+                 "note": "Ratios are arm/control for decode/prefill/RSS, control/arm for wall/TTFT (higher is better in all cases)."}
+          (root / f"h1-{arm}-ab.json").write_text(json.dumps(out, indent=2) + "\n")
+          lines = [f"# H1 paired A/B: {arm} vs control", "", f"Paired repetitions: {len(pairs)}/5", "",
+                   "| Metric | Median ratio (higher is better) | Min | Max |", "|---|---:|---:|---:|"]
+          for key, label in (("median_decode_tokens_per_second", "Decode tok/s"),
+                             ("median_prefill_tokens_per_second", "Prefill tok/s"),
+                             ("median_wall_seconds", "Wall (inverted)"),
+                             ("median_ttft_seconds", "TTFT (inverted)"),
+                             ("peak_child_rss_mb", "Peak RSS")):
+              d = ratios[key]
+              fmt = lambda x: "—" if x is None else f"{x:.4f}"
+              lines.append(f"| {label} | {fmt(d['median'])} | {fmt(d['min'])} | {fmt(d['max'])} |")
+          (root / f"h1-{arm}-ab.md").write_text("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          PY
+          cat "artifacts/h1-${ARM}-ab.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload H1 A/B evidence
+        if: always()
+        env:
+          ARM: ${{ github.event.inputs.arm }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-h1-${{ env.ARM }}-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
