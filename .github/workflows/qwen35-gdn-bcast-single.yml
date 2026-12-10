@@ -7,6 +7,7 @@ on:
       - experiment/q4k-prefetch-hypotheses
     paths:
       - .github/workflows/qwen35-gdn-bcast-single.yml
+      - patches/qwen3next-interleaved-gdn-bcast.patch
 
 permissions:
   contents: read
