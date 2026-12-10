@@ -2,6 +2,13 @@ name: Ronin Quick Duel — H1 software prefetch
 
 on:
   workflow_dispatch:
+  # One-shot experiment branch trigger: a commit to this branch starts the duel.
+  push:
+    branches:
+      - experiment/q4k-prefetch-hypotheses
+    paths:
+      - .github/workflows/ronin-quick-duel.yml
+      - scripts/patch_upstream_q4k_v9_prefetch.py
 
 permissions:
   contents: read
