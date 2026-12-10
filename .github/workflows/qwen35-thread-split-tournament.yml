@@ -1,4 +1,5 @@
 name: Qwen3.5 CPU thread-split tournament — 10 full-model pairs
+# Explicitly retriggered after adding the threads-batch benchmark parameter.
 
 on:
   workflow_dispatch:
