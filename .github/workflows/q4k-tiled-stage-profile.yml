@@ -26,6 +26,7 @@ env:
   MODEL_REVISION: 8d43d97
   MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
   MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  # v7 caller probe reports first observations for each MUL_MAT source tensor type.
   PROFILE_MODE: ${{ github.event.inputs.repeats || 'smoke' }}
   MAX_ITEMS: ${{ github.event.inputs.repeats == 'full' && '50' || '5' }}
   WARMUP_ITEMS: ${{ github.event.inputs.repeats == 'full' && '3' || '1' }}
