@@ -9,12 +9,6 @@ on:
         default: "smoke"
         type: choice
         options: ["smoke", "full"]
-  push:
-    branches: ["research/tiled-q4k-stage-profile"]
-    paths:
-      - ".github/workflows/q4k-tiled-stage-profile.yml"
-      - "scripts/summarize_tiled_q4k_profile.py"
-      - "scripts/instrument_tiled_q4k.py"
 
 permissions:
   contents: read
