@@ -32,3 +32,8 @@ The 35B-A3B model from the post is not a valid workload for a 16-GB CPU runner: 
 Each engine is measured with 4 threads, a 512-token prompt, 64 generated tokens and 3 repetitions, on the same hosted runner. The built-in benchmark implementations do not necessarily use identical prompt contents or timing boundaries. This is a **screening workflow**, not a final head-to-head claim.
 
 Any promising result must be followed by an identical-prompt, paired full-model benchmark and output/quality validation before integration or performance claims. No merge is performed by this workflow.
+
+
+## Launch
+
+Manually requested by the project owner; the branch push trigger is used to start the diagnostic workflow.
