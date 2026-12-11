@@ -15,7 +15,7 @@ include("#include <cstring>", "#include <chrono>\n#include <cstdio>\n#include <a
 
 profile = r"""
 namespace ronin_tiled_profile {
-struct BootMarker { BootMarker() { std::fprintf(stderr, "RONIN_TILED_BOOT linked=1\\n"); } };
+struct BootMarker { BootMarker() { std::fprintf(stderr, "RONIN_TILED_BOOT linked=1\n"); } };
 static BootMarker boot_marker;
 struct Counters { unsigned long long ns[6] = {}; unsigned long long calls[6] = {}; };
 static thread_local Counters counters;
