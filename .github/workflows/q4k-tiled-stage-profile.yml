@@ -109,7 +109,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .cache/llama
-          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v8
+          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v9
 
       - name: Fetch pinned upstream
         if: steps.llama-build-cache.outputs.cache-hit != 'true'
@@ -129,6 +129,7 @@ jobs:
           grep -n "RONIN_TILED_BOOT" "$GITHUB_WORKSPACE/.cache/llama/ggml/src/ggml-cpu/tiled/tiled.cpp"
           python3 "$RUNNER_TEMP/ronin-source/scripts/instrument_tiled_q4k_caller.py" "$GITHUB_WORKSPACE/.cache/llama/ggml/src/ggml-cpu/ggml-cpu.c"
           grep -n "RONIN_MULMAT_TYPE" "$GITHUB_WORKSPACE/.cache/llama/ggml/src/ggml-cpu/ggml-cpu.c"
+          grep -n "RONIN_MULMAT_ID_TYPE" "$GITHUB_WORKSPACE/.cache/llama/ggml/src/ggml-cpu/ggml-cpu.c"
 
       - name: Build instrumented llama-server (cache miss only)
         if: steps.llama-build-cache.outputs.cache-hit != 'true'
@@ -152,7 +153,7 @@ jobs:
           test -x "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server"
           sha256sum "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server" | tee artifacts/llama-server.sha256
           find "$GITHUB_WORKSPACE/.cache/llama/build" -type f \( -name '*.so*' -o -name 'llama-server' \) -print0 | xargs -0 -r strings | grep "RONIN_MULMAT_TYPE type=" >/dev/null
-          printf 'cache_key=llama-server-q4k-profile-ubuntu-24.04-gcc13-%s-instrument-v8\n' "$UPSTREAM_COMMIT" | tee artifacts/llama-server-build.txt
+          printf 'cache_key=llama-server-q4k-profile-ubuntu-24.04-gcc13-%s-instrument-v9\n' "$UPSTREAM_COMMIT" | tee artifacts/llama-server-build.txt
           printf 'cache_hit=%s\n' "${{ steps.llama-build-cache.outputs.cache-hit || 'miss' }}" | tee -a artifacts/llama-server-build.txt
 
       - name: Save frozen instrumented llama-server cache
@@ -160,7 +161,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .cache/llama
-          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v8
+          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v9
 
       - name: Run instrumented tiled-on full-model profile
         env:
