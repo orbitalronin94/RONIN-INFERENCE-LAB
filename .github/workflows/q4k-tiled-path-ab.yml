@@ -21,7 +21,7 @@ permissions:
 env:
   UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
   MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
-  MODEL_REVISION: 8d43d97
+  MODEL_REVISION: main
   MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
   MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e2e0c0953ef8254a89c14
   REPEATS: ${{ github.event.inputs.repeats || '3' }}
@@ -66,8 +66,8 @@ jobs:
           set -euo pipefail
           mkdir -p models
           if [[ ! -s "models/$MODEL_FILE" ]]; then
-            curl --fail --location --retry 5 --retry-delay 3 \
-              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+            curl --fail --location --retry 5 --retry-all-errors --retry-delay 3 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE?download=true" \
               -o "models/$MODEL_FILE"
           fi
           echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
