@@ -105,7 +105,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .cache/llama
-          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v3
+          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v4
 
       - name: Fetch pinned upstream
         if: steps.llama-build-cache.outputs.cache-hit != 'true'
@@ -122,6 +122,7 @@ jobs:
           set -euo pipefail
           python3 "$RUNNER_TEMP/ronin-source/scripts/instrument_tiled_q4k.py" "$GITHUB_WORKSPACE/.cache/llama/ggml/src/ggml-cpu/tiled/tiled.cpp"
           grep -n "RONIN_TILED_PROFILE" "$GITHUB_WORKSPACE/.cache/llama/ggml/src/ggml-cpu/tiled/tiled.cpp"
+          grep -n "RONIN_TILED_BOOT" "$GITHUB_WORKSPACE/.cache/llama/ggml/src/ggml-cpu/tiled/tiled.cpp"
           python3 "$RUNNER_TEMP/ronin-source/scripts/instrument_tiled_q4k_caller.py" "$GITHUB_WORKSPACE/.cache/llama/ggml/src/ggml-cpu/ggml-cpu.c"
           grep -n "RONIN_MULMAT_CALL" "$GITHUB_WORKSPACE/.cache/llama/ggml/src/ggml-cpu/ggml-cpu.c"
 
@@ -138,6 +139,7 @@ jobs:
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON
           cmake --build "$GITHUB_WORKSPACE/.cache/llama/build" --config Release --target llama-server -j4
           test -x "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server"
+          strings "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server" | grep -q "RONIN_TILED_BOOT"
 
       - name: Verify frozen llama-server
         run: |
@@ -145,7 +147,7 @@ jobs:
           test "$(git -C "$GITHUB_WORKSPACE/.cache/llama" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
           test -x "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server"
           sha256sum "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server" | tee artifacts/llama-server.sha256
-          printf 'cache_key=llama-server-q4k-profile-ubuntu-24.04-gcc13-%s-instrument-v3\n' "$UPSTREAM_COMMIT" | tee artifacts/llama-server-build.txt
+          printf 'cache_key=llama-server-q4k-profile-ubuntu-24.04-gcc13-%s-instrument-v4\n' "$UPSTREAM_COMMIT" | tee artifacts/llama-server-build.txt
           printf 'cache_hit=%s\n' "${{ steps.llama-build-cache.outputs.cache-hit || 'miss' }}" | tee -a artifacts/llama-server-build.txt
 
       - name: Save frozen instrumented llama-server cache
@@ -153,7 +155,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .cache/llama
-          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v3
+          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v4
 
       - name: Run instrumented tiled-on full-model profile
         env:
