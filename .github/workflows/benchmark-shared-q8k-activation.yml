@@ -1,0 +1,162 @@
+name: H12 shared Q8_K activation reuse — paired full-model A/B
+
+on:
+  push:
+    branches:
+      - experiment/shared-q8k-activation-reuse
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-h12-shared-q8k-activation-reuse
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+
+jobs:
+  paired-ab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Download exact Ronin harness snapshot
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ronin-source"
+          curl --fail --location --retry 4 \
+            "https://codeload.github.com/$GITHUB_REPOSITORY/tar.gz/$SOURCE_SHA" \
+            -o "$RUNNER_TEMP/ronin-source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/ronin-source.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/ronin-source"
+          test -f "$RUNNER_TEMP/ronin-source/scripts/patch_upstream_shared_q8k_activation.py"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git python3
+
+      - name: Record runner and toolchain
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          lscpu | tee artifacts/lscpu.txt
+          free -h | tee artifacts/memory.txt
+          c++ --version | head -n1 | tee artifacts/compiler.txt
+          grep -m1 -E '^flags[[:space:]]*:' /proc/cpuinfo | tee artifacts/cpu-flags.txt
+
+      - name: Restore pinned Qwen3.5 model
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify pinned model
+        run: |
+          set -euo pipefail
+          mkdir -p models
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+              -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+          stat --printf='model_bytes=%s\n' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+
+      - name: Save verified model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Fetch pinned upstream and create clean worktrees
+        run: |
+          set -euo pipefail
+          git clone --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-upstream"
+          git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/llama-upstream" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          git -C "$RUNNER_TEMP/llama-upstream" worktree add --detach "$RUNNER_TEMP/llama-baseline" "$UPSTREAM_COMMIT"
+          git -C "$RUNNER_TEMP/llama-upstream" worktree add --detach "$RUNNER_TEMP/llama-candidate" "$UPSTREAM_COMMIT"
+          printf 'upstream_commit=%s\nmodel_sha256=%s\n' "$UPSTREAM_COMMIT" "$MODEL_SHA256" | tee artifacts/source-pins.txt
+
+      - name: Apply H12 shared-activation patch to candidate only
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/ronin-source/scripts/patch_upstream_shared_q8k_activation.py" "$RUNNER_TEMP/llama-candidate"
+          git -C "$RUNNER_TEMP/llama-candidate" diff --check
+          git -C "$RUNNER_TEMP/llama-candidate" diff -- ggml/src/ggml-cpu/ggml-cpu.c > artifacts/h12-shared-q8k.patch
+          test -s artifacts/h12-shared-q8k.patch
+
+      - name: Build pristine upstream server
+        run: |
+          set -euo pipefail
+          cmake -S "$RUNNER_TEMP/llama-baseline" -B "$RUNNER_TEMP/llama-baseline/build" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
+            -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON
+          cmake --build "$RUNNER_TEMP/llama-baseline/build" --config Release --target llama-server -j4
+          test -x "$RUNNER_TEMP/llama-baseline/build/bin/llama-server"
+
+      - name: Build H12 candidate server
+        run: |
+          set -euo pipefail
+          cmake -S "$RUNNER_TEMP/llama-candidate" -B "$RUNNER_TEMP/llama-candidate/build" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
+            -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON
+          cmake --build "$RUNNER_TEMP/llama-candidate/build" --config Release --target llama-server -j4
+          test -x "$RUNNER_TEMP/llama-candidate/build/bin/llama-server"
+
+      - name: Run five interleaved full-model pairs (50 prompts each)
+        run: |
+          set -euo pipefail
+          source="$RUNNER_TEMP/ronin-source"
+          baseline="$RUNNER_TEMP/llama-baseline/build/bin/llama-server"
+          candidate="$RUNNER_TEMP/llama-candidate/build/bin/llama-server"
+          for pair in 1 2 3 4 5; do
+            if (( pair % 2 == 1 )); then order="baseline candidate"; else order="candidate baseline"; fi
+            for variant in $order; do
+              if [[ "$variant" == baseline ]]; then server="$baseline"; else server="$candidate"; fi
+              echo "=== pair=${pair} variant=$variant ==="
+              RONIN_ENGINE_COMMIT="$UPSTREAM_COMMIT" \
+              RONIN_MODEL_REPO="$MODEL_REPO" \
+              RONIN_MODEL_REVISION="$MODEL_REVISION" \
+              RONIN_MODEL_QUANT="Q4_K_M" \
+              python3 "$source/scripts/run_llm_server_benchmark.py" \
+                --model "models/$MODEL_FILE" \
+                --llama-server "$server" \
+                --holdout "$source/benchmarks/text-holdout-50.jsonl" \
+                --threads 4 --threads-batch 1 \
+                --context-size 2048 --warmup-items 3 \
+                --max-new-tokens 64 --skip-llama-bench \
+                --output "artifacts/pair${pair}-$variant"
+            done
+          done
+
+      - name: Compare exact outputs and summarize paired performance
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/ronin-source/scripts/summarize_shared_activation_ab.py" artifacts | tee artifacts/h12-comparison-console.json
+
+      - name: Upload raw evidence and comparison
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h12-shared-q8k-activation-ab-${{ github.run_id }}
+          path: artifacts/
+          retention-days: 30
