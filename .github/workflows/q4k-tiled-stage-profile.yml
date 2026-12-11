@@ -1,0 +1,165 @@
+name: Q4_K tiled stages — instrumented full-model profile
+
+on:
+  workflow_dispatch:
+    inputs:
+      repeats:
+        description: Paired full-holdout repetitions
+        required: true
+        default: "3"
+        type: choice
+        options: ["3", "5"]
+  push:
+    branches: ["research/tiled-q4k-path-ab"]
+    paths:
+      - ".github/workflows/q4k-tiled-path-ab.yml"
+      - "scripts/summarize_tiled_path_ab.py"
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  REPEATS: ${{ github.event.inputs.repeats || '3' }}
+
+jobs:
+  tiled-path-ab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Fetch Ronin harness snapshot (SHA-256 Git compatible)
+        env:
+          SOURCE_REF: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ronin-source"
+          curl --fail --location --retry 4 "https://codeload.github.com/$GITHUB_REPOSITORY/tar.gz/$SOURCE_REF" -o "$RUNNER_TEMP/ronin-source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/ronin-source.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/ronin-source"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git python3 python3-venv
+
+      - name: Record runner and validate CPU
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          lscpu | tee artifacts/lscpu.txt
+          free -h | tee artifacts/memory.txt
+          grep -m1 -E '^flags[[:space:]]*:' /proc/cpuinfo | tee artifacts/cpu-flags.txt
+          c++ --version | head -n1 | tee artifacts/compiler.txt
+
+      - name: Restore pinned Qwen3.5-4B model
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify model with Hugging Face Xet client
+        run: |
+          set -euo pipefail
+          mkdir -p models
+          python3 -m venv "$RUNNER_TEMP/hf-venv"
+          "$RUNNER_TEMP/hf-venv/bin/pip" install --upgrade "huggingface_hub[hf_xet]"
+          MODEL_PATH="$(MODEL_REPO="$MODEL_REPO" MODEL_FILE="$MODEL_FILE" MODEL_REVISION="$MODEL_REVISION" MODEL_DIR="$PWD/models" "$RUNNER_TEMP/hf-venv/bin/python" - <<'PY'
+          import os
+          from huggingface_hub import hf_hub_download
+          path = hf_hub_download(
+              repo_id=os.environ["MODEL_REPO"],
+              filename=os.environ["MODEL_FILE"],
+              revision=os.environ["MODEL_REVISION"],
+              local_dir=os.environ["MODEL_DIR"],
+              force_download=True,
+          )
+          print(path)
+          PY
+          )"
+          mv "$MODEL_PATH" "models/$MODEL_FILE.tmp"
+          mv "models/$MODEL_FILE.tmp" "models/$MODEL_FILE"
+          actual_bytes="$(stat -c '%s' "models/$MODEL_FILE")"
+          actual_sha256="$(sha256sum "models/$MODEL_FILE" | awk '{print $1}')"
+          printf 'model_bytes=%s\\nexpected_sha256=%s\\nactual_sha256=%s\\nrevision=%s\\n' \
+            "$actual_bytes" "$MODEL_SHA256" "$actual_sha256" "$MODEL_REVISION" | tee artifacts/model-verification.txt
+          test "$actual_bytes" = "3032091584"
+          test "$actual_sha256" = "$MODEL_SHA256"
+
+      - name: Save verified model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Fetch pinned upstream
+        run: |
+          set -euo pipefail
+          git clone --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama"
+          git -C "$RUNNER_TEMP/llama" checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/llama" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          printf 'repository=ggml-org/llama.cpp\ncommit=%s\n' "$UPSTREAM_COMMIT" | tee artifacts/upstream-pin.txt
+
+
+      - name: Instrument Q4_K tiled stages (fail closed)
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/ronin-source/scripts/instrument_tiled_q4k.py" "$RUNNER_TEMP/llama/ggml/src/ggml-cpu/tiled/tiled.cpp"
+          grep -n "RONIN_TILED_PROFILE" "$RUNNER_TEMP/llama/ggml/src/ggml-cpu/tiled/tiled.cpp"
+
+      - name: Build pristine upstream llama-server
+        run: |
+          set -euo pipefail
+          cmake -S "$RUNNER_TEMP/llama" -B "$RUNNER_TEMP/llama/build" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG" \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG" \
+            -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON
+          cmake --build "$RUNNER_TEMP/llama/build" --config Release --target llama-server -j4
+          test -x "$RUNNER_TEMP/llama/build/bin/llama-server"
+
+      - name: Run instrumented tiled-on full-model profile
+        env:
+          MODEL_PATH: models/${{ env.MODEL_FILE }}
+          SERVER: ${{ runner.temp }}/llama/build/bin/llama-server
+          HOLDOUT: ${{ runner.temp }}/ronin-source/benchmarks/text-holdout-50.jsonl
+          HARNESS: ${{ runner.temp }}/ronin-source/scripts/run_llm_server_benchmark.py
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          for pair in 1; do
+            echo "PROFILE_PAIR=$pair MODE=tiled_on GGML_CPU_TILED_MM=1"
+            export GGML_CPU_TILED_MM=1
+            export RONIN_ENGINE_ID="upstream-tiled-profile"
+            export RONIN_ENGINE_COMMIT="$UPSTREAM_COMMIT"
+            timeout --signal=TERM --kill-after=20s 25m python3 "$HARNESS" \
+              --model "$MODEL_PATH" --llama-server "$SERVER" \
+              --holdout "$HOLDOUT" --threads 4 --threads-batch 1 \
+              --context-size 2048 --max-items 50 --warmup-items 3 \
+              --max-new-tokens 32 --skip-llama-bench \
+              --startup-timeout 900 --request-timeout 1200 \
+              --output "artifacts/profile$pair-tiled_on"
+          done
+
+      - name: Summarize paired results and parity
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/ronin-source/scripts/summarize_tiled_path_ab.py" artifacts \
+            --repeats "$REPEATS" | tee artifacts/summary.txt
+          cat artifacts/summary.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload raw evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: q4k-tiled-stage-profile-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
