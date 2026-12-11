@@ -1,0 +1,104 @@
+name: RustingStrata CPU scout — Qwen3.5-4B
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - research/engine-quantization-scout
+    paths:
+      - .github/workflows/rustingstrata-cpu-scout.yml
+      - scripts/run_engine_cpu_scout.py
+      - benchmarks/text-holdout-50.jsonl
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: rustingstrata-cpu-scout-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  paired-cpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+      MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+      MODEL_REVISION: 8d43d97
+      MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+      UPSTREAM_LLAMA_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+    steps:
+      - name: Checkout Ronin
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          persist-credentials: false
+      - name: Record Azure runner hardware
+        run: |
+          mkdir -p artifacts
+          uname -a | tee artifacts/runner.txt
+          lscpu | tee -a artifacts/runner.txt
+          free -h | tee -a artifacts/runner.txt
+          df -h | tee -a artifacts/runner.txt
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config libssl-dev curl git python3
+      - name: Download pinned Qwen3.5-4B Q4_K_M
+        run: |
+          mkdir -p models
+          curl -fL --retry 5 --retry-all-errors \
+            "https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/${MODEL_FILE}" \
+            -o "models/${MODEL_FILE}"
+          echo "MODEL_SHA256=$(sha256sum "models/${MODEL_FILE}" | cut -d' ' -f1)" | tee artifacts/model.txt
+          echo "MODEL_BYTES=$(stat -c%s "models/${MODEL_FILE}")" | tee -a artifacts/model.txt
+          echo "MODEL_REPO=${MODEL_REPO} REVISION=${MODEL_REVISION} FILE=${MODEL_FILE}" | tee -a artifacts/model.txt
+      - name: Build pristine upstream llama.cpp server
+        run: |
+          git clone https://github.com/ggml-org/llama.cpp.git upstream
+          git -C upstream checkout "${UPSTREAM_LLAMA_COMMIT}"
+          cmake -S upstream -B upstream/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
+          cmake --build upstream/build --target llama-server -j4
+          echo "LLAMA_COMMIT=$(git -C upstream rev-parse HEAD)" | tee artifacts/engine-revisions.txt
+      - name: Build RustingStrata
+        run: |
+          git clone --depth 1 https://github.com/RustingStudio/RustingStrata.git rustingstrata
+          echo "RUSTINGSTRATA_COMMIT=$(git -C rustingstrata rev-parse HEAD)" | tee -a artifacts/engine-revisions.txt
+          rustup toolchain install stable
+          cd rustingstrata
+          cargo build --release
+          cd ..
+      - name: Run llama.cpp full-model holdout
+        run: |
+          python3 scripts/run_engine_cpu_scout.py \
+            --engine llama --llama-server "$PWD/upstream/build/bin/llama-server" \
+            --model "models/${MODEL_FILE}" --holdout benchmarks/text-holdout-50.jsonl \
+            --output artifacts/llama --threads 4 --max-tokens 64
+      - name: Run RustingStrata fast-CPU full-model holdout
+        run: |
+          python3 scripts/run_engine_cpu_scout.py \
+            --engine strata --strata-bin "$PWD/rustingstrata/target/release/rustingstrata" \
+            --model "models/${MODEL_FILE}" --holdout benchmarks/text-holdout-50.jsonl \
+            --output artifacts/rustingstrata --threads 4 --max-tokens 64
+      - name: Compare exact outputs and summarize
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, hashlib
+          root=pathlib.Path("artifacts")
+          a=root/"llama"/"responses.json"; b=root/"rustingstrata"/"responses.json"
+          report={"baseline_present":a.exists(),"candidate_present":b.exists()}
+          if a.exists() and b.exists():
+              x=json.loads(a.read_text()); y=json.loads(b.read_text())
+              mx={r["id"]:r["text"] for r in x}; my={r["id"]:r["text"] for r in y}
+              common=sorted(set(mx)&set(my))
+              report.update({"common_prompts":len(common),"exact_text_matches":sum(mx[k]==my[k] for k in common),"exact_text_parity":all(mx[k]==my[k] for k in common),"baseline_median_wall_s":json.loads((root/"llama"/"summary.json").read_text())["median_wall_seconds"],"candidate_median_wall_s":json.loads((root/"rustingstrata"/"summary.json").read_text())["median_wall_seconds"]})
+          (root/"comparison.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+      - name: Upload scout artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustingstrata-cpu-scout-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
