@@ -113,7 +113,7 @@ A code change to the maintained llama.cpp runtime is allowed only when it increa
 
 **M2 — Lock the full-model baseline**
 - Model: `ggml-org/Qwen3.5-4B-GGUF`, revision `8d43d97`, file `Qwen3.5-4B-Q4_K_M.gguf`.
-- Model SHA-256: `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
+- Model SHA-256: `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e2e0c0953ef8254a89c14`.
 - First clean baseline completed: [run 48414330093](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48414330093), [report](../benchmarks/results/2026-12-09-qwen35-4b-cpu-baseline-v2.md).
 - Runner AMD EPYC 9V45, 4 threads. `llama-bench`: prefill **56.039 tok/s**, decode **11.881 tok/s**. 50/50 prompts completed, zero failed; 8 reached the 256-token cap. Median TTFT 1.043 s, p90 1.253 s, peak child RSS 11.46 GiB.
 - Keep identical build flags, context, prompt order, output cap, sampling settings and model bytes for both variants. Run the persistent 50-prompt holdout, not just `llama-bench`.
@@ -276,7 +276,7 @@ Solo se permite modificar el runtime mantenido de llama.cpp cuando el cambio aum
 
 **M2 — Fijar baseline de modelo completo**
 - Modelo: `ggml-org/Qwen3.5-4B-GGUF`, revisión `8d43d97`, archivo `Qwen3.5-4B-Q4_K_M.gguf`.
-- SHA-256: `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
+- SHA-256: `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e2e0c0953ef8254a89c14`.
 - Primera baseline limpia completada: [run 48414330093](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48414330093), [informe](../benchmarks/results/2026-12-09-qwen35-4b-cpu-baseline-v2.md).
 - Runner AMD EPYC 9V45, 4 hilos. `llama-bench`: prefill **56,039 tok/s**, decode **11,881 tok/s**. Holdout 50/50 completado, cero fallos; 8 llegaron al límite de 256 tokens. TTFT mediana 1,043 s, p90 1,253 s, RSS máximo 11,46 GiB.
 - Mantener idénticos flags de compilación, contexto, orden de prompts, límite de salida, parámetros de sampling y bytes del modelo para ambas variantes. Ejecutar el holdout persistente de 50 prompts, no solo `llama-bench`.
