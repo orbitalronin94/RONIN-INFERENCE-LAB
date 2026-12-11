@@ -26,7 +26,7 @@ replacement = r"""    const bool ronin_tiled_taken = ggml_compute_forward_mul_ma
     if (ronin_tiled_taken) {"""
 if anchor not in s:
     raise SystemExit("missing exact tiled caller anchor")
-if "RONIN_MULMAT_CALL batch=" not in s:
+if "RONIN_MULMAT_CALL type=" not in s:
     s = s.replace(anchor, replacement, 1)
 
 if s == original:
