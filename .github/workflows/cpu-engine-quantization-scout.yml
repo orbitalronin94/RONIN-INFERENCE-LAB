@@ -26,6 +26,8 @@ jobs:
     steps:
       - name: Checkout Ronin harness
         uses: actions/checkout@v4
+        with:
+          ref: refs/heads/research/engine-quantization-scout
 
       - name: Install build dependencies
         run: |
@@ -137,6 +139,7 @@ jobs:
       - name: Summarize scope and limitations
         if: always()
         run: |
+          mkdir -p artifacts
           cat > artifacts/README.txt <<'EOF'
           CPU engine/quantization scout — diagnostic only.
           Hardware is recorded from the actual GitHub-hosted runner; never assume all ubuntu-latest hosts are identical.
