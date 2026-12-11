@@ -131,6 +131,27 @@ jobs:
           t = t[:pos] + code + t[pos:]
           tiled.write_text(t)
           print("Instrumented the tiled Q8_K conversion driver before its from_float pass.")
+
+          # AVX-512 repack/GEMV path quantizes groups of activation rows through
+          # this specialization. Log the input and output addresses at the actual
+          # Q8_K pack boundary, independent of which GEMM kernel consumes them.
+          repack = Path("upstream/ggml/src/ggml-cpu/repack.cpp")
+          q = repack.read_text()
+          marker = "template <> void ggml_quantize_mat_t<4, GGML_TYPE_Q8_K>(const float * GGML_RESTRICT x, void * GGML_RESTRICT vy, int64_t nrow, int64_t n_per_row) {"
+          pos = q.find(marker)
+          if pos < 0:
+              raise SystemExit("Q8_K repack specialization not found")
+          pos += len(marker)
+          code = r"""
+              fprintf(stderr,
+                  "RONIN_Q8K_AUDIT dst=%p src=q8k_repack src_tensor=%p src_data=%p "
+                  "src_type=%d ne=%lld,1,1,1 op=repack\\n",
+                  vy, (const void *)x, vy, (int)GGML_TYPE_F32,
+                  (long long)n_per_row);
+          """
+          q = q[:pos] + code + q[pos:]
+          repack.write_text(q)
+          print("Instrumented the AVX-512 repack Q8_K activation quantization boundary.")
           PY
 
       - name: Build instrumented llama-server
