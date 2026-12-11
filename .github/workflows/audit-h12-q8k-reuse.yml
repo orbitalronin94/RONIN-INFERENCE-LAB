@@ -100,7 +100,37 @@ jobs:
               "mul_mat_id"
           )
           p.write_text(s)
-          print("Instrumented both mul_mat and mul_mat_id at function entry, before early-return paths.")
+          print("Instrumented both mul_mat and mul_mat_id entry points.")
+
+          # Qwen3.5 Q4_K matmuls can be consumed by the tiled path, which
+          # returns before ggml_compute_forward_mul_mat() in ggml-cpu.c.
+          tiled = Path("upstream/ggml/src/ggml-cpu/tiled/tiled.cpp")
+          t = tiled.read_text()
+          if "#include <cstdio>" not in t:
+              t = t.replace("#include <cassert>", "#include <cassert>\\n#include <cstdio>", 1)
+          anchor = "static void ggml_compute_forward_mul_mat_tiled_driver("
+          start = t.find(anchor)
+          if start < 0:
+              raise SystemExit("tiled matmul driver not found")
+          marker = "    ggml_from_float_t   const from_float   = ggml_get_type_traits_cpu(vec_dot_type)->from_float;"
+          pos = t.find(marker, start)
+          if pos < 0:
+              raise SystemExit("tiled conversion declaration not found")
+          pos += len(marker)
+          code = r"""
+              if (ith == 0 && src1->type != vec_dot_type && vec_dot_type == GGML_TYPE_Q8_K) {
+                  std::fprintf(stderr,
+                      "RONIN_Q8K_AUDIT dst=%s src=%s src_tensor=%p src_data=%p "
+                      "src_type=%d ne=%lld,%lld,%lld,%lld op=tiled\\n",
+                      dst->name, src1->name, (const void *)src1, src1->data,
+                      (int)src1->type,
+                      (long long)src1->ne[0], (long long)src1->ne[1],
+                      (long long)src1->ne[2], (long long)src1->ne[3]);
+              }
+          """
+          t = t[:pos] + code + t[pos:]
+          tiled.write_text(t)
+          print("Instrumented the tiled Q8_K conversion driver before its from_float pass.")
           PY
 
       - name: Build instrumented llama-server
