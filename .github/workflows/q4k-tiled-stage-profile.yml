@@ -9,6 +9,12 @@ on:
         default: "smoke"
         type: choice
         options: ["smoke", "full"]
+  push:
+    branches: ["research/tiled-q4k-stage-profile"]
+    paths:
+      - ".github/workflows/q4k-tiled-stage-profile.yml"
+      - "scripts/summarize_tiled_q4k_profile.py"
+      - "scripts/instrument_tiled_q4k.py"
 
 permissions:
   contents: read
@@ -26,7 +32,7 @@ env:
 
 jobs:
   tiled-stage-profile:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
       - name: Fetch Ronin harness snapshot (SHA-256 Git compatible)
@@ -73,7 +79,6 @@ jobs:
               filename=os.environ["MODEL_FILE"],
               revision=os.environ["MODEL_REVISION"],
               local_dir=os.environ["MODEL_DIR"],
-              force_download=True,
           )
           print(path)
           PY
@@ -94,7 +99,15 @@ jobs:
           path: models/${{ env.MODEL_FILE }}
           key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
 
+      - name: Restore frozen instrumented llama-server source and build
+        id: llama-build-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llama
+          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v2
+
       - name: Fetch pinned upstream
+        if: steps.llama-build-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           git clone --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama"
@@ -102,14 +115,15 @@ jobs:
           test "$(git -C "$RUNNER_TEMP/llama" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
           printf 'repository=ggml-org/llama.cpp\ncommit=%s\n' "$UPSTREAM_COMMIT" | tee artifacts/upstream-pin.txt
 
-
-      - name: Instrument verified Q4_K tiled stages (fail closed)
+      - name: Instrument active Q4_K tiled implementation (fail closed)
+        if: steps.llama-build-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           python3 "$RUNNER_TEMP/ronin-source/scripts/instrument_tiled_q4k.py" "$RUNNER_TEMP/llama/ggml/src/ggml-cpu/tiled/tiled.cpp"
           grep -n "RONIN_TILED_PROFILE" "$RUNNER_TEMP/llama/ggml/src/ggml-cpu/tiled/tiled.cpp"
 
-      - name: Build pristine upstream llama-server
+      - name: Build instrumented llama-server (cache miss only)
+        if: steps.llama-build-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           cmake -S "$RUNNER_TEMP/llama" -B "$RUNNER_TEMP/llama/build" \
@@ -121,6 +135,15 @@ jobs:
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON
           cmake --build "$RUNNER_TEMP/llama/build" --config Release --target llama-server -j4
           test -x "$RUNNER_TEMP/llama/build/bin/llama-server"
+
+      - name: Verify frozen llama-server
+        run: |
+          set -euo pipefail
+          test "$(git -C "$RUNNER_TEMP/llama" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          test -x "$RUNNER_TEMP/llama/build/bin/llama-server"
+          sha256sum "$RUNNER_TEMP/llama/build/bin/llama-server" | tee artifacts/llama-server.sha256
+          printf 'cache_key=llama-server-q4k-profile-ubuntu-24.04-gcc13-%s-instrument-v2\n' "$UPSTREAM_COMMIT" | tee artifacts/llama-server-build.txt
+          printf 'cache_hit=%s\n' "${{ steps.llama-build-cache.outputs.cache-hit }}" | tee -a artifacts/llama-server-build.txt
 
       - name: Run instrumented tiled-on full-model profile
         env:
