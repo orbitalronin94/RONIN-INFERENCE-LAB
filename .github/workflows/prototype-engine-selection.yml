@@ -1,0 +1,130 @@
+name: Fast prototype engine selection — Qwen3.5-0.8B
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - research/fast-prototype-engine-selection
+    paths:
+      - .github/workflows/prototype-engine-selection.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-fast-prototype-engine-selection
+  cancel-in-progress: false
+
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-0.8B-GGUF
+  MODEL_REVISION: main
+  LLAMA_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  STRATA_COMMIT: fb3a3d3527eac8fa6e8b3368494475f0dae5ef15
+  THREADS: "4"
+
+jobs:
+  engine-screen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Fetch Ronin source (SHA-256 repository compatible)
+        env:
+          GH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts source
+          curl -fL --retry 5 --retry-all-errors \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${GH_SHA}" \
+            -o /tmp/ronin-source.tar.gz
+          tar -xzf /tmp/ronin-source.tar.gz -C source --strip-components=1
+          cp -a source/. .
+          echo "${GH_SHA}" > artifacts/ronin-commit.txt
+
+      - name: Record actual runner
+        run: |
+          lscpu > artifacts/lscpu.txt
+          free -h > artifacts/memory.txt
+          df -h > artifacts/disk-before.txt
+          grep -m1 -E '^flags[[:space:]]*:' /proc/cpuinfo > artifacts/cpu-flags.txt || true
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git curl pkg-config
+          rustup toolchain install stable
+          rustup default stable
+
+      - name: Build pinned llama.cpp benchmark
+        run: |
+          set -euo pipefail
+          git clone --no-checkout https://github.com/ggml-org/llama.cpp.git upstream
+          git -C upstream checkout --detach "$LLAMA_COMMIT"
+          cmake -S upstream -B upstream/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build upstream/build --target llama-bench -j4
+          test -x upstream/build/bin/llama-bench
+          git -C upstream rev-parse HEAD > artifacts/llama-commit.txt
+
+      - name: Build pinned RustingStrata CPU engine
+        run: |
+          set -euo pipefail
+          git clone https://github.com/RustingStudio/RustingStrata.git rustingstrata
+          git -C rustingstrata checkout --detach "$STRATA_COMMIT"
+          cargo build --manifest-path rustingstrata/Cargo.toml --release
+          test -x rustingstrata/target/release/rustingstrata
+          rustingstrata/target/release/rustingstrata --version | tee artifacts/rustingstrata-version.txt
+          rustingstrata/target/release/rustingstrata bench --help > artifacts/rustingstrata-bench-help.txt 2>&1 || true
+          git -C rustingstrata rev-parse HEAD > artifacts/rustingstrata-commit.txt
+
+      - name: Screen both engines on identical Qwen3.5-0.8B GGUF files
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/llama artifacts/rustingstrata
+          for quant in Q4_0 Q8_0 BF16; do
+            case "$quant" in
+              Q4_0) file="Qwen3.5-0.8B-Q4_0.gguf" ;;
+              Q8_0) file="Qwen3.5-0.8B-Q8_0.gguf" ;;
+              BF16) file="Qwen3.5-0.8B-BF16.gguf" ;;
+            esac
+            echo "=== Download $quant ==="
+            curl --fail --location --retry 5 --retry-all-errors \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$file" \
+              -o "model.gguf"
+            sha256sum model.gguf | tee "artifacts/$quant.sha256"
+            stat -c '%s' model.gguf > "artifacts/$quant.bytes"
+
+            echo "=== llama.cpp $quant ==="
+            upstream/build/bin/llama-bench \
+              -m model.gguf -p 512 -n 64 -t "$THREADS" -r 5 -o json \
+              2>&1 | tee "artifacts/llama/$quant.log"
+
+            echo "=== RustingStrata --fast-cpu $quant ==="
+            rustingstrata/target/release/rustingstrata bench \
+              --model model.gguf --fast-cpu --threads "$THREADS" \
+              --pp 512 --tg 64 --reps 5 \
+              2>&1 | tee "artifacts/rustingstrata/$quant.log"
+            rm -f model.gguf
+          done
+
+      - name: Summarize scope and caveats
+        if: always()
+        run: |
+          cat > artifacts/README.txt <<'EOF'
+          Fast prototype engine screen: Qwen3.5-0.8B, same GGUF files for both engines.
+          Quantizations: Q4_0, Q8_0, BF16. Threads: 4. Prompt: 512 tokens. Generation: 64 tokens. Repetitions: 5.
+          llama.cpp uses llama-bench; RustingStrata uses its own bench command. Their internal prompt construction and timing may differ.
+          Therefore this is a first-pass engine/quantization screen, not proof of a winner.
+          Any promising engine must pass a second-stage same-host, same-prompt 50-case streamed API benchmark, with warmups, paired repetitions, TTFT, prefill/decode, wall time, RSS, failures and output/quality checks.
+          No result from this 0.8B test is automatically transferable to Qwen3.5-4B.
+          EOF
+          df -h > artifacts/disk-after.txt
+
+      - name: Upload benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fast-prototype-engine-selection-${{ github.run_id }}
+          path: artifacts/
+          retention-days: 30
