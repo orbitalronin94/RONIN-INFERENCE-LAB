@@ -73,7 +73,7 @@ The sequence is deliberate: **kernel → operation → backend → scheduler/gra
 - [Native Qwen3.5 tournament defeat and profile](docs/QWEN35_NATIVE_DECODE_TOURNAMENT_2026-12-09.md)
 - [Manual upstream branch bootstrap workflow](.github/workflows/bootstrap-upstream-base.yml)
 - [Paired upstream Q4_K VNNI experiment](.github/workflows/benchmark-upstream-q4k-vnni.yml)
-- [Q4_K tiled-path isolation experiment](docs/Q4K_TILED_PATH_AB_2026-12-11.md) (research branch; workflow link in that branch)
+- [Q4_K tiled-path isolation experiment](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/blob/research/tiled-q4k-path-ab/docs/Q4K_TILED_PATH_AB_2026-12-11.md) · [workflow](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/blob/research/tiled-q4k-path-ab/.github/workflows/q4k-tiled-path-ab.yml)
 - [Archived native roadmap](docs/ROADMAP_NATIVE_ARCHIVE_2026-12-09.md)
 - [Archived native architecture](docs/ARCHITECTURE_NATIVE_ARCHIVE_2026-12-09.md)
 
@@ -152,7 +152,7 @@ La secuencia es deliberada: **kernel → operación → backend → scheduler/gr
 - [Derrota y perfil del torneo nativo Qwen3.5](docs/QWEN35_NATIVE_DECODE_TOURNAMENT_2026-12-09.md)
 - [Workflow manual para importar la base upstream](.github/workflows/bootstrap-upstream-base.yml)
 - [Experimento pareado VNNI Q4_K sobre upstream](.github/workflows/benchmark-upstream-q4k-vnni.yml)
-- [Experimento de aislamiento de la ruta tiled Q4_K](docs/Q4K_TILED_PATH_AB_2026-12-11.md) (rama de investigación; workflow enlazado en esa rama)
+- [Experimento de aislamiento de la ruta tiled Q4_K](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/blob/research/tiled-q4k-path-ab/docs/Q4K_TILED_PATH_AB_2026-12-11.md) · [workflow](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/blob/research/tiled-q4k-path-ab/.github/workflows/q4k-tiled-path-ab.yml)
 - [Roadmap nativo archivado](docs/ROADMAP_NATIVE_ARCHIVE_2026-12-09.md)
 - [Arquitectura nativa archivada](docs/ARCHITECTURE_NATIVE_ARCHIVE_2026-12-09.md)
 
