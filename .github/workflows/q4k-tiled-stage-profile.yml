@@ -139,7 +139,7 @@ jobs:
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON
           cmake --build "$GITHUB_WORKSPACE/.cache/llama/build" --config Release --target llama-server -j4
           test -x "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server"
-          find "$GITHUB_WORKSPACE/.cache/llama/build" -type f -name '*.so*' -print0 | xargs -0 -r strings | grep "RONIN_TILED_BOOT" >/dev/null
+          find "$GITHUB_WORKSPACE/.cache/llama/build" -type f \( -name '*.so*' -o -name 'llama-server' \) -print0 | xargs -0 -r strings | grep "RONIN_TILED_BOOT" >/dev/null
 
       - name: Verify frozen llama-server
         run: |
@@ -147,7 +147,7 @@ jobs:
           test "$(git -C "$GITHUB_WORKSPACE/.cache/llama" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
           test -x "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server"
           sha256sum "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server" | tee artifacts/llama-server.sha256
-          find "$GITHUB_WORKSPACE/.cache/llama/build" -type f -name '*.so*' -print0 | xargs -0 -r strings | grep "RONIN_MULMAT_CALL type=" >/dev/null
+          find "$GITHUB_WORKSPACE/.cache/llama/build" -type f \( -name '*.so*' -o -name 'llama-server' \) -print0 | xargs -0 -r strings | grep "RONIN_MULMAT_CALL type=" >/dev/null
           printf 'cache_key=llama-server-q4k-profile-ubuntu-24.04-gcc13-%s-instrument-v4\\n' "$UPSTREAM_COMMIT" | tee artifacts/llama-server-build.txt
           printf 'cache_hit=%s\\n' "${{ steps.llama-build-cache.outputs.cache-hit || 'miss' }}" | tee -a artifacts/llama-server-build.txt
 
