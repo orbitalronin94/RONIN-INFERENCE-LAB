@@ -8,20 +8,31 @@ def req(url, payload=None, timeout=1200):
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return response
 
-def wait_ready(proc, base, log, timeout=900):
+def wait_ready(proc, base, log, timeout=120):
+    # llama-server can be fully listening even when its health response body
+    # differs between revisions. The documented readiness contract is HTTP 200;
+    # 503 means the model is still loading. Do not require a particular JSON body.
     start=time.monotonic()
+    last_error="no response yet"
     while time.monotonic()-start < timeout:
         if proc.poll() is not None:
             raise RuntimeError(f"server exited {proc.returncode}: {log.read_text(errors='replace')[-8000:]}")
-        try:
-            with req(base+"/health", timeout=3) as r:
-                body=json.loads(r.read())
-                if body.get("status") in ("ok","ready"):
-                    return
-        except Exception:
-            pass
-        time.sleep(2)
-    raise TimeoutError("server health timeout")
+        for endpoint in ("/health", "/v1/health"):
+            try:
+                with req(base+endpoint, timeout=3) as response:
+                    status=getattr(response, "status", 200)
+                    body=response.read().decode(errors="replace")[:500]
+                    if status == 200:
+                        print(f"Server ready: GET {endpoint} -> HTTP 200; body={body!r}", flush=True)
+                        return
+                    last_error=f"{endpoint}: HTTP {status} {body}"
+            except urllib.error.HTTPError as error:
+                body=error.read().decode(errors="replace")[:500]
+                last_error=f"{endpoint}: HTTP {error.code} {body}"
+            except Exception as error:
+                last_error=f"{endpoint}: {type(error).__name__}: {error}"
+        time.sleep(1)
+    raise TimeoutError(f"server health timeout after {timeout}s; last probe: {last_error}; server log: {log.read_text(errors='replace')[-8000:]}")
 
 def run_one(base, row, max_tokens):
     payload={"model":"ronin-local","messages":[{"role":"user","content":row["prompt"]}],"temperature":0,"seed":424242,"max_tokens":max_tokens,"stream":True}
