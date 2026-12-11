@@ -145,7 +145,7 @@ jobs:
           test "$(git -C "$GITHUB_WORKSPACE/.cache/llama" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
           test -x "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server"
           sha256sum "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server" | tee artifacts/llama-server.sha256
-          printf 'cache_key=llama-server-q4k-profile-ubuntu-24.04-gcc13-%s-instrument-v2\n' "$UPSTREAM_COMMIT" | tee artifacts/llama-server-build.txt
+          printf 'cache_key=llama-server-q4k-profile-ubuntu-24.04-gcc13-%s-instrument-v3\n' "$UPSTREAM_COMMIT" | tee artifacts/llama-server-build.txt
           printf 'cache_hit=%s\n' "${{ steps.llama-build-cache.outputs.cache-hit || 'miss' }}" | tee -a artifacts/llama-server-build.txt
 
       - name: Save frozen instrumented llama-server cache
@@ -153,7 +153,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .cache/llama
-          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v2
+          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v3
 
       - name: Run instrumented tiled-on full-model profile
         env:
