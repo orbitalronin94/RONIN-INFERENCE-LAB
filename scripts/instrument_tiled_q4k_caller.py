@@ -22,7 +22,7 @@ replacement = r"""    const bool ronin_tiled_taken = ggml_compute_forward_mul_ma
             const int seen = __sync_fetch_and_add(&ronin_type_counts[ronin_type], 1);
             if (seen < 4) {
                 fprintf(stderr,
-                    "RONIN_MULMAT_TYPE type=%d observation=%d batch=%lld src0_extra=%d tiled_taken=%d ith=%d nth=%d\\n",
+                    "RONIN_MULMAT_TYPE type=%d observation=%d batch=%lld src0_extra=%d tiled_taken=%d ith=%d nth=%d\n",
                     ronin_type, seen + 1, (long long) src1->ne[1], src0->extra != NULL,
                     ronin_tiled_taken ? 1 : 0, params->ith, params->nth);
             }
@@ -44,7 +44,7 @@ id_replacement = r"""        const bool ronin_tiled_id_taken = ggml_compute_forw
                 const int seen = __sync_fetch_and_add(&ronin_id_type_counts[ronin_type], 1);
                 if (seen < 8) {
                     fprintf(stderr,
-                        "RONIN_MULMAT_ID_TYPE type=%d observation=%d expert=%lld expert_rows=%lld src0_extra=%d tiled_taken=%d ith=%d nth=%d\\n",
+                        "RONIN_MULMAT_ID_TYPE type=%d observation=%d expert=%lld expert_rows=%lld src0_extra=%d tiled_taken=%d ith=%d nth=%d\n",
                         ronin_type, seen + 1, (long long) cur_a, (long long) cne1,
                         src0->extra != NULL, ronin_tiled_id_taken ? 1 : 0, ith, nth);
                 }
