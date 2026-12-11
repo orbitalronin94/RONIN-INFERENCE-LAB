@@ -19,16 +19,16 @@ We are not trying to maintain a second general-purpose runtime. The engineering 
 - First target: Qwen3.5-4B Q4_K_M.
 - Model pin: `ggml-org/Qwen3.5-4B-GGUF`, revision `8d43d97`, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
 - The pinned upstream branch import is prepared as a manual workflow; it has **not** yet been run. Ronin uses SHA-256 Git object IDs, so the import rewrites upstream's SHA-1 history while preserving its commit graph and source tree.
-- First full-model build-profile candidate: `-fomit-frame-pointer` (T05), with a **single paired 50-prompt run** showing +7.79% median decode, +2.65% median prefill and −6.23% median wall time versus pristine upstream; exact output parity, 50/50 successful prompts and no failures. This is promising but provisional until independent repeats. See [T05 evidence](docs/T05_FRAME_POINTER_OMISSION_2026-12-10.md).
-- The Release build profile in the paired upstream benchmark workflow now includes `-fomit-frame-pointer`; the flag is a compiler/build setting, not a source-level runtime patch. Keep the pristine benchmark comparison available and repeat T05 before making a general CPU performance claim.
+- T05 `-fomit-frame-pointer` produced one positive paired 50-prompt run (+7.79% median decode, +2.65% prefill, −6.23% median wall, exact output parity). A later three-pair repeat was mixed and did not confirm a repeatable gain (geometric-mean decode −0.28%; wall deltas −1.65%, −0.75%, +5.20%). Treat T05 as an unconfirmed build-profile hypothesis, not an established win. See [T05 evidence](docs/T05_FRAME_POINTER_OMISSION_2026-12-10.md).
+- The flag is a compiler/build setting, not a source-level runtime patch. Keep it as an isolated hypothesis; do not combine it with other changes or claim a stable gain until repeat testing confirms it.
 
 ### A real kernel-level win
 
-**Ronin V8 is faster than the pinned upstream x86 Q4_K kernel on the tested real Qwen3.5 weight tensors.** Across nine interleaved comparisons on three runners, it delivered 1.042×–1.121× the throughput, with a 1.074× median (about 7.4% faster). It passed 10,000-block reference parity; maximum absolute output error was approximately 2e-6.
+**Ronin V8 beat the pinned upstream x86 Q4_K kernel in isolated real-weight tensor tests.** Across nine interleaved comparisons on three runners, it delivered 1.042×–1.121× the throughput, with a 1.074× median (about 7.4% faster). It passed 10,000-block reference parity; maximum absolute output error was approximately 2e-6.
 
 The simple explanation: for this operation, Ronin prepares a compact sidecar containing unpacked Q4_K scales, so the inner loop does less repeated unpacking work. The trade-off is extra memory (1,474,560 bytes per tested tensor) and a one-time preparation step (0.81–1.11 ms). Activations in this kernel test were deterministic synthetic Q8_K values, not live model inference.
 
-**This is a genuine win over upstream for a measured kernel. It is not yet a claim that Qwen3.5 generates tokens 7.4% faster.** Integration, cache lifetime, memory budget and complete-model A/B remain the next gates.
+**This is a genuine isolated-kernel win, but V8 failed the complete-model gate and is rejected for production integration.** On the 50-prompt Qwen3.5-4B A/B, median full-holdout wall speedup was only 1.0039× (effectively neutral), decode 1.0034×, prefill 0.9984×, and peak RSS rose by 37.8 MiB. Keep V8 as research evidence, not an enabled runtime path. [Full-model gate, run 48425327853](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48425327853).
 
 ### Evidence we keep—without overclaiming
 
@@ -89,11 +89,11 @@ No queremos mantener un segundo runtime generalista. El objetivo es que el motor
 
 ### Una victoria real a nivel de kernel
 
-**Ronin V8 es más rápido que el kernel Q4_K x86 de upstream en los tensores de pesos Qwen3.5 reales que hemos probado.** En nueve comparaciones intercaladas sobre tres runners logró entre 1,042× y 1,121× el rendimiento de upstream, con una mediana de 1,074× (aproximadamente un 7,4% más rápido). Superó la prueba de paridad de 10.000 bloques; el error absoluto máximo fue de aproximadamente 2e-6.
+**Ronin V8 superó al kernel Q4_K x86 de upstream en pruebas aisladas con tensores de pesos Qwen3.5 reales.** En nueve comparaciones intercaladas sobre tres runners logró entre 1,042× y 1,121× el rendimiento de upstream, con una mediana de 1,074× (aproximadamente un 7,4% más rápido). Superó la prueba de paridad de 10.000 bloques; el error absoluto máximo fue de aproximadamente 2e-6.
 
 Explicado fácil: para esta operación, Ronin prepara una pequeña estructura auxiliar con las escalas Q4_K ya desempaquetadas. Así, el bucle principal evita repetir parte de ese trabajo. El precio es memoria adicional (1.474.560 bytes por tensor probado) y una preparación inicial de 0,81–1,11 ms. En esta prueba las activaciones Q8_K eran sintéticas y deterministas; todavía no era una inferencia real del modelo.
 
-**Es una victoria auténtica frente a upstream en un kernel medido. No significa todavía que Qwen3.5 genere tokens un 7,4% más rápido.** Faltan la integración, el control del ciclo de vida de la caché, el presupuesto de memoria y el A/B del modelo completo.
+**Es una victoria aislada de kernel, pero V8 no superó el gate de modelo completo y queda descartado para integración en producción.** En el A/B de 50 prompts de Qwen3.5-4B, el ratio mediano de tiempo total fue solo 1,0039× (prácticamente neutro), decode 1,0034×, prefill 0,9984× y el RSS máximo aumentó 37,8 MiB. V8 se conserva como investigación, no como ruta activa del runtime. [Gate integral, run 48425327853](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48425327853).
 
 ### Evidencia que conservamos, sin inflarla
 
