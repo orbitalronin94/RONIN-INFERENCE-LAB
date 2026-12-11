@@ -86,13 +86,12 @@ if source.count(marker) != 1:
     raise SystemExit("Could not locate final graph barrier")
 replacement = """    ggml_barrier(state->threadpool);
 
-    if (ronin_sample_graph) {
-        if (ronin_last_start_us != 0) {
+    if (state->ith == 0) {
+        if (ronin_sample_graph) {
+            if (ronin_last_start_us != 0) {
             ronin_op_us[ronin_last_op] += (uint64_t) (ggml_time_us() - ronin_last_start_us);
             ronin_op_count[ronin_last_op]++;
         }
-        ronin_graph_sequence++;
-        {
             fprintf(stderr, "RONIN_OP_PROFILE graph=%llu nodes=%d wall_us=%llu\\n",
                     (unsigned long long) ronin_graph_id, cgraph->n_nodes,
                     (unsigned long long) (ggml_time_us() - ronin_graph_start_us));
@@ -112,6 +111,7 @@ replacement = """    ggml_barrier(state->threadpool);
                         (unsigned long long) ronin_op_us[best]);
             }
         }
+        ronin_graph_sequence++;
     }
 
 #ifdef GGML_USE_CPU_RISCV64_SPACEMIT
