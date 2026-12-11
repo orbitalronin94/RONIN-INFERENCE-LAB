@@ -23,7 +23,7 @@ env:
   MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
   MODEL_REVISION: 8d43d97
   MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
-  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e2e0c0953ef8254a89c14
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
   REPEATS: ${{ github.event.inputs.repeats || '3' }}
 
 jobs:
