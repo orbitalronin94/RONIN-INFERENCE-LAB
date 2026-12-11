@@ -123,7 +123,7 @@ id_gate = r'''
         const int n = gate_seen.fetch_add(1, std::memory_order_relaxed);
         if (n < 32) {
             std::fprintf(stderr,
-                "RONIN_TILED_ID_GATE q4k_expert=%lld expert_rows=%lld use_ref=%d enabled_env=%s\\n",
+                "RONIN_TILED_ID_GATE q4k_expert=%lld expert_rows=%lld use_ref=%d enabled_env=%s\n",
                 (long long) cur_a, (long long) cne1, params->use_ref,
                 getenv("GGML_CPU_TILED_MM") ? getenv("GGML_CPU_TILED_MM") : "(unset)");
         }
@@ -141,7 +141,7 @@ id_accept = r'''
         const int n = accepted.fetch_add(1, std::memory_order_relaxed);
         if (n < 32) {
             std::fprintf(stderr,
-                "RONIN_TILED_ID_ACCEPT q4k_expert=%lld expert_rows=%lld ith=%d nth=%d\\n",
+                "RONIN_TILED_ID_ACCEPT q4k_expert=%lld expert_rows=%lld ith=%d nth=%d\n",
                 (long long) cur_a, (long long) cne1, params->ith, params->nth);
         }
     }
