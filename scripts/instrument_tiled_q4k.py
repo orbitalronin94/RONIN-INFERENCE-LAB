@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed stage profiler for llama.cpp's Q4_K tiled CPU matmul path."""
+"""Fail-closed stage profiler for llama.cpp Q4_K tiled CPU matmul; emits per-thread stage totals."""
 from pathlib import Path
 import sys
 
