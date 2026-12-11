@@ -106,7 +106,7 @@ jobs:
           printf 'repository=ggml-org/llama.cpp\ncommit=%s\n' "$UPSTREAM_COMMIT" | tee artifacts/upstream-pin.txt
 
 
-      - name: Instrument Q4_K tiled stages (fail closed)
+      - name: Instrument verified Q4_K tiled stages (fail closed)
         run: |
           set -euo pipefail
           python3 "$RUNNER_TEMP/ronin-source/scripts/instrument_tiled_q4k.py" "$RUNNER_TEMP/llama/ggml/src/ggml-cpu/tiled/tiled.cpp"
