@@ -59,36 +59,48 @@ jobs:
           git -C upstream checkout --detach "$UPSTREAM_COMMIT"
           test "$(git -C upstream rev-parse HEAD)" = "$UPSTREAM_COMMIT"
 
-      - name: Instrument Q8_K conversion sites (audit only)
+      - name: Instrument Q8_K matmul entry points (audit only)
         run: |
           python3 - <<'PY'
           from pathlib import Path
           p = Path("upstream/ggml/src/ggml-cpu/ggml-cpu.c")
-          if not p.exists():
-              raise SystemExit(f"expected CPU source not found: {p}")
           s = p.read_text()
-          start = s.find("void ggml_compute_forward_mul_mat(")
-          if start < 0:
-              raise SystemExit("ggml_compute_forward_mul_mat not found")
-          needle = "    if (src1->type != vec_dot_type) {"
-          pos = s.find(needle, start)
-          if pos < 0:
-              raise SystemExit("mul_mat conversion block anchor not found")
-          audit = r"""    if (ith == 0 && vec_dot_type == GGML_TYPE_Q8_K &&
-              (src1->type == GGML_TYPE_F32 || src1->type == GGML_TYPE_BF16)) {
-              fprintf(stderr,
-                  "RONIN_Q8K_AUDIT dst=%s src=%s src_tensor=%p src_data=%p "
-                  "src_type=%d ne=%lld,%lld,%lld,%lld\n",
-                  dst->name, src1->name, (const void *)src1, src1->data,
-                  (int)src1->type,
-                  (long long)src1->ne[0], (long long)src1->ne[1],
-                  (long long)src1->ne[2], (long long)src1->ne[3]);
-          }
 
-          """
-          s = s[:pos] + audit + s[pos:]
+          def inject(function_anchor, marker, tag):
+              global s
+              start = s.find(function_anchor)
+              if start < 0:
+                  raise SystemExit(f"function not found: {function_anchor}")
+              pos = s.find(marker, start)
+              if pos < 0:
+                  raise SystemExit(f"instrumentation marker not found in {function_anchor}")
+              pos += len(marker)
+              code = r"""
+              if (ith == 0 && type_traits_cpu[src0->type].vec_dot_type == GGML_TYPE_Q8_K) {
+                  fprintf(stderr,
+                      "RONIN_Q8K_AUDIT dst=%s src=%s src_tensor=%p src_data=%p "
+                      "src_type=%d ne=%lld,%lld,%lld,%lld op=TAG\\n",
+                      dst->name, src1->name, (const void *)src1, src1->data,
+                      (int)src1->type,
+                      (long long)src1->ne[0], (long long)src1->ne[1],
+                      (long long)src1->ne[2], (long long)src1->ne[3]);
+              }
+
+          """.replace("TAG", tag)
+              s = s[:pos] + code + s[pos:]
+
+          inject(
+              "void ggml_compute_forward_mul_mat(",
+              "    const int nth = params->nth;",
+              "mul_mat"
+          )
+          inject(
+              "static void ggml_compute_forward_mul_mat_id(",
+              "    const int nth = params->nth;",
+              "mul_mat_id"
+          )
           p.write_text(s)
-          print(f"Inserted diagnostic at byte {pos} in {p}")
+          print("Instrumented both mul_mat and mul_mat_id at function entry, before early-return paths.")
           PY
 
       - name: Build instrumented llama-server
