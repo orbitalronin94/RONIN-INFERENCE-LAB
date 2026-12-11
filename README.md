@@ -23,7 +23,6 @@ We are not trying to maintain a second general-purpose runtime. The engineering 
 
 ### A real Ronin kernel win — and the honest boundary
 
-<badge-placeholder>
 **Ronin V8 scale-only Q4_K kernel beat the pinned upstream x86 Q4_K kernel in every one of nine interleaved real-weight tensor comparisons across three runners: 1.042×–1.121× throughput, 1.074× median (+7.4%).** It passed 10,000-block reference parity with maximum absolute error around 2e-6.
 
 The trick is simple: Q4_K weights store small scale/min values in packed form. V8 prepares a compact sidecar with those scales unpacked, so the inner dot-product loop does less repeated bit extraction. The sidecar measured 1,474,560 bytes per tested tensor (11.11% of source size); preparation took 0.81–1.11 ms. The tested Q8_K activations were deterministic synthetic inputs, not activations captured from live model inference.
@@ -37,12 +36,13 @@ The four-row shared-activation microkernel also measured **12.5% lower hot-cache
 | Experiment | Recorded result | What it does and does not prove |
 |---|---:|---|
 | Q4_K × Q8_K scalar vs Ronin AVX2/VNNI | 6.62× / 6.89× | Against Ronin's scalar oracle, not upstream's optimized x86 kernel. |
+| Ronin V8 scale-only Q4_K on real Qwen3.5 weights | **1.042×–1.121× vs upstream; 1.074× median (+7.4%)** | Nine interleaved tensor comparisons across three runners; 10,000-block parity; synthetic deterministic Q8_K activations; no full-model speedup. See kernel section above. |
 | Four-row shared-activation microkernel | 12.5% lower hot-cache median latency | Four independent row calls vs one four-row prototype; not yet integrated through upstream scheduler ABI or proven on the full model. |
 | Earlier same-host Q4_K projection vs upstream x86 | Ronin was 2.25–2.89× slower | A reason to reject the old block-dot route as a replacement. |
 | Prepared full-row GEMV on one real Qwen3.5 tensor | 1.046–1.138× vs upstream x86 in the recorded three-runner comparison | Single layer, synthetic Q8_K activations, with preparation and extra-memory cost; not full-model throughput. |
 | Pinned llama.cpp Qwen3.5-4B full-model baseline | 21.97 prompt tok/s; 9.40 decode tok/s in llama-bench | Historical external baseline only. |
 | Native Qwen3.5 decode tournament, best VNNI/4t | 3.06 tok/s vs llama.cpp 10.14 tok/s (0.302×) | Paired 72-token decode harness; native implementation loses badly and is rejected as the production path. This is not a test of the new upstream-integrated VNNI patch. |
-| T05 `-fomit-frame-pointer`, Qwen3.5-4B Q4_K_M full-model holdout | Decode 7.058 → 7.608 tok/s (+7.79%); prefill 23.777 → 24.408 (+2.65%); median wall 20.665 → 19.377 s (−6.23%) | One paired GitHub-hosted runner, 50 prompts, exact output parity, 0 failures, same model SHA and 4 decode / 1 batch threads. Promising single-run evidence; independent repeats pending. [Run 48547271814](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48547271814). |
+| T05 `-fomit-frame-pointer`, Qwen3.5-4B Q4_K_M full-model holdout | One run: decode +7.79%, prefill +2.65%, wall −6.23%; three-pair repeat inconclusive | Geometric-mean decode −0.28%; paired wall deltas −1.65%, −0.75%, +5.20%. Not a confirmed win. [Run 48547271814](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48547271814). |
 
 ### Rules
 
@@ -73,6 +73,7 @@ The sequence is deliberate: **kernel → operation → backend → scheduler/gra
 - [Native Qwen3.5 tournament defeat and profile](docs/QWEN35_NATIVE_DECODE_TOURNAMENT_2026-12-09.md)
 - [Manual upstream branch bootstrap workflow](.github/workflows/bootstrap-upstream-base.yml)
 - [Paired upstream Q4_K VNNI experiment](.github/workflows/benchmark-upstream-q4k-vnni.yml)
+- [Q4_K tiled-path isolation experiment](docs/Q4K_TILED_PATH_AB_2026-12-11.md) (research branch; workflow link in that branch)
 - [Archived native roadmap](docs/ROADMAP_NATIVE_ARCHIVE_2026-12-09.md)
 - [Archived native architecture](docs/ARCHITECTURE_NATIVE_ARCHIVE_2026-12-09.md)
 
@@ -114,12 +115,13 @@ El microkernel de cuatro filas y activación compartida también midió **un 12,
 | Experimento | Resultado registrado | Qué demuestra y qué no |
 |---|---:|---|
 | Q4_K × Q8_K escalar vs AVX2/VNNI Ronin | 6,62× / 6,89× | Frente al oráculo escalar de Ronin, no frente al kernel x86 optimizado de upstream. |
+| Kernel Ronin V8 scale-only Q4_K con pesos Qwen3.5 reales | **1,042×–1,121× frente a upstream; mediana 1,074× (+7,4%)** | Nueve comparaciones intercaladas en tres runners; paridad de 10.000 bloques; activaciones Q8_K sintéticas y deterministas; sin mejora integral demostrada. Véase la sección de kernel. |
 | Microkernel de cuatro filas y activación compartida | 12,5% menos latencia mediana en caché caliente | Cuatro llamadas de fila frente al prototipo de cuatro filas; aún sin integrar mediante el ABI del scheduler upstream ni validar en modelo completo. |
 | Comparación anterior Q4_K contra upstream x86 en el mismo host | Ronin fue 2,25–2,89× más lento | Motivo para descartar el antiguo camino block-dot como sustituto. |
 | GEMV full-row preparado en un tensor Qwen3.5 real | 1,046–1,138× frente a upstream x86 en la comparación registrada de tres runners | Una capa, activaciones Q8_K sintéticas y coste de preparación/memoria; no es throughput integral. |
 | Baseline de llama.cpp con Qwen3.5-4B completo | 21,97 tok/s de prompt; 9,40 tok/s de decode en llama-bench | Solo baseline externo histórico. |
 | Torneo de decode nativo Qwen3.5, mejor VNNI/4h | 3,06 tok/s frente a 10,14 tok/s de llama.cpp (0,302×) | Harness pareado de 72 tokens; la implementación nativa pierde claramente y se descarta como ruta de producción. No es una prueba del nuevo VNNI integrado en upstream. |
-| T05 `-fomit-frame-pointer`, holdout Qwen3.5-4B Q4_K_M completo | Decode 7,058 → 7,608 tok/s (+7,79%); prefill 23,777 → 24,408 (+2,65%); tiempo mediano 20,665 → 19,377 s (−6,23%) | Una ejecución pareada en GitHub Actions, 50 prompts, paridad exacta, cero fallos, mismo SHA del modelo y 4 hilos decode / 1 batch. Señal prometedora de una sola ejecución; faltan repeticiones independientes. [Run 48547271814](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48547271814). |
+| T05 `-fomit-frame-pointer`, holdout Qwen3.5-4B Q4_K_M completo | Una ejecución: decode +7,79%, prefill +2,65%, tiempo −6,23%; repetición de tres parejas no concluyente | Cambio geométrico de decode −0,28%; deltas de tiempo total −1,65%, −0,75%, +5,20%. No es una victoria confirmada. [Run 48547271814](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48547271814). |
 
 ### Reglas
 
@@ -150,6 +152,7 @@ La secuencia es deliberada: **kernel → operación → backend → scheduler/gr
 - [Derrota y perfil del torneo nativo Qwen3.5](docs/QWEN35_NATIVE_DECODE_TOURNAMENT_2026-12-09.md)
 - [Workflow manual para importar la base upstream](.github/workflows/bootstrap-upstream-base.yml)
 - [Experimento pareado VNNI Q4_K sobre upstream](.github/workflows/benchmark-upstream-q4k-vnni.yml)
+- [Experimento de aislamiento de la ruta tiled Q4_K](docs/Q4K_TILED_PATH_AB_2026-12-11.md) (rama de investigación; workflow enlazado en esa rama)
 - [Roadmap nativo archivado](docs/ROADMAP_NATIVE_ARCHIVE_2026-12-09.md)
 - [Arquitectura nativa archivada](docs/ARCHITECTURE_NATIVE_ARCHIVE_2026-12-09.md)
 
