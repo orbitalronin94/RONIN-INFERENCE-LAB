@@ -112,6 +112,43 @@ accept = r'''
 '''
 if "RONIN_TILED_ACCEPT q4k_batch=" not in s: s = s[:accept_pos] + accept + s[accept_pos:]
 
+id_entry = "bool ggml_compute_forward_mul_mat_id_tiled("
+id_pos = s.rfind(id_entry)
+if id_pos < 0: raise SystemExit("missing tiled MUL_MAT_ID entry")
+id_brace = s.find("{", id_pos)
+if id_brace < 0: raise SystemExit("missing tiled MUL_MAT_ID body")
+id_gate = r'''
+    if (dst->src[0]->type == GGML_TYPE_Q4_K) {
+        static std::atomic<int> gate_seen{0};
+        const int n = gate_seen.fetch_add(1, std::memory_order_relaxed);
+        if (n < 32) {
+            std::fprintf(stderr,
+                "RONIN_TILED_ID_GATE q4k_expert=%lld expert_rows=%lld use_ref=%d enabled_env=%s\\n",
+                (long long) cur_a, (long long) cne1, params->use_ref,
+                getenv("GGML_CPU_TILED_MM") ? getenv("GGML_CPU_TILED_MM") : "(unset)");
+        }
+    }
+'''
+if "RONIN_TILED_ID_GATE q4k_expert=" not in s:
+    s = s[:id_brace + 1] + id_gate + s[id_brace + 1:]
+
+id_accept_anchor = "    return ggml_tiled_matmul_type_dispatch(params, dst, expert_rows, cur_a, cne1, scratch);"
+id_accept_pos = s.find(id_accept_anchor, id_brace)
+if id_accept_pos < 0: raise SystemExit("missing accepted MUL_MAT_ID tiled dispatch return")
+id_accept = r'''
+    if (dst->src[0]->type == GGML_TYPE_Q4_K) {
+        static std::atomic<int> accepted{0};
+        const int n = accepted.fetch_add(1, std::memory_order_relaxed);
+        if (n < 32) {
+            std::fprintf(stderr,
+                "RONIN_TILED_ID_ACCEPT q4k_expert=%lld expert_rows=%lld ith=%d nth=%d\\n",
+                (long long) cur_a, (long long) cne1, params->ith, params->nth);
+        }
+    }
+'''
+if "RONIN_TILED_ID_ACCEPT q4k_expert=" not in s:
+    s = s[:id_accept_pos] + id_accept + s[id_accept_pos:]
+
 if s == original: raise SystemExit("instrumentation made no changes")
 p.write_text(s)
 print("instrumentation=applied")
