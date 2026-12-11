@@ -22,6 +22,15 @@ def replace_once(old, new, label):
     source = source.replace(old, new, 1)
     print(f"patched: {label}")
 
+def replace_first(old, new, label):
+    global source
+    if new in source:
+        return
+    if old not in source:
+        raise SystemExit(f"{label}: anchor missing")
+    source = source.replace(old, new, 1)
+    print(f"patched: {label}")
+
 # Per-thread cache: every worker owns and reuses only its own converted slice.
 cache_code = r"""
 // Ronin H12: per-worker cache for an immediately reused Q4_K activation pack.
@@ -129,14 +138,14 @@ replace_once(
 )
 
 # Skip only the repeated conversion. Keep the existing barrier and matmul path.
-replace_once(
+replace_first(
 """    if (src1->type != vec_dot_type) {
         char * wdata = params->wdata;
 """,
 """    if (src1->type != vec_dot_type && !ronin_q8k_reuse) {
         char * wdata = params->wdata;
 """,
-    "skip duplicate activation conversion",
+    "skip duplicate activation conversion in MUL_MAT (not MUL_MAT_ID)",
 )
 
 replace_once(
