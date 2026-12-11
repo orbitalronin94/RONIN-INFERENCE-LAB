@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Instrument CPU MUL_MAT caller to report actual tensor types and tiled decisions."""
+"""Instrument CPU MUL_MAT caller and report first observations for each tensor type."""
 from pathlib import Path
 import sys
 
@@ -16,23 +16,26 @@ if "#include <stdio.h>" not in s:
 anchor = "    if (ggml_compute_forward_mul_mat_tiled(params, dst)) {"
 replacement = r"""    const bool ronin_tiled_taken = ggml_compute_forward_mul_mat_tiled(params, dst);
     {
-        static int ronin_mulmat_probe_count = 0;
-        const int probe = __sync_fetch_and_add(&ronin_mulmat_probe_count, 1);
-        if (probe < 128) {
-            fprintf(stderr,
-                "RONIN_MULMAT_CALL type=%d batch=%lld src0_extra=%d tiled_taken=%d ith=%d nth=%d\n",
-                (int) src0->type, (long long) src1->ne[1], src0->extra != NULL,
-                ronin_tiled_taken ? 1 : 0, params->ith, params->nth);
+        static int ronin_type_counts[32] = {};
+        const int ronin_type = (int) src0->type;
+        if (ronin_type >= 0 && ronin_type < 32) {
+            const int seen = __sync_fetch_and_add(&ronin_type_counts[ronin_type], 1);
+            if (seen < 4) {
+                fprintf(stderr,
+                    "RONIN_MULMAT_TYPE type=%d observation=%d batch=%lld src0_extra=%d tiled_taken=%d ith=%d nth=%d\n",
+                    ronin_type, seen + 1, (long long) src1->ne[1], src0->extra != NULL,
+                    ronin_tiled_taken ? 1 : 0, params->ith, params->nth);
+            }
         }
     }
     if (ronin_tiled_taken) {"""
 if anchor not in s:
     raise SystemExit("missing exact tiled caller anchor")
-if "RONIN_MULMAT_CALL type=" not in s:
+if "RONIN_MULMAT_TYPE type=" not in s:
     s = s.replace(anchor, replacement, 1)
 
 if s == original:
     raise SystemExit("caller instrumentation made no changes")
 p.write_text(s)
 print("caller_instrumentation=applied")
-print("probe=first 128 MUL_MAT calls, all source tensor types")
+print("probe=first four observations per tensor type")
