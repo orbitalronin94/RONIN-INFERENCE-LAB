@@ -107,7 +107,7 @@ jobs:
           tiled = Path("upstream/ggml/src/ggml-cpu/tiled/tiled.cpp")
           t = tiled.read_text()
           if "#include <cstdio>" not in t:
-              t = t.replace("#include <cassert>", "#include <cassert>\\n#include <cstdio>", 1)
+              t = t.replace("#include <cassert>", "#include <cassert>" + chr(10) + "#include <stdio.h>", 1)
           anchor = "static void ggml_compute_forward_mul_mat_tiled_driver("
           start = t.find(anchor)
           if start < 0:
@@ -119,7 +119,7 @@ jobs:
           pos += len(marker)
           code = r"""
               if (ith == 0 && src1->type != vec_dot_type && vec_dot_type == GGML_TYPE_Q8_K) {
-                  std::fprintf(stderr,
+                  fprintf(stderr,
                       "RONIN_Q8K_AUDIT dst=%s src=%s src_tensor=%p src_data=%p "
                       "src_type=%d ne=%lld,%lld,%lld,%lld op=tiled\\n",
                       dst->name, src1->name, (const void *)src1, src1->data,
