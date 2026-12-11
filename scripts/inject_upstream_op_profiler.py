@@ -60,9 +60,10 @@ replacement = marker + """
                 if (node->op == GGML_OP_MUL_MAT && node->src[0] != NULL && node->src[1] != NULL) {
                     const struct ggml_tensor * a = node->src[0];
                     const struct ggml_tensor * b = node->src[1];
-                    fprintf(stderr, "RONIN_MULMAT graph=%llu node=%d src0=%s src1=%s dst=%s a=%lld,%lld,%lld,%lld b=%lld,%lld,%lld,%lld d=%lld,%lld,%lld,%lld wall_us=%llu\\n",
+                    fprintf(stderr, "RONIN_MULMAT graph=%llu node=%d src0=%s src1=%s dst=%s bptr=%p bdata=%p a=%lld,%lld,%lld,%lld b=%lld,%lld,%lld,%lld d=%lld,%lld,%lld,%lld wall_us=%llu\\n",
                         (unsigned long long) ronin_graph_id, node_n,
                         ggml_type_name(a->type), ggml_type_name(b->type), ggml_type_name(node->type),
+                        (void *) b, b->data,
                         (long long) a->ne[0], (long long) a->ne[1], (long long) a->ne[2], (long long) a->ne[3],
                         (long long) b->ne[0], (long long) b->ne[1], (long long) b->ne[2], (long long) b->ne[3],
                         (long long) node->ne[0], (long long) node->ne[1], (long long) node->ne[2], (long long) node->ne[3],
