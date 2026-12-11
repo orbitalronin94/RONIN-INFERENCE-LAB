@@ -33,7 +33,7 @@ jobs:
     steps:
       - name: Download exact Ronin harness snapshot
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p harness artifacts models
@@ -62,8 +62,8 @@ jobs:
         id: model-cache
         uses: actions/cache/restore@v4
         with:
-          path: models/\${{ env.MODEL_FILE }}
-          key: qwen35-4b-q4km-\${{ env.MODEL_SHA256 }}
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
 
       - name: Fetch and verify pinned Qwen3.5 model
         run: |
@@ -80,8 +80,8 @@ jobs:
         if: steps.model-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: models/\${{ env.MODEL_FILE }}
-          key: qwen35-4b-q4km-\${{ env.MODEL_SHA256 }}
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
 
       - name: Fetch exact upstream source and inject profiler
         run: |
@@ -253,7 +253,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ronin-11-hypothesis-triage-\${{ github.run_id }}
+          name: ronin-11-hypothesis-triage-${{ github.run_id }}
           path: artifacts/
           if-no-files-found: warn
           retention-days: 30
