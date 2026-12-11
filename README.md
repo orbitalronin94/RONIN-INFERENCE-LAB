@@ -53,6 +53,7 @@ We are not trying to maintain a second general-purpose runtime. The engineering 
 - [Native Qwen3.5 tournament defeat and profile](docs/QWEN35_NATIVE_DECODE_TOURNAMENT_2026-12-09.md)
 - [Manual upstream branch bootstrap workflow](.github/workflows/bootstrap-upstream-base.yml)
 - [Paired upstream Q4_K VNNI experiment](.github/workflows/benchmark-upstream-q4k-vnni.yml)
+- [Q4_K tiled-path isolation A/B](docs/Q4K_TILED_PATH_AB_2026-12-11.md) · [workflow](.github/workflows/q4k-tiled-path-ab.yml)
 - [Archived native roadmap](docs/ROADMAP_NATIVE_ARCHIVE_2026-12-09.md)
 - [Archived native architecture](docs/ARCHITECTURE_NATIVE_ARCHIVE_2026-12-09.md)
 
@@ -110,6 +111,7 @@ No queremos mantener un segundo runtime generalista. El objetivo es que el motor
 - [Derrota y perfil del torneo nativo Qwen3.5](docs/QWEN35_NATIVE_DECODE_TOURNAMENT_2026-12-09.md)
 - [Workflow manual para importar la base upstream](.github/workflows/bootstrap-upstream-base.yml)
 - [Experimento pareado VNNI Q4_K sobre upstream](.github/workflows/benchmark-upstream-q4k-vnni.yml)
+- [A/B de aislamiento de la ruta tiled Q4_K](docs/Q4K_TILED_PATH_AB_2026-12-11.md) · [workflow](.github/workflows/q4k-tiled-path-ab.yml)
 - [Roadmap nativo archivado](docs/ROADMAP_NATIVE_ARCHIVE_2026-12-09.md)
 - [Arquitectura nativa archivada](docs/ARCHITECTURE_NATIVE_ARCHIVE_2026-12-09.md)
 
