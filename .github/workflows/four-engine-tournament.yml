@@ -57,6 +57,49 @@ jobs:
           rustc --version | tee artifacts/rust-version.txt
           cargo --version | tee artifacts/cargo-version.txt
 
+      - name: Restore frozen engine build caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+            ~/.cargo/git/db
+            upstream/build
+            rustingstrata/target
+            mistralrs/target
+          key: four-engine-${{ runner.os }}-${{ env.LLAMA_COMMIT }}-${{ env.STRATA_COMMIT }}-${{ env.MISTRALRS_COMMIT }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            four-engine-${{ runner.os }}-${{ env.LLAMA_COMMIT }}-${{ env.STRATA_COMMIT }}-${{ env.MISTRALRS_COMMIT }}-
+
+      - name: Freeze engine revisions and fetch source archives in parallel
+        run: |
+          set -euo pipefail
+          mkdir -p upstream rustingstrata mistralrs artifacts/engine-manifest
+          printf 'Ronin source: %s\\nllama.cpp: %s\\nRustingStrata: %s\\nmistral.rs: %s\\n' \\
+            "${GITHUB_SHA}" "${LLAMA_COMMIT}" "${STRATA_COMMIT}" "${MISTRALRS_COMMIT}" \\
+            | tee artifacts/engine-manifest/revisions.txt
+          curl -fL --retry 5 --retry-all-errors \\
+            "https://api.github.com/repos/ggml-org/llama.cpp/tarball/${LLAMA_COMMIT}" \\
+            -o /tmp/llama.tar.gz &
+          p1=$!
+          curl -fL --retry 5 --retry-all-errors \\
+            "https://api.github.com/repos/RustingStudio/RustingStrata/tarball/${STRATA_COMMIT}" \\
+            -o /tmp/strata.tar.gz &
+          p2=$!
+          curl -fL --retry 5 --retry-all-errors \\
+            "https://api.github.com/repos/EricLBuehler/mistral.rs/tarball/${MISTRALRS_COMMIT}" \\
+            -o /tmp/mistralrs.tar.gz &
+          p3=$!
+          wait "${p1}"
+          wait "${p2}"
+          wait "${p3}"
+          tar -xzf /tmp/llama.tar.gz -C upstream --strip-components=1
+          tar -xzf /tmp/strata.tar.gz -C rustingstrata --strip-components=1
+          tar -xzf /tmp/mistralrs.tar.gz -C mistralrs --strip-components=1
+          echo "${LLAMA_COMMIT}" > artifacts/llama-commit.txt
+          echo "${STRATA_COMMIT}" > artifacts/rustingstrata-commit.txt
+          echo "${MISTRALRS_COMMIT}" > artifacts/mistralrs-commit.txt
+
       - name: Download one immutable benchmark model
         run: |
           set -euo pipefail
@@ -70,37 +113,28 @@ jobs:
       - name: Build pinned llama.cpp server
         run: |
           set -euo pipefail
-          git clone --no-checkout https://github.com/ggml-org/llama.cpp.git upstream
-          git -C upstream checkout --detach "${LLAMA_COMMIT}"
           cmake -S upstream -B upstream/build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
             -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON
           cmake --build upstream/build --target llama-server -j4
           test -x upstream/build/bin/llama-server
-          git -C upstream rev-parse HEAD > artifacts/llama-commit.txt
 
       - name: Build pinned RustingStrata CPU engine
         run: |
           set -euo pipefail
-          git clone https://github.com/RustingStudio/RustingStrata.git rustingstrata
-          git -C rustingstrata checkout --detach "${STRATA_COMMIT}"
           CARGO_BUILD_JOBS=2 cargo build --manifest-path rustingstrata/Cargo.toml --release --locked
           test -x rustingstrata/target/release/rustingstrata
           rustingstrata/target/release/rustingstrata --version | tee artifacts/rustingstrata-version.txt
-          git -C rustingstrata rev-parse HEAD > artifacts/rustingstrata-commit.txt
 
       - name: Build pinned mistral.rs CPU engine
         env:
           CARGO_BUILD_JOBS: "2"
         run: |
           set -euo pipefail
-          git clone --no-checkout https://github.com/EricLBuehler/mistral.rs.git mistralrs
-          git -C mistralrs checkout --detach "${MISTRALRS_COMMIT}"
           cargo build --manifest-path mistralrs/Cargo.toml -p mistralrs-cli --release --no-default-features --locked
           test -x mistralrs/target/release/mistralrs
           mistralrs/target/release/mistralrs --version | tee artifacts/mistralrs-version.txt
-          git -C mistralrs rev-parse HEAD > artifacts/mistralrs-commit.txt
 
       - name: Ronin Engine — Q4_K kernel correctness gate
         run: |
