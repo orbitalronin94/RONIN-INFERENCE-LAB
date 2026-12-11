@@ -86,19 +86,19 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p upstream rustingstrata mistralrs artifacts/engine-manifest cache/engine-source
-          printf 'Ronin source: %s\\nllama.cpp: %s\\nRustingStrata: %s\\nmistral.rs: %s\\n' \\
-            "${GITHUB_SHA}" "${LLAMA_COMMIT}" "${STRATA_COMMIT}" "${MISTRALRS_COMMIT}" \\
+          printf 'Ronin source: %s\nllama.cpp: %s\nRustingStrata: %s\nmistral.rs: %s\n' \
+            "${GITHUB_SHA}" "${LLAMA_COMMIT}" "${STRATA_COMMIT}" "${MISTRALRS_COMMIT}" \
             | tee artifacts/engine-manifest/revisions.txt
-          ( [ -s cache/engine-source/llama.tar.gz ] || curl -fL --retry 5 --retry-all-errors \\
-              "https://api.github.com/repos/ggml-org/llama.cpp/tarball/${LLAMA_COMMIT}" \\
+          ( [ -s cache/engine-source/llama.tar.gz ] || curl -fL --retry 5 --retry-all-errors \
+              "https://api.github.com/repos/ggml-org/llama.cpp/tarball/${LLAMA_COMMIT}" \
               -o cache/engine-source/llama.tar.gz ) &
           p1=$!
-          ( [ -s cache/engine-source/strata.tar.gz ] || curl -fL --retry 5 --retry-all-errors \\
-              "https://api.github.com/repos/RustingStudio/RustingStrata/tarball/${STRATA_COMMIT}" \\
+          ( [ -s cache/engine-source/strata.tar.gz ] || curl -fL --retry 5 --retry-all-errors \
+              "https://api.github.com/repos/RustingStudio/RustingStrata/tarball/${STRATA_COMMIT}" \
               -o cache/engine-source/strata.tar.gz ) &
           p2=$!
-          ( [ -s cache/engine-source/mistralrs.tar.gz ] || curl -fL --retry 5 --retry-all-errors \\
-              "https://api.github.com/repos/EricLBuehler/mistral.rs/tarball/${MISTRALRS_COMMIT}" \\
+          ( [ -s cache/engine-source/mistralrs.tar.gz ] || curl -fL --retry 5 --retry-all-errors \
+              "https://api.github.com/repos/EricLBuehler/mistral.rs/tarball/${MISTRALRS_COMMIT}" \
               -o cache/engine-source/mistralrs.tar.gz ) &
           p3=$!
           wait "${p1}"; wait "${p2}"; wait "${p3}"
@@ -175,21 +175,21 @@ jobs:
         run: |
           set +e
           mkdir -p artifacts/full-model/{llama,strata,mistralrs}
-          timeout --signal=TERM --kill-after=20s 15m python3 scripts/run_four_engine_tournament.py \\
-            --engine llama --model-file model.gguf --holdout benchmarks/text-holdout-50.jsonl \\
-            --out artifacts/full-model/llama --threads "${THREADS}" --warmups 1 --rounds 1 \\
+          timeout --signal=TERM --kill-after=20s 15m python3 scripts/run_four_engine_tournament.py \
+            --engine llama --model-file model.gguf --holdout benchmarks/text-holdout-50.jsonl \
+            --out artifacts/full-model/llama --threads "${THREADS}" --warmups 1 --rounds 1 \
             --max-tokens 32 --request-timeout 60 --llama-server upstream/build/bin/llama-server
           rc=$?
           echo "exit_code=$rc" > artifacts/full-model/llama/status.txt
-          timeout --signal=TERM --kill-after=20s 15m python3 scripts/run_four_engine_tournament.py \\
-            --engine strata --model-file model.gguf --holdout benchmarks/text-holdout-50.jsonl \\
-            --out artifacts/full-model/strata --threads "${THREADS}" --warmups 1 --rounds 1 \\
+          timeout --signal=TERM --kill-after=20s 15m python3 scripts/run_four_engine_tournament.py \
+            --engine strata --model-file model.gguf --holdout benchmarks/text-holdout-50.jsonl \
+            --out artifacts/full-model/strata --threads "${THREADS}" --warmups 1 --rounds 1 \
             --max-tokens 32 --request-timeout 60 --strata-bin rustingstrata/target/release/rustingstrata
           rc=$?
           echo "exit_code=$rc" > artifacts/full-model/strata/status.txt
-          timeout --signal=TERM --kill-after=20s 15m python3 scripts/run_four_engine_tournament.py \\
-            --engine mistralrs --model-file model.gguf --holdout benchmarks/text-holdout-50.jsonl \\
-            --out artifacts/full-model/mistralrs --threads "${THREADS}" --warmups 1 --rounds 1 \\
+          timeout --signal=TERM --kill-after=20s 15m python3 scripts/run_four_engine_tournament.py \
+            --engine mistralrs --model-file model.gguf --holdout benchmarks/text-holdout-50.jsonl \
+            --out artifacts/full-model/mistralrs --threads "${THREADS}" --warmups 1 --rounds 1 \
             --max-tokens 32 --request-timeout 60 --mistralrs-bin mistralrs/target/release/mistralrs
           rc=$?
           echo "exit_code=$rc" > artifacts/full-model/mistralrs/status.txt
