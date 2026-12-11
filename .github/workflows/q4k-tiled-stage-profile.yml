@@ -171,8 +171,12 @@ jobs:
           set -euo pipefail
           mkdir -p artifacts
           for pair in 1; do
-            echo "PROFILE_MODE=$PROFILE_MODE MODE=tiled_on GGML_CPU_TILED_MM=1 items=$MAX_ITEMS tokens=$MAX_NEW_TOKENS"
+            echo "PROFILE_MODE=$PROFILE_MODE MODE=tiled_forced GGML_CPU_TILED_MM=1 GGML_CPU_TILED_MM_FORCE=1 items=$MAX_ITEMS tokens=$MAX_NEW_TOKENS"
             export GGML_CPU_TILED_MM=1
+            # The pinned tiled kernel has a minimum batch of 8 unless explicitly forced.
+            # The server smoke requests use smaller batches; force is diagnostic only,
+            # to exercise and profile the Q4_K implementation rather than claim a natural speedup.
+            export GGML_CPU_TILED_MM_FORCE=1
             export RONIN_ENGINE_ID="upstream-tiled-profile"
             export RONIN_ENGINE_COMMIT="$UPSTREAM_COMMIT"
             timeout --signal=TERM --kill-after=20s 25m python3 "$HARNESS" \
