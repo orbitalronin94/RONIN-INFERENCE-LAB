@@ -1,0 +1,166 @@
+name: Four-engine CPU tournament — Qwen3.5-0.8B
+
+on:
+  push:
+    branches:
+      - research/four-engine-tournament
+    paths:
+      - .github/workflows/four-engine-tournament.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-four-engine-tournament
+  cancel-in-progress: false
+
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-0.8B-GGUF
+  MODEL_REVISION: main
+  MODEL_FILE: Qwen3.5-0.8B-Q4_0.gguf
+  LLAMA_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  STRATA_COMMIT: fb3a3d3527eac8fa6e8b3368494475f0dae5ef15
+  MISTRALRS_COMMIT: 3de766de0d2742f8362eef532d76f2be354bf9aa
+  THREADS: "4"
+
+jobs:
+  tournament:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Fetch Ronin source (SHA-256 repository compatible)
+        env:
+          GH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts source
+          curl -fL --retry 5 --retry-all-errors \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${GH_SHA}" \
+            -o /tmp/ronin-source.tar.gz
+          tar -xzf /tmp/ronin-source.tar.gz -C source --strip-components=1
+          cp -a source/. .
+          echo "${GH_SHA}" > artifacts/ronin-commit.txt
+
+      - name: Record actual runner
+        run: |
+          lscpu > artifacts/lscpu.txt
+          free -h > artifacts/memory.txt
+          grep -m1 -E '^flags[[:space:]]*:' /proc/cpuinfo > artifacts/cpu-flags.txt || true
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git curl pkg-config libssl-dev
+          rustup toolchain install stable
+          rustup default stable
+          rustc --version | tee artifacts/rust-version.txt
+          cargo --version | tee artifacts/cargo-version.txt
+
+      - name: Download one immutable benchmark model
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 5 --retry-all-errors \
+            "https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/${MODEL_FILE}" \
+            -o model.gguf
+          sha256sum model.gguf | tee artifacts/model.sha256
+          stat -c '%s' model.gguf > artifacts/model.bytes
+          echo "${MODEL_REPO}/${MODEL_FILE}@${MODEL_REVISION}" > artifacts/model.txt
+
+      - name: Build pinned llama.cpp server
+        run: |
+          set -euo pipefail
+          git clone --no-checkout https://github.com/ggml-org/llama.cpp.git upstream
+          git -C upstream checkout --detach "${LLAMA_COMMIT}"
+          cmake -S upstream -B upstream/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON
+          cmake --build upstream/build --target llama-server -j4
+          test -x upstream/build/bin/llama-server
+          git -C upstream rev-parse HEAD > artifacts/llama-commit.txt
+
+      - name: Build pinned RustingStrata CPU engine
+        run: |
+          set -euo pipefail
+          git clone https://github.com/RustingStudio/RustingStrata.git rustingstrata
+          git -C rustingstrata checkout --detach "${STRATA_COMMIT}"
+          CARGO_BUILD_JOBS=2 cargo build --manifest-path rustingstrata/Cargo.toml --release --locked
+          test -x rustingstrata/target/release/rustingstrata
+          rustingstrata/target/release/rustingstrata --version | tee artifacts/rustingstrata-version.txt
+          git -C rustingstrata rev-parse HEAD > artifacts/rustingstrata-commit.txt
+
+      - name: Build pinned mistral.rs CPU engine
+        env:
+          CARGO_BUILD_JOBS: "2"
+        run: |
+          set -euo pipefail
+          git clone --no-checkout https://github.com/EricLBuehler/mistral.rs.git mistralrs
+          git -C mistralrs checkout --detach "${MISTRALRS_COMMIT}"
+          cargo build --manifest-path mistralrs/Cargo.toml -p mistralrs-cli --release --no-default-features --locked
+          test -x mistralrs/target/release/mistralrs
+          mistralrs/target/release/mistralrs --version | tee artifacts/mistralrs-version.txt
+          git -C mistralrs rev-parse HEAD > artifacts/mistralrs-commit.txt
+
+      - name: Ronin Engine — Q4_K kernel correctness gate
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/ronin
+          g++ -O3 -std=c++17 -march=native -pthread \
+            runtime/ronin_cpu/q4_k_ggml_reference_test.cpp \
+            runtime/ronin_cpu/gguf_reader.cpp \
+            -o artifacts/ronin/q4k-reference-test
+          artifacts/ronin/q4k-reference-test 2>&1 | tee artifacts/ronin/kernel-test.log
+          cat > artifacts/ronin/STATUS.txt <<'EOF'
+          Ronin is not yet a full-model generation engine.
+          This track measures and validates its independent Q4_K x Q8_K kernel,
+          GGUF layout transforms, dispatch selection and arithmetic against the GGML oracle.
+          It is deliberately excluded from the three-engine full-model speed leaderboard.
+          Entry gate for the full-model tournament: complete forward pass, tokenizer,
+          sampling, KV cache, and the same 50-prompt streaming API harness.
+          EOF
+
+      - name: Run common full-model API tournament
+        env:
+          OMP_NUM_THREADS: "4"
+          MKL_NUM_THREADS: "4"
+          RAYON_NUM_THREADS: "4"
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/full-model/{llama,strata,mistralrs}
+          python3 scripts/run_four_engine_tournament.py \
+            --engine llama --model-file model.gguf --holdout benchmarks/text-holdout-50.jsonl \
+            --out artifacts/full-model/llama --threads "${THREADS}" \
+            --llama-server upstream/build/bin/llama-server
+          python3 scripts/run_four_engine_tournament.py \
+            --engine strata --model-file model.gguf --holdout benchmarks/text-holdout-50.jsonl \
+            --out artifacts/full-model/strata --threads "${THREADS}" \
+            --strata-bin rustingstrata/target/release/rustingstrata
+          python3 scripts/run_four_engine_tournament.py \
+            --engine mistralrs --model-file model.gguf --holdout benchmarks/text-holdout-50.jsonl \
+            --out artifacts/full-model/mistralrs --threads "${THREADS}" \
+            --mistralrs-bin mistralrs/target/release/mistralrs
+
+      - name: Summarize tournament scope
+        if: always()
+        run: |
+          cat > artifacts/README.txt <<'EOF'
+          FOUR-ENGINE CPU PROTOTYPE TOURNAMENT — Qwen3.5-0.8B
+          Full-model track: llama.cpp, RustingStrata, mistral.rs.
+          Ronin track: independent Q4_K x Q8_K kernel correctness/performance prototype.
+          Ronin is not represented as full-model generation: it does not yet have a complete forward/generation stack.
+          All three full-model engines use the exact same downloaded Q4_0 GGUF (SHA-256 in model.sha256),
+          one runner, four threads, the same 50-prompt holdout, three warmups and two scored passes.
+          API requests are shared OpenAI-compatible streaming calls. Decode tok/s is reported only when
+          the engine supplies completion token usage; otherwise character/s is retained and token/s is null.
+          This is a rapid architecture screen, not a final statistical winner: engine processes are run
+          sequentially on the same host, and full 4B validation is still required.
+          EOF
+
+      - name: Upload all evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: four-engine-cpu-tournament-${{ github.run_id }}
+          path: artifacts/
+          retention-days: 30
