@@ -10,7 +10,7 @@ on:
         type: choice
         options: ["3", "5"]
   push:
-    branches: ["research/tiled-q4k-path-ab"]
+    branches: ["research/tiled-q4k-stage-profile"]
     paths:
       - ".github/workflows/q4k-tiled-stage-profile.yml"
       - "scripts/summarize_tiled_path_ab.py"
