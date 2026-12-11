@@ -36,6 +36,12 @@ for pair in range(1, 6):
     same_model = base.get("model_sha256") == cand.get("model_sha256") and \
         base.get("model_sha256") == "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14"
 
+    import re
+    log_text = (cand_dir / "llama-server.log").read_text(encoding="utf-8", errors="replace")
+    reuse_events = re.findall(r"RONIN_Q8K_REUSE hits=(\d+) saved_bytes=(\d+)", log_text)
+    reuse_hits = sum(int(h) for h, _ in reuse_events)
+    reuse_saved_bytes = sum(int(b) for _, b in reuse_events)
+
     def ratio(a, b):
         return round(a / b, 5) if isinstance(a, (int, float)) and isinstance(b, (int, float)) and a > 0 and b > 0 else None
 
@@ -44,6 +50,9 @@ for pair in range(1, 6):
         "complete": complete,
         "same_model": same_model,
         "exact_response_parity": parity,
+        "candidate_q8k_reuse_hits": reuse_hits,
+        "candidate_q8k_reuse_saved_bytes": reuse_saved_bytes,
+        "candidate_q8k_reuse_events": len(reuse_events),
         "baseline_decode_tok_s": base.get("median_decode_tokens_per_second"),
         "candidate_decode_tok_s": cand.get("median_decode_tokens_per_second"),
         "decode_speedup": ratio(cand.get("median_decode_tokens_per_second"), base.get("median_decode_tokens_per_second")),
@@ -59,7 +68,7 @@ for pair in range(1, 6):
         "candidate_peak_rss_mb": cand.get("peak_child_rss_mb"),
     }
     pairs.append(row)
-    all_ok = all_ok and complete and same_model and parity
+    all_ok = all_ok and complete and same_model and parity and reuse_hits > 0
 
 def geometric_mean(values):
     valid = [v for v in values if isinstance(v, (int, float)) and v > 0]
@@ -68,7 +77,7 @@ def geometric_mean(values):
 summary = {
     "hypothesis": "H12: reuse Q8_K activation conversion for consecutive Q4_K decode matmuls sharing the exact F32 src1 tensor",
     "pairs": pairs,
-    "all_pairs_complete_same_model_exact_parity": all_ok,
+    "all_pairs_complete_same_model_exact_parity_and_h12_active": all_ok,
     "geometric_mean_decode_speedup": geometric_mean([p["decode_speedup"] for p in pairs]),
     "geometric_mean_prefill_speedup": geometric_mean([p["prefill_speedup"] for p in pairs]),
     "geometric_mean_wall_speedup": geometric_mean([p["wall_speedup"] for p in pairs]),
@@ -89,7 +98,7 @@ lines = [
 ]
 for p in pairs:
     lines.append(
-        f"| {p['pair']} | {p['exact_response_parity']} | "
+        f"| {p['pair']} | {p['exact_response_parity']} (hits {p['candidate_q8k_reuse_hits']}) | "
         f"{p['decode_speedup']}× | {p['prefill_speedup']}× | {p['wall_speedup']}× | "
         f"{p['baseline_decode_tok_s']} | {p['candidate_decode_tok_s']} |"
     )
@@ -98,4 +107,4 @@ lines += ["", "The profile is diagnostic; only these paired full-model results d
 
 print(json.dumps(summary, indent=2))
 if not all_ok:
-    raise SystemExit("H12 A/B invalid: incomplete run, model mismatch, or response mismatch")
+    raise SystemExit("H12 A/B invalid: incomplete run, model mismatch, response mismatch, or H12 had zero reuse hits")
