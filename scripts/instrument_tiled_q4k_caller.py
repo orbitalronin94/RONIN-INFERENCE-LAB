@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Instrument the CPU MUL_MAT caller to prove which Q4_K path is selected."""
+"""Instrument CPU MUL_MAT caller to report actual tensor types and tiled decisions."""
 from pathlib import Path
 import sys
 
@@ -15,9 +15,9 @@ if "#include <stdio.h>" not in s:
 
 anchor = "    if (ggml_compute_forward_mul_mat_tiled(params, dst)) {"
 replacement = r"""    const bool ronin_tiled_taken = ggml_compute_forward_mul_mat_tiled(params, dst);
-    if (src0->type == GGML_TYPE_Q4_K) {
-        static int ronin_q4k_probe_count = 0;
-        const int probe = __sync_fetch_and_add(&ronin_q4k_probe_count, 1);
+    {
+        static int ronin_mulmat_probe_count = 0;
+        const int probe = __sync_fetch_and_add(&ronin_mulmat_probe_count, 1);
         if (probe < 128) {
             fprintf(stderr,
                 "RONIN_MULMAT_CALL type=%d batch=%lld src0_extra=%d tiled_taken=%d ith=%d nth=%d\n",
@@ -35,3 +35,4 @@ if s == original:
     raise SystemExit("caller instrumentation made no changes")
 p.write_text(s)
 print("caller_instrumentation=applied")
+print("probe=first 128 MUL_MAT calls, all source tensor types")
