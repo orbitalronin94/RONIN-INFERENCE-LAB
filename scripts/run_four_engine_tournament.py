@@ -34,12 +34,12 @@ def model_id(base):
         pass
     return "local"
 
-def one(base, model, row, limit):
+def one(base, model, row, limit, timeout):
     body={"model":model,"messages":[{"role":"user","content":row["prompt"]}],
           "temperature":0,"seed":424242,"max_tokens":limit,"stream":True,
           "stream_options":{"include_usage":True}}
     t0=time.perf_counter(); first=None; chunks=[]; usage=None
-    with request(base+"/v1/chat/completions", body, timeout=600) as response:
+    with request(base+"/v1/chat/completions", body, timeout=timeout) as response:
         for raw in response:
             line=raw.decode(errors="replace").strip()
             if not line.startswith("data:"): continue
@@ -68,7 +68,10 @@ def main():
     p.add_argument("--model-file",required=True); p.add_argument("--holdout",required=True)
     p.add_argument("--out",required=True); p.add_argument("--threads",type=int,default=4)
     p.add_argument("--port",type=int,default=8080); p.add_argument("--llama-server")
-    p.add_argument("--strata-bin"); p.add_argument("--mistralrs-bin"); p.add_argument("--max-tokens",type=int,default=64)
+    p.add_argument("--strata-bin"); p.add_argument("--mistralrs-bin")
+    p.add_argument("--max-tokens",type=int,default=32)
+    p.add_argument("--warmups",type=int,default=1); p.add_argument("--rounds",type=int,default=1)
+    p.add_argument("--request-timeout",type=int,default=60)
     a=p.parse_args()
     out=pathlib.Path(a.out); out.mkdir(parents=True,exist_ok=True)
     rows=[json.loads(x) for x in pathlib.Path(a.holdout).read_text().splitlines() if x.strip()]
@@ -111,11 +114,11 @@ def main():
         vals=[x[key] for x in scored if x.get(key) is not None]
         return statistics.median(vals) if vals else None
     summary={"engine":a.engine,"model_file":a.model_file,"prompt_count":len(rows),
-             "warmups":min(3,len(rows)),"scored_requests":len(results),"rounds":2,
+             "warmups":min(a.warmups,len(rows)),"scored_requests":len(results),"rounds":a.rounds,
              "median_ttft_s":med("ttft_s"),"median_wall_s":med("wall_s"),
              "median_decode_tps":med("decode_tps"),"median_char_s":med("char_s"),
              "requests_with_token_usage":sum(x["completion_tokens"] is not None for x in results),
-             "failures":0}
+             "failures":len(errors),"errors_file":"errors.json"}
     (out/"summary.json").write_text(json.dumps(summary,indent=2)+"\n")
     print(json.dumps(summary,indent=2),flush=True)
 
