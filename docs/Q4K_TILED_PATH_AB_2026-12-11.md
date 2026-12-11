@@ -1,8 +1,8 @@
 # Q4_K tiled-path isolation experiment
 
-**Status:** running in GitHub Actions.  
+**Status:** pending rerun after correcting the pinned model checksum.  
 **Upstream:** `ggml-org/llama.cpp@756aea708a097e27c1aa437c4f1a2059c592ab8a`  
-**Model:** Qwen3.5-4B Q4_K_M, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e2e0c0953ef8254a89c14`.
+**Model:** Qwen3.5-4B Q4_K_M, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
 
 ## Question
 
