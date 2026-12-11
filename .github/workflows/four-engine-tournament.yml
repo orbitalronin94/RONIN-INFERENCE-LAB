@@ -67,7 +67,8 @@ jobs:
             upstream/build
             rustingstrata/target
             mistralrs/target
-          key: four-engine-${{ runner.os }}-${{ env.LLAMA_COMMIT }}-${{ env.STRATA_COMMIT }}-${{ env.MISTRALRS_COMMIT }}-${{ hashFiles('**/Cargo.lock') }}
+            model.gguf
+          key: four-engine-${{ runner.os }}-${{ env.LLAMA_COMMIT }}-${{ env.STRATA_COMMIT }}-${{ env.MISTRALRS_COMMIT }}-${{ env.MODEL_REPO }}-${{ env.MODEL_REVISION }}-${{ env.MODEL_FILE }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             four-engine-${{ runner.os }}-${{ env.LLAMA_COMMIT }}-${{ env.STRATA_COMMIT }}-${{ env.MISTRALRS_COMMIT }}-
 
@@ -103,9 +104,13 @@ jobs:
       - name: Download one immutable benchmark model
         run: |
           set -euo pipefail
-          curl --fail --location --retry 5 --retry-all-errors \
-            "https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/${MODEL_FILE}" \
-            -o model.gguf
+          if [ ! -s model.gguf ]; then
+            curl --fail --location --retry 5 --retry-all-errors \
+              "https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/${MODEL_FILE}" \
+              -o model.gguf
+          else
+            echo "Restored model.gguf from Actions cache"
+          fi
           sha256sum model.gguf | tee artifacts/model.sha256
           stat -c '%s' model.gguf > artifacts/model.bytes
           echo "${MODEL_REPO}/${MODEL_FILE}@${MODEL_REVISION}" > artifacts/model.txt
