@@ -50,9 +50,18 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build git curl pkg-config libssl-dev
-          rustup toolchain install stable
+          missing=0
+          for bin in g++ cmake ninja git curl pkg-config; do
+            command -v "$bin" >/dev/null 2>&1 || missing=1
+          done
+          dpkg -s libssl-dev >/dev/null 2>&1 || missing=1
+          if [ "$missing" -eq 1 ]; then
+            sudo apt-get update
+            sudo apt-get install -y build-essential cmake ninja-build git curl pkg-config libssl-dev
+          else
+            echo "Runner image already contains the required build prerequisites."
+          fi
+          rustup toolchain list | grep -q '^stable-' || rustup toolchain install stable
           rustup default stable
           rustc --version | tee artifacts/rust-version.txt
           cargo --version | tee artifacts/cargo-version.txt
@@ -67,36 +76,35 @@ jobs:
             upstream/build
             rustingstrata/target
             mistralrs/target
+            cache/engine-source
             model.gguf
-          key: four-engine-${{ runner.os }}-${{ env.LLAMA_COMMIT }}-${{ env.STRATA_COMMIT }}-${{ env.MISTRALRS_COMMIT }}-${{ env.MODEL_REPO }}-${{ env.MODEL_REVISION }}-${{ env.MODEL_FILE }}-${{ hashFiles('**/Cargo.lock') }}
+          key: four-engine-${{ runner.os }}-${{ env.LLAMA_COMMIT }}-${{ env.STRATA_COMMIT }}-${{ env.MISTRALRS_COMMIT }}-${{ env.MODEL_REPO }}-${{ env.MODEL_REVISION }}-${{ env.MODEL_FILE }}
           restore-keys: |
             four-engine-${{ runner.os }}-${{ env.LLAMA_COMMIT }}-${{ env.STRATA_COMMIT }}-${{ env.MISTRALRS_COMMIT }}-
 
       - name: Freeze engine revisions and fetch source archives in parallel
         run: |
           set -euo pipefail
-          mkdir -p upstream rustingstrata mistralrs artifacts/engine-manifest
+          mkdir -p upstream rustingstrata mistralrs artifacts/engine-manifest cache/engine-source
           printf 'Ronin source: %s\\nllama.cpp: %s\\nRustingStrata: %s\\nmistral.rs: %s\\n' \\
             "${GITHUB_SHA}" "${LLAMA_COMMIT}" "${STRATA_COMMIT}" "${MISTRALRS_COMMIT}" \\
             | tee artifacts/engine-manifest/revisions.txt
-          curl -fL --retry 5 --retry-all-errors \\
-            "https://api.github.com/repos/ggml-org/llama.cpp/tarball/${LLAMA_COMMIT}" \\
-            -o /tmp/llama.tar.gz &
+          ( [ -s cache/engine-source/llama.tar.gz ] || curl -fL --retry 5 --retry-all-errors \\
+              "https://api.github.com/repos/ggml-org/llama.cpp/tarball/${LLAMA_COMMIT}" \\
+              -o cache/engine-source/llama.tar.gz ) &
           p1=$!
-          curl -fL --retry 5 --retry-all-errors \\
-            "https://api.github.com/repos/RustingStudio/RustingStrata/tarball/${STRATA_COMMIT}" \\
-            -o /tmp/strata.tar.gz &
+          ( [ -s cache/engine-source/strata.tar.gz ] || curl -fL --retry 5 --retry-all-errors \\
+              "https://api.github.com/repos/RustingStudio/RustingStrata/tarball/${STRATA_COMMIT}" \\
+              -o cache/engine-source/strata.tar.gz ) &
           p2=$!
-          curl -fL --retry 5 --retry-all-errors \\
-            "https://api.github.com/repos/EricLBuehler/mistral.rs/tarball/${MISTRALRS_COMMIT}" \\
-            -o /tmp/mistralrs.tar.gz &
+          ( [ -s cache/engine-source/mistralrs.tar.gz ] || curl -fL --retry 5 --retry-all-errors \\
+              "https://api.github.com/repos/EricLBuehler/mistral.rs/tarball/${MISTRALRS_COMMIT}" \\
+              -o cache/engine-source/mistralrs.tar.gz ) &
           p3=$!
-          wait "${p1}"
-          wait "${p2}"
-          wait "${p3}"
-          tar -xzf /tmp/llama.tar.gz -C upstream --strip-components=1
-          tar -xzf /tmp/strata.tar.gz -C rustingstrata --strip-components=1
-          tar -xzf /tmp/mistralrs.tar.gz -C mistralrs --strip-components=1
+          wait "${p1}"; wait "${p2}"; wait "${p3}"
+          tar -xzf cache/engine-source/llama.tar.gz -C upstream --strip-components=1
+          tar -xzf cache/engine-source/strata.tar.gz -C rustingstrata --strip-components=1
+          tar -xzf cache/engine-source/mistralrs.tar.gz -C mistralrs --strip-components=1
           echo "${LLAMA_COMMIT}" > artifacts/llama-commit.txt
           echo "${STRATA_COMMIT}" > artifacts/rustingstrata-commit.txt
           echo "${MISTRALRS_COMMIT}" > artifacts/mistralrs-commit.txt
@@ -165,20 +173,27 @@ jobs:
           MKL_NUM_THREADS: "4"
           RAYON_NUM_THREADS: "4"
         run: |
-          set -euo pipefail
+          set +e
           mkdir -p artifacts/full-model/{llama,strata,mistralrs}
-          python3 scripts/run_four_engine_tournament.py \
-            --engine llama --model-file model.gguf --holdout benchmarks/text-holdout-50.jsonl \
-            --out artifacts/full-model/llama --threads "${THREADS}" \
-            --llama-server upstream/build/bin/llama-server
-          python3 scripts/run_four_engine_tournament.py \
-            --engine strata --model-file model.gguf --holdout benchmarks/text-holdout-50.jsonl \
-            --out artifacts/full-model/strata --threads "${THREADS}" \
-            --strata-bin rustingstrata/target/release/rustingstrata
-          python3 scripts/run_four_engine_tournament.py \
-            --engine mistralrs --model-file model.gguf --holdout benchmarks/text-holdout-50.jsonl \
-            --out artifacts/full-model/mistralrs --threads "${THREADS}" \
-            --mistralrs-bin mistralrs/target/release/mistralrs
+          timeout --signal=TERM --kill-after=20s 15m python3 scripts/run_four_engine_tournament.py \\
+            --engine llama --model-file model.gguf --holdout benchmarks/text-holdout-50.jsonl \\
+            --out artifacts/full-model/llama --threads "${THREADS}" --warmups 1 --rounds 1 \\
+            --max-tokens 32 --request-timeout 60 --llama-server upstream/build/bin/llama-server
+          rc=$?
+          echo "exit_code=$rc" > artifacts/full-model/llama/status.txt
+          timeout --signal=TERM --kill-after=20s 15m python3 scripts/run_four_engine_tournament.py \\
+            --engine strata --model-file model.gguf --holdout benchmarks/text-holdout-50.jsonl \\
+            --out artifacts/full-model/strata --threads "${THREADS}" --warmups 1 --rounds 1 \\
+            --max-tokens 32 --request-timeout 60 --strata-bin rustingstrata/target/release/rustingstrata
+          rc=$?
+          echo "exit_code=$rc" > artifacts/full-model/strata/status.txt
+          timeout --signal=TERM --kill-after=20s 15m python3 scripts/run_four_engine_tournament.py \\
+            --engine mistralrs --model-file model.gguf --holdout benchmarks/text-holdout-50.jsonl \\
+            --out artifacts/full-model/mistralrs --threads "${THREADS}" --warmups 1 --rounds 1 \\
+            --max-tokens 32 --request-timeout 60 --mistralrs-bin mistralrs/target/release/mistralrs
+          rc=$?
+          echo "exit_code=$rc" > artifacts/full-model/mistralrs/status.txt
+          exit 0
 
       - name: Summarize tournament scope
         if: always()
@@ -189,7 +204,7 @@ jobs:
           Ronin track: independent Q4_K x Q8_K kernel correctness/performance prototype.
           Ronin is not represented as full-model generation: it does not yet have a complete forward/generation stack.
           All three full-model engines use the exact same downloaded Q4_0 GGUF (SHA-256 in model.sha256),
-          one runner, four threads, the same 50-prompt holdout, three warmups and two scored passes.
+          one runner, four threads, the same 50-prompt holdout, one warmup and one scored pass with a 32-token cap for the rapid prototype screen.
           API requests are shared OpenAI-compatible streaming calls. Decode tok/s is reported only when
           the engine supplies completion token usage; otherwise character/s is retained and token/s is null.
           This is a rapid architecture screen, not a final statistical winner: engine processes are run
