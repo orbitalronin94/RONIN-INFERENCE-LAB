@@ -70,8 +70,10 @@ jobs:
               "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE?download=true" \
               -o "models/$MODEL_FILE"
           fi
-          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
           stat --printf='model_bytes=%s\n' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+          actual_sha256="$(sha256sum "models/$MODEL_FILE" | awk '{print $1}')"
+          printf 'expected_sha256=%s\nactual_sha256=%s\n' "$MODEL_SHA256" "$actual_sha256" | tee artifacts/model-sha256.txt
+          test "$actual_sha256" = "$MODEL_SHA256"
 
       - name: Save verified model cache
         if: steps.model-cache.outputs.cache-hit != 'true'
