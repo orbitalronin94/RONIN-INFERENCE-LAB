@@ -26,11 +26,17 @@ jobs:
       MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
       UPSTREAM_LLAMA_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
     steps:
-      - name: Checkout Ronin
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref_name }}
-          persist-credentials: false
+      - name: Download Ronin source without Git checkout
+        env:
+          GH_SHA: ${{ github.sha }}
+        run: |
+          mkdir -p artifacts source
+          curl -fL --retry 5 --retry-all-errors \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${GH_SHA}" \
+            -o /tmp/ronin-source.tar.gz
+          tar -xzf /tmp/ronin-source.tar.gz -C source --strip-components=1
+          cp -a source/. .
+          echo "RONIN_COMMIT=${GH_SHA}" | tee artifacts/ronin-revision.txt
       - name: Record Azure runner hardware
         run: |
           mkdir -p artifacts
@@ -84,6 +90,7 @@ jobs:
           python3 - <<'PY'
           import json, pathlib, hashlib
           root=pathlib.Path("artifacts")
+          root.mkdir(parents=True, exist_ok=True)
           a=root/"llama"/"responses.json"; b=root/"rustingstrata"/"responses.json"
           report={"baseline_present":a.exists(),"candidate_present":b.exists()}
           if a.exists() and b.exists():
