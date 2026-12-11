@@ -77,7 +77,7 @@ report = r'''
 if "RONIN_TILED_PROFILE ith=" not in s: s = s[:end_pos] + report + s[end_pos:]
 
 entry = "bool ggml_compute_forward_mul_mat_tiled("
-entry_pos = s.find(entry)
+entry_pos = s.rfind(entry)
 if entry_pos < 0: raise SystemExit("missing tiled matmul entry")
 entry_brace = s.find("{", entry_pos)
 if entry_brace < 0: raise SystemExit("missing tiled matmul entry body")
@@ -114,4 +114,4 @@ if s == original: raise SystemExit("instrumentation made no changes")
 p.write_text(s)
 print("instrumentation=applied")
 print("stages=conversion,weight_unpack,activation_unpack,store")
-print("gate_probe=enabled")
+print("gate_probe=enabled (last non-stub implementation)")
