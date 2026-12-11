@@ -20,7 +20,7 @@ replacement = r"""    const bool ronin_tiled_taken = ggml_compute_forward_mul_ma
         const int probe = __sync_fetch_and_add(&ronin_q4k_probe_count, 1);
         if (probe < 128) {
             fprintf(stderr,
-                "RONIN_MULMAT_CALL type=%d batch=%lld src0_extra=%d tiled_taken=%d ith=%d nth=%d\\n",
+                "RONIN_MULMAT_CALL type=%d batch=%lld src0_extra=%d tiled_taken=%d ith=%d nth=%d\n",
                 (int) src0->type, (long long) src1->ne[1], src0->extra != NULL,
                 ronin_tiled_taken ? 1 : 0, params->ith, params->nth);
         }
