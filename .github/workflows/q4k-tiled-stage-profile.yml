@@ -147,6 +147,7 @@ jobs:
           test "$(git -C "$GITHUB_WORKSPACE/.cache/llama" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
           test -x "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server"
           sha256sum "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server" | tee artifacts/llama-server.sha256
+          if ! strings "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server" | grep -q "RONIN_MULMAT_CALL type="; then echo "instrumented caller marker missing from binary" >&2; exit 1; fi
           printf 'cache_key=llama-server-q4k-profile-ubuntu-24.04-gcc13-%s-instrument-v4\n' "$UPSTREAM_COMMIT" | tee artifacts/llama-server-build.txt
           printf 'cache_hit=%s\n' "${{ steps.llama-build-cache.outputs.cache-hit || 'miss' }}" | tee -a artifacts/llama-server-build.txt
 
