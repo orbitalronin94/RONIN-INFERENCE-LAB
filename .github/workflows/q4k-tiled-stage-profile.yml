@@ -12,8 +12,9 @@ on:
   push:
     branches: ["research/tiled-q4k-path-ab"]
     paths:
-      - ".github/workflows/q4k-tiled-path-ab.yml"
+      - ".github/workflows/q4k-tiled-stage-profile.yml"
       - "scripts/summarize_tiled_path_ab.py"
+      - "scripts/instrument_tiled_q4k.py"
 
 permissions:
   contents: read
