@@ -21,7 +21,7 @@ permissions:
 env:
   UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
   MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
-  MODEL_REVISION: main
+  MODEL_REVISION: 8d43d97
   MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
   MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e2e0c0953ef8254a89c14
   REPEATS: ${{ github.event.inputs.repeats || '3' }}
@@ -43,7 +43,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build git python3
+          sudo apt-get install -y build-essential cmake ninja-build git python3 python3-venv
 
       - name: Record runner and validate CPU
         run: |
@@ -61,18 +61,32 @@ jobs:
           path: models/${{ env.MODEL_FILE }}
           key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
 
-      - name: Download and verify model
+      - name: Download and verify model with Hugging Face Xet client
         run: |
           set -euo pipefail
           mkdir -p models
-          if [[ ! -s "models/$MODEL_FILE" ]]; then
-            curl --fail --location --retry 5 --retry-all-errors --retry-delay 3 \
-              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE?download=true" \
-              -o "models/$MODEL_FILE"
-          fi
-          stat --printf='model_bytes=%s\n' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+          python3 -m venv "$RUNNER_TEMP/hf-venv"
+          "$RUNNER_TEMP/hf-venv/bin/pip" install --upgrade "huggingface_hub[hf_xet]"
+          MODEL_PATH="$(MODEL_REPO="$MODEL_REPO" MODEL_FILE="$MODEL_FILE" MODEL_REVISION="$MODEL_REVISION" MODEL_DIR="$PWD/models" "$RUNNER_TEMP/hf-venv/bin/python" - <<'PY'
+          import os
+          from huggingface_hub import hf_hub_download
+          path = hf_hub_download(
+              repo_id=os.environ["MODEL_REPO"],
+              filename=os.environ["MODEL_FILE"],
+              revision=os.environ["MODEL_REVISION"],
+              local_dir=os.environ["MODEL_DIR"],
+              force_download=True,
+          )
+          print(path)
+          PY
+          )"
+          mv "$MODEL_PATH" "models/$MODEL_FILE.tmp"
+          mv "models/$MODEL_FILE.tmp" "models/$MODEL_FILE"
+          actual_bytes="$(stat -c '%s' "models/$MODEL_FILE")"
           actual_sha256="$(sha256sum "models/$MODEL_FILE" | awk '{print $1}')"
-          printf 'expected_sha256=%s\nactual_sha256=%s\n' "$MODEL_SHA256" "$actual_sha256" | tee artifacts/model-sha256.txt
+          printf 'model_bytes=%s\\nexpected_sha256=%s\\nactual_sha256=%s\\nrevision=%s\\n' \
+            "$actual_bytes" "$MODEL_SHA256" "$actual_sha256" "$MODEL_REVISION" | tee artifacts/model-verification.txt
+          test "$actual_bytes" = "3032091584"
           test "$actual_sha256" = "$MODEL_SHA256"
 
       - name: Save verified model cache
