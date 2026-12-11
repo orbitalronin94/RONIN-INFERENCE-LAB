@@ -4,16 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       repeats:
-        description: Paired full-holdout repetitions
+        description: Profile mode (smoke is short; full runs all 50 prompts)
         required: true
-        default: "3"
+        default: "smoke"
         type: choice
-        options: ["3", "5"]
+        options: ["smoke", "full"]
   push:
     branches: ["research/tiled-q4k-stage-profile"]
     paths:
       - ".github/workflows/q4k-tiled-stage-profile.yml"
-      - "scripts/summarize_tiled_path_ab.py"
+      - "scripts/summarize_tiled_q4k_profile.py"
       - "scripts/instrument_tiled_q4k.py"
 
 permissions:
@@ -25,10 +25,13 @@ env:
   MODEL_REVISION: 8d43d97
   MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
   MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
-  REPEATS: ${{ github.event.inputs.repeats || '3' }}
+  PROFILE_MODE: ${{ github.event.inputs.repeats || 'smoke' }}
+  MAX_ITEMS: ${{ github.event.inputs.repeats == 'full' && '50' || '5' }}
+  WARMUP_ITEMS: ${{ github.event.inputs.repeats == 'full' && '3' || '1' }}
+  MAX_NEW_TOKENS: ${{ github.event.inputs.repeats == 'full' && '32' || '8' }}
 
 jobs:
-  tiled-path-ab:
+  tiled-stage-profile:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
@@ -135,25 +138,24 @@ jobs:
           set -euo pipefail
           mkdir -p artifacts
           for pair in 1; do
-            echo "PROFILE_PAIR=$pair MODE=tiled_on GGML_CPU_TILED_MM=1"
+            echo "PROFILE_MODE=$PROFILE_MODE MODE=tiled_on GGML_CPU_TILED_MM=1 items=$MAX_ITEMS tokens=$MAX_NEW_TOKENS"
             export GGML_CPU_TILED_MM=1
             export RONIN_ENGINE_ID="upstream-tiled-profile"
             export RONIN_ENGINE_COMMIT="$UPSTREAM_COMMIT"
             timeout --signal=TERM --kill-after=20s 25m python3 "$HARNESS" \
               --model "$MODEL_PATH" --llama-server "$SERVER" \
               --holdout "$HOLDOUT" --threads 4 --threads-batch 1 \
-              --context-size 2048 --max-items 50 --warmup-items 3 \
-              --max-new-tokens 32 --skip-llama-bench \
+              --context-size 2048 --max-items "$MAX_ITEMS" --warmup-items "$WARMUP_ITEMS" \
+              --max-new-tokens "$MAX_NEW_TOKENS" --skip-llama-bench \
               --startup-timeout 900 --request-timeout 1200 \
               --output "artifacts/profile$pair-tiled_on"
           done
 
-      - name: Summarize paired results and parity
+      - name: Validate tiled-path instrumentation and summarize stages
         if: always()
         run: |
           set -euo pipefail
-          python3 "$RUNNER_TEMP/ronin-source/scripts/summarize_tiled_path_ab.py" artifacts \
-            --repeats "$REPEATS" | tee artifacts/summary.txt
+          python3 "$RUNNER_TEMP/ronin-source/scripts/summarize_tiled_q4k_profile.py" artifacts | tee artifacts/summary.txt
           cat artifacts/summary.txt >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload raw evidence
