@@ -1,0 +1,155 @@
+name: CPU engine and quantization scout
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - research/engine-quantization-scout
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-cpu-engine-quantization-scout
+  cancel-in-progress: false
+
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  THREADS: "4"
+
+jobs:
+  cpu-scout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Checkout Ronin harness
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git curl pkg-config
+
+      - name: Record actual runner hardware
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          date -u +%FT%TZ > artifacts/timestamp.txt
+          lscpu > artifacts/lscpu.txt
+          free -h > artifacts/memory.txt
+          df -h > artifacts/disk.txt
+          grep -m1 -E '^flags[[:space:]]*:' /proc/cpuinfo > artifacts/cpu-flags.txt || true
+          if command -v nvidia-smi >/dev/null 2>&1; then
+            nvidia-smi -q > artifacts/nvidia-smi.txt || true
+          else
+            echo "No NVIDIA GPU exposed to this hosted runner." > artifacts/gpu-status.txt
+          fi
+          if [[ -e /dev/kfd ]]; then
+            echo "AMD ROCm device node present" > artifacts/amd-gpu-status.txt
+          else
+            echo "No AMD ROCm device node exposed to this hosted runner." > artifacts/amd-gpu-status.txt
+          fi
+
+      - name: Record applicability of GPU-only engines and large MoE
+        run: |
+          cat > artifacts/engine-eligibility.txt <<'EOF'
+          Basalt: not benchmarked; its published target is NVIDIA Blackwell GPU hardware.
+          mehbul/strata: not benchmarked; its published 35B placement workflow requires an AMD ROCm GPU and uses llama.cpp for matrix multiplication.
+          RustingStrata: CPU candidate included below using --fast-cpu; this is a distinct project from mehbul/strata.
+          Qwen4-35B-A3B: excluded from this 4-vCPU/16-GB class of runner; the documented Q5_K_M pack is about 39.5 GB.
+          4Bits XL: excluded from the GGUF quantization matrix because it is a separate pack/format, not one of the pinned GGUF files below.
+          EOF
+
+      - name: Build pinned upstream llama.cpp CPU tools
+        run: |
+          set -euo pipefail
+          git clone --no-checkout https://github.com/ggml-org/llama.cpp.git upstream
+          git -C upstream checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C upstream rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          cmake -S upstream -B upstream/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
+            -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build upstream/build --config Release --target llama-bench -j4
+          test -x upstream/build/bin/llama-bench
+          echo "$UPSTREAM_COMMIT" > artifacts/llama.cpp-commit.txt
+
+      - name: Benchmark upstream across available GGUF precision choices
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/llama-cpp
+          for quant in Q4_K_M Q8_0 BF16; do
+            case "$quant" in
+              Q4_K_M) file="Qwen3.5-4B-Q4_K_M.gguf" ;;
+              Q8_0)   file="Qwen3.5-4B-Q8_0.gguf" ;;
+              BF16)   file="Qwen3.5-4B-BF16.gguf" ;;
+            esac
+            echo "=== llama.cpp $quant ==="
+            curl --fail --location --retry 5 --retry-delay 3 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$file" \
+              -o "models-$file"
+            sha256sum "models-$file" | tee "artifacts/llama-cpp/$quant.sha256"
+            upstream/build/bin/llama-bench \
+              -m "models-$file" -p 512 -n 64 -t "$THREADS" -r 3 -o json \
+              2>&1 | tee "artifacts/llama-cpp/$quant.log"
+            rm -f "models-$file"
+          done
+
+      - name: Free disk before building the Rust candidate
+        run: |
+          rm -rf upstream
+
+      - name: Build RustingStrata CPU candidate
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v1.8.2 https://github.com/RustingStudio/RustingStrata.git rustingstrata
+          cargo build --manifest-path rustingstrata/Cargo.toml --release --locked
+          test -x rustingstrata/target/release/rustingstrata
+          rustingstrata/target/release/rustingstrata --version | tee artifacts/rustingstrata-version.txt
+
+      - name: Benchmark RustingStrata fast CPU across the same GGUF files
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/rustingstrata
+          for quant in Q4_K_M Q8_0 BF16; do
+            case "$quant" in
+              Q4_K_M) file="Qwen3.5-4B-Q4_K_M.gguf" ;;
+              Q8_0)   file="Qwen3.5-4B-Q8_0.gguf" ;;
+              BF16)   file="Qwen3.5-4B-BF16.gguf" ;;
+            esac
+            echo "=== RustingStrata fast-cpu $quant ==="
+            curl --fail --location --retry 5 --retry-delay 3 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$file" \
+              -o "models-$file"
+            sha256sum "models-$file" | tee "artifacts/rustingstrata/$quant.sha256"
+            rustingstrata/target/release/rustingstrata bench \
+              --model "models-$file" --fast-cpu --threads "$THREADS" \
+              --pp 512 --tg 64 --reps 3 \
+              2>&1 | tee "artifacts/rustingstrata/$quant.log"
+            rm -f "models-$file"
+          done
+
+      - name: Summarize scope and limitations
+        if: always()
+        run: |
+          cat > artifacts/README.txt <<'EOF'
+          CPU engine/quantization scout — diagnostic only.
+          Hardware is recorded from the actual GitHub-hosted runner; never assume all ubuntu-latest hosts are identical.
+          Both engines use the same pinned Qwen3.5-4B GGUF files, 4 CPU threads, 512 prompt tokens, 64 generated tokens and 3 repetitions.
+          The engines' built-in benchmark prompt construction and timing implementations differ, so these numbers are a screening signal, not a final apples-to-apples win or a replacement for the 50-prompt paired full-model holdout.
+          A promising RustingStrata result must be followed by same-host, same-prompt API benchmarking and output/quality checks before any performance claim.
+          Quantizations included: Q4_K_M, Q8_0 and BF16 from the same pinned Hugging Face revision.
+          EOF
+
+      - name: Upload benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpu-engine-quantization-scout-${{ github.run_id }}
+          path: artifacts/
+          retention-days: 30
