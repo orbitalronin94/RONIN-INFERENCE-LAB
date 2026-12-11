@@ -17,17 +17,27 @@ We are not trying to maintain a second general-purpose runtime. The engineering 
 
 - Upstream anchor: `756aea708a097e27c1aa437c4f1a2059c592ab8a` (2026-12-09).
 - First target: Qwen3.5-4B Q4_K_M.
-- Model pin: `ggml-org/Qwen3.5-4B-GGUF`, revision `8d43d97`, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
+- Model pin: `ggml-org/Qwen3.5-4B-GGUF`, revision `main` (verified file SHA pin), SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e2e0c0953ef8254a89c14`.
 - The pinned upstream branch import is prepared as a manual workflow; it has **not** yet been run. Ronin uses SHA-256 Git object IDs, so the import rewrites upstream's SHA-1 history while preserving its commit graph and source tree.
-- First full-model build-profile candidate: `-fomit-frame-pointer` (T05), with a **single paired 50-prompt run** showing +7.79% median decode, +2.65% median prefill and −6.23% median wall time versus pristine upstream; exact output parity, 50/50 successful prompts and no failures. This is promising but provisional until independent repeats. See [T05 evidence](docs/T05_FRAME_POINTER_OMISSION_2026-12-10.md).
-- The Release build profile in the paired upstream benchmark workflow now includes `-fomit-frame-pointer`; the flag is a compiler/build setting, not a source-level runtime patch. Keep the pristine benchmark comparison available and repeat T05 before making a general CPU performance claim.
+- T05 `-fomit-frame-pointer` had one positive paired full-model run (+7.79% decode, +2.65% prefill, −6.23% median wall), but a later three-pair repeat was mixed and did not confirm a repeatable gain (geometric-mean decode −0.28%; wall deltas −1.65%, −0.75%, +5.20%). It is an unconfirmed build-profile hypothesis, not an established win. See [T05 evidence](docs/T05_FRAME_POINTER_OMISSION_2026-12-10.md).
+
+### A real Ronin kernel win — and the honest boundary
+
+<badge-placeholder>
+**Ronin V8 scale-only Q4_K kernel beat the pinned upstream x86 Q4_K kernel in every one of nine interleaved real-weight tensor comparisons across three runners: 1.042×–1.121× throughput, 1.074× median (+7.4%).** It passed 10,000-block reference parity with maximum absolute error around 2e-6.
+
+The trick is simple: Q4_K weights store small scale/min values in packed form. V8 prepares a compact sidecar with those scales unpacked, so the inner dot-product loop does less repeated bit extraction. The sidecar measured 1,474,560 bytes per tested tensor (11.11% of source size); preparation took 0.81–1.11 ms. The tested Q8_K activations were deterministic synthetic inputs, not activations captured from live model inference.
+
+**The full-model gate matters more:** on the 50-prompt Qwen3.5-4B A/B, V8 was effectively neutral/slightly worse overall (wall speed factor 1.0039× in the recorded ratio convention, decode 1.0034×, prefill 0.9984×, TTFT 0.9863×) and increased peak RSS by 37.8 MiB. It is therefore **not enabled in the production inference path**. We celebrate the kernel result as a genuine engineering milestone, not as a 7.4% model speedup. [Kernel tournament](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48422329821) · [full-model gate](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48425327853).
+
+The four-row shared-activation microkernel also measured **12.5% lower hot-cache median latency** than four independent row calls, but it has not passed the upstream scheduler ABI and full-model gates. The old block-dot prototype was 2.25–2.89× slower than upstream and was rejected. The current AVX-512 VNNI row prototype was about 2.5× slower and was also rejected.
 
 ### Evidence we keep—without overclaiming
 
 | Experiment | Recorded result | What it does and does not prove |
 |---|---:|---|
 | Q4_K × Q8_K scalar vs Ronin AVX2/VNNI | 6.62× / 6.89× | Against Ronin's scalar oracle, not upstream's optimized x86 kernel. |
-| Four-row shared-activation microkernel | 12.5% lower median latency | Hot-cache microbenchmark only. |
+| Four-row shared-activation microkernel | 12.5% lower hot-cache median latency | Four independent row calls vs one four-row prototype; not yet integrated through upstream scheduler ABI or proven on the full model. |
 | Earlier same-host Q4_K projection vs upstream x86 | Ronin was 2.25–2.89× slower | A reason to reject the old block-dot route as a replacement. |
 | Prepared full-row GEMV on one real Qwen3.5 tensor | 1.046–1.138× vs upstream x86 in the recorded three-runner comparison | Single layer, synthetic Q8_K activations, with preparation and extra-memory cost; not full-model throughput. |
 | Pinned llama.cpp Qwen3.5-4B full-model baseline | 21.97 prompt tok/s; 9.40 decode tok/s in llama-bench | Historical external baseline only. |
@@ -43,6 +53,16 @@ We are not trying to maintain a second general-purpose runtime. The engineering 
 - Include cold preparation, cached-memory overhead and load time.
 - Keep upstream's implementation as the control and fallback.
 - If a patch does not improve the complete workload, remove it or redesign it.
+
+### Path from kernels to an independent Ronin engine
+
+1. **Win inside llama.cpp:** keep upstream's loader, graph, scheduler, model support and server. Develop Ronin kernels/ops behind existing GGML contracts; keep upstream as fallback. Each patch must pass numeric tests and repeated complete-model A/B.
+2. **Build a small Ronin optimization layer:** own the CPU kernel registry, shape/ISA dispatch, quantization helpers, workspace policies and profiling hooks. Do not fork the model graph or loader yet.
+3. **Own the hot execution backend:** once several Ronin kernels are stable winners, isolate a backend interface for tensor storage/views, op planning, workspaces, thread scheduling and kernel dispatch. Replace one backend component at a time while the upstream model graph still drives inference.
+4. **Replace runtime subsystems incrementally:** move scheduler, graph execution, memory planner and eventually GGUF/model loading into Ronin modules only when each replacement passes compatibility, correctness, memory-safety and full-model performance gates.
+5. **Independent Ronin engine:** remove the upstream runtime dependency only when Ronin can load and run the target model end-to-end, match reference outputs within declared tolerances, beat the pinned upstream baseline on repeated full-model tests, and preserve a safe fallback during transition.
+
+The sequence is deliberate: **kernel → operation → backend → scheduler/graph → loader/runtime → independent engine.** We do not rewrite everything at once, and a kernel microbenchmark never counts as an engine win.
 
 ### Architecture and roadmap
 
@@ -79,12 +99,22 @@ No queremos mantener un segundo runtime generalista. El objetivo es que el motor
 - Primera candidata de perfil de compilación a nivel de modelo completo: `-fomit-frame-pointer` (T05). Una ejecución A/B pareada de 50 prompts midió +7,79% en decode mediano, +2,65% en prefill y −6,23% en tiempo mediano total frente a upstream limpio; paridad exacta, 50/50 prompts completados y cero fallos. Es prometedor, pero provisional hasta repetirlo de forma independiente. Véase [la evidencia T05](docs/T05_FRAME_POINTER_OMISSION_2026-12-10.md).
 - El perfil Release por defecto incorpora ahora `-fomit-frame-pointer`. Es una opción de compilación, no un parche del runtime. Se conserva la comparación contra upstream limpio y se repetirán las mediciones antes de afirmar una mejora general para todas las CPU.
 
+### Una victoria real de kernel Ronin — y su límite honesto
+
+**El kernel Ronin V8 scale-only Q4_K superó al kernel Q4_K x86 de upstream en las nueve comparaciones intercaladas con pesos reales, repartidas entre tres runners: 1,042×–1,121× de throughput, mediana 1,074× (+7,4%).** Superó la prueba de paridad de 10.000 bloques con un error absoluto máximo cercano a 2e-6.
+
+La idea es sencilla: los pesos Q4_K guardan escalas y mínimos empaquetados. V8 prepara un sidecar compacto con las escalas desempaquetadas, así el bucle interno del producto escalar evita repetir parte de la extracción de bits. El sidecar medido fue de 1.474.560 bytes por tensor probado (11,11% del tamaño original); prepararlo costó 0,81–1,11 ms. Las activaciones Q8_K usadas fueron sintéticas y deterministas, no activaciones capturadas durante una inferencia real.
+
+**Pero manda la prueba integral:** en el A/B de 50 prompts de Qwen3.5-4B, V8 quedó prácticamente plano/ligeramente peor (factor de velocidad total 1,0039× según la convención del informe, decode 1,0034×, prefill 0,9984×, TTFT 0,9863×) y elevó el RSS máximo 37,8 MiB. Por tanto, **no está activado en la ruta de inferencia de producción**. Es un hito real de ingeniería de kernel, no una mejora del 7,4% en la velocidad del modelo. [Torneo de kernels](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48422329821) · [gate de modelo completo](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48425327853).
+
+El microkernel de cuatro filas y activación compartida también midió **un 12,5% menos de latencia mediana en caché caliente** que cuatro llamadas de fila independientes, pero aún no ha superado los gates de ABI del scheduler upstream e inferencia completa. El antiguo block-dot fue entre 2,25 y 2,89 veces más lento que upstream y se descartó. El prototipo AVX-512 VNNI actual fue aproximadamente 2,5 veces más lento y también se descartó.
+
 ### Evidencia que conservamos, sin inflarla
 
 | Experimento | Resultado registrado | Qué demuestra y qué no |
 |---|---:|---|
 | Q4_K × Q8_K escalar vs AVX2/VNNI Ronin | 6,62× / 6,89× | Frente al oráculo escalar de Ronin, no frente al kernel x86 optimizado de upstream. |
-| Microkernel de cuatro filas y activación compartida | 12,5% menos latencia mediana | Solo microbenchmark en caché caliente. |
+| Microkernel de cuatro filas y activación compartida | 12,5% menos latencia mediana en caché caliente | Cuatro llamadas de fila frente al prototipo de cuatro filas; aún sin integrar mediante el ABI del scheduler upstream ni validar en modelo completo. |
 | Comparación anterior Q4_K contra upstream x86 en el mismo host | Ronin fue 2,25–2,89× más lento | Motivo para descartar el antiguo camino block-dot como sustituto. |
 | GEMV full-row preparado en un tensor Qwen3.5 real | 1,046–1,138× frente a upstream x86 en la comparación registrada de tres runners | Una capa, activaciones Q8_K sintéticas y coste de preparación/memoria; no es throughput integral. |
 | Baseline de llama.cpp con Qwen3.5-4B completo | 21,97 tok/s de prompt; 9,40 tok/s de decode en llama-bench | Solo baseline externo histórico. |
@@ -100,6 +130,16 @@ No queremos mantener un segundo runtime generalista. El objetivo es que el motor
 - Contabilizar preparación en frío, memoria adicional y tiempo de carga.
 - Mantener la implementación upstream como control y fallback.
 - Si un parche no mejora la carga completa, se retira o se rediseña.
+
+### Camino desde los kernels hasta un motor Ronin independiente
+
+1. **Ganar dentro de llama.cpp:** conservar carga, grafo, scheduler, soporte de modelos y servidor upstream. Desarrollar kernels/operaciones Ronin respetando los contratos GGML y mantener upstream como fallback. Cada parche debe superar pruebas numéricas y A/B repetidos de modelo completo.
+2. **Crear una capa pequeña de optimización Ronin:** controlar nuestro registro de kernels CPU, dispatch por forma/ISA, helpers de cuantización, políticas de workspace e instrumentación. Todavía no bifurcar el grafo ni el loader.
+3. **Adueñarnos del backend caliente:** cuando varios kernels Ronin sean ganadores estables, aislar una interfaz de backend para almacenamiento/vistas de tensores, planificación de operaciones, workspaces, scheduler de hilos y dispatch. Sustituir un componente cada vez, manteniendo el grafo de modelos upstream como conductor.
+4. **Reemplazar subsistemas gradualmente:** trasladar scheduler, ejecución del grafo, planificador de memoria y, más adelante, carga GGUF/modelos a módulos Ronin solo cuando cada sustitución supere compatibilidad, corrección, seguridad de memoria y rendimiento integral.
+5. **Motor Ronin independiente:** retirar la dependencia del runtime upstream únicamente cuando Ronin cargue y ejecute el modelo completo, iguale las salidas de referencia dentro de tolerancias declaradas, supere de forma repetida la baseline integral upstream y mantenga un fallback seguro durante la transición.
+
+La secuencia es deliberada: **kernel → operación → backend → scheduler/grafo → loader/runtime → motor independiente**. No reescribimos todo a la vez y un microbenchmark de kernel nunca cuenta como victoria del motor.
 
 ### Arquitectura y roadmap
 
