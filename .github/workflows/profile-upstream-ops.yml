@@ -134,7 +134,7 @@ jobs:
           from pathlib import Path
           log = Path("artifacts/fullmodel-profile/llama-server.log")
           graph_re = re.compile(r"RONIN_OP_PROFILE graph=(\d+) nodes=(\d+) wall_us=(\d+)")
-          op_re = re.compile(r"RONIN_OP_PROFILE_OP op=(\\S+) count=(\d+) wall_us=(\d+)")
+          op_re = re.compile(r"RONIN_OP_PROFILE_OP op=(\S+) count=(\d+) wall_us=(\d+)")
           graphs, totals, samples = [], defaultdict(lambda: {"count": 0, "wall_us": 0}), []
           current = None
           if log.exists():
