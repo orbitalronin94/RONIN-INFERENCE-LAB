@@ -88,8 +88,11 @@ jobs:
           mv "models/$MODEL_FILE.tmp" "models/$MODEL_FILE"
           actual_bytes="$(stat -c '%s' "models/$MODEL_FILE")"
           actual_sha256="$(sha256sum "models/$MODEL_FILE" | awk '{print $1}')"
-          printf 'model_bytes=%s\nexpected_sha256=%s\nactual_sha256=%s\nrevision=%s\n' \
-            "$actual_bytes" "$MODEL_SHA256" "$actual_sha256" "$MODEL_REVISION" | tee artifacts/model-verification.txt
+          printf '%s\n' \
+            "model_bytes=$actual_bytes" \
+            "expected_sha256=$MODEL_SHA256" \
+            "actual_sha256=$actual_sha256" \
+            "revision=$MODEL_REVISION" | tee artifacts/model-verification.txt
           test "$actual_bytes" = "3032091584"
           test "$actual_sha256" = "$MODEL_SHA256"
 
