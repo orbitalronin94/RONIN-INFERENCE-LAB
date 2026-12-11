@@ -59,6 +59,18 @@ Retain a candidate only if it can be integrated cleanly into upstream interfaces
 
 The old Ronin GGUF reader, model registry and Qwen3.5 session remain useful as independent test oracles and research references. They are not the production loading/runtime path.
 
+### From optimized upstream to an independent Ronin engine
+
+The long-term destination is a Ronin-owned CPU runtime, but it is reached by replacing proven pieces—not by restarting the project as a blank rewrite.
+
+1. **Kernel layer inside GGML:** write Ronin-owned scalar/SIMD kernels and fused operations behind existing GGML contracts. Preserve upstream implementations as fallbacks. Validate numerical parity, ISA dispatch and complete-model A/B.
+2. **Operation layer:** own selected hot operations (MUL_MAT, quantize/dequantize, normalization, recurrent kernels) and their shape-aware dispatch. Instrument which implementation actually executes; never assume a kernel is active merely because it compiles.
+3. **Ronin CPU backend:** introduce a narrow backend boundary for tensor views/storage, workspaces, task partitioning, thread-pool scheduling and kernel registration. Keep upstream graph construction and model definitions while this backend matures.
+4. **Ronin graph/runtime services:** replace graph execution, memory planning, KV/recurrent-state management and scheduler one subsystem at a time. Each replacement must pass upstream differential tests, sanitizers, model compatibility and full-model performance gates.
+5. **Independent model/runtime stack:** only after the backend and graph are stable, replace GGUF/model loading, tokenizer integration, sampling and server lifecycle. The final gate is a complete model run without the upstream runtime, with reference-quality outputs and repeatable speed wins over the pinned upstream baseline.
+
+**Sequence:** kernel → operation → backend → graph/scheduler/memory → model loader/runtime → independent engine. Ronin's identity is not a fork forever; upstream is the proving ground and compatibility reference while we earn each replacement.
+
 ### Milestones and acceptance gates
 
 ### Eight-hour execution envelope
@@ -73,20 +85,9 @@ The current work block has an **8-hour hard budget**. Order of work:
 
 The budget is not a reason to skip a gate or force a merge. If a candidate does not produce a repeatable net speed increase within the block, leave llama.cpp unchanged and report the blocker.
 
-### First build-profile win candidate — T05 (2026-12-10)
+### T05 build-profile hypothesis — not a confirmed win (2026-12-10)
 
-The first full-model paired result for omitting frame pointers is positive:
-
-- Candidate compiler flag: `-fomit-frame-pointer`.
-- Model: Qwen3.5-4B Q4_K_M, SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`.
-- Upstream: `756aea708a097e27c1aa437c4f1a2059c592ab8a`.
-- Threads: 4 decode / 1 batch; 50 prompts; 192-token generation cap.
-- Median decode: 7.058 → 7.608 tok/s (+7.79%).
-- Median prefill: 23.777 → 24.408 tok/s (+2.65%).
-- Median wall: 20.665 → 19.377 s (−6.23%).
-- Exact generated-text parity; 50/50 prompts succeeded; 0 failures; peak RSS effectively unchanged (12944.22 → 12944.05 MiB).
-
-This is a full-model result, not a microbenchmark. It is still one paired run on one hosted runner; use the flag in the maintained Release benchmark build profile while independent paired repeats run. Do not claim a universal CPU uplift or combine it with other compiler flags until separately tested. Full evidence: [T05 report](T05_FRAME_POINTER_OMISSION_2026-12-10.md).
+One paired full-model run for `-fomit-frame-pointer` was positive (+7.79% decode, +2.65% prefill, −6.23% median wall). The later three-pair repeat was mixed: geometric-mean decode change −0.28%; paired wall deltas −1.65%, −0.75% and +5.20%. T05 is therefore unconfirmed and must not be presented as a stable optimization. Keep it isolated from other compiler changes. Full evidence: [T05 report](T05_FRAME_POINTER_OMISSION_2026-12-10.md).
 
 ### Non-negotiable speed-only rule
 
@@ -227,6 +228,18 @@ Un candidato solo se mantiene si se integra limpiamente en las interfaces upstre
 - defaults pequeños de compilación/runtime para el objetivo CPU.
 
 El lector GGUF, el registro de modelos y la sesión Qwen3.5 nativos siguen siendo útiles como oráculos independientes y referencias de investigación. No serán el camino de carga y ejecución de producción.
+
+### De upstream optimizado a un motor Ronin independiente
+
+El destino a largo plazo es un runtime CPU propiedad de Ronin, pero llegaremos sustituyendo piezas demostradas, no reiniciando el proyecto con una reescritura desde cero.
+
+1. **Capa de kernels dentro de GGML:** crear kernels y operaciones fusionadas Ronin, escalares/SIMD, respetando los contratos GGML existentes. Mantener las implementaciones upstream como fallback. Validar paridad numérica, dispatch ISA y A/B de modelo completo.
+2. **Capa de operaciones:** asumir operaciones calientes seleccionadas (MUL_MAT, cuantización/decuantización, normalización y kernels recurrentes) y su dispatch según forma. Instrumentar qué implementación se ejecuta realmente; no dar por hecho que un kernel está activo porque compile.
+3. **Backend CPU Ronin:** introducir una frontera estrecha de backend para vistas/almacenamiento de tensores, workspaces, partición de tareas, scheduler de pool de hilos y registro de kernels. Mantener mientras tanto la construcción del grafo y las definiciones de modelos upstream.
+4. **Servicios de grafo/runtime Ronin:** sustituir ejecución del grafo, planificación de memoria, gestión de KV/estado recurrente y scheduler, un subsistema cada vez. Cada sustitución debe superar pruebas diferenciales contra upstream, sanitizers, compatibilidad de modelos y gates de rendimiento integral.
+5. **Stack independiente de modelos/runtime:** solo cuando backend y grafo sean estables sustituir carga GGUF/modelos, integración del tokenizer, sampling y ciclo de vida del servidor. El gate final es ejecutar el modelo completo sin el runtime upstream, con calidad de salida de referencia y victorias repetibles de velocidad frente a la baseline upstream fijada.
+
+**Secuencia:** kernel → operación → backend → grafo/scheduler/memoria → loader/runtime de modelos → motor independiente. La identidad de Ronin no es un fork para siempre: upstream es el terreno de pruebas y la referencia de compatibilidad mientras nos ganamos cada sustitución.
 
 ### Hitos y criterios de aceptación
 
