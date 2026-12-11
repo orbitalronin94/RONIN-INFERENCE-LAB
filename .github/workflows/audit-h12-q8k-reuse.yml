@@ -79,7 +79,7 @@ jobs:
               if (ith == 0 && type_traits_cpu[src0->type].vec_dot_type == GGML_TYPE_Q8_K) {
                   fprintf(stderr,
                       "RONIN_Q8K_AUDIT dst=%s src=%s src_tensor=%p src_data=%p "
-                      "src_type=%d ne=%lld,%lld,%lld,%lld op=TAG\\n",
+                      "src_type=%d ne=%lld,%lld,%lld,%lld op=TAG\n",
                       dst->name, src1->name, (const void *)src1, src1->data,
                       (int)src1->type,
                       (long long)src1->ne[0], (long long)src1->ne[1],
