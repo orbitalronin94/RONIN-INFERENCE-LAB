@@ -28,8 +28,10 @@ injection = marker + """
     uint32_t ronin_op_count[GGML_OP_COUNT] = {0};
     int64_t ronin_last_start_us = 0;
     enum ggml_op ronin_last_op = GGML_OP_NONE;
-    const int64_t ronin_graph_start_us = state->ith == 0 ? ggml_time_us() : 0;
     static uint64_t ronin_graph_sequence = 0;
+    const uint64_t ronin_graph_id = state->ith == 0 ? ronin_graph_sequence : 0;
+    const bool ronin_sample_graph = state->ith == 0 && ((ronin_graph_id % 64) == 0);
+    const int64_t ronin_graph_start_us = ronin_sample_graph ? ggml_time_us() : 0;
 """
 source = source.replace(marker, injection, 1)
 
@@ -37,7 +39,7 @@ source = source.replace(marker, injection, 1)
 marker = "        // TODO: move fused-op detection into ggml_graph_plan so fusion decisions are made once at planning time\n"
 if source.count(marker) != 1:
     raise SystemExit("Could not locate node dispatch point")
-source = source.replace(marker, """        const int64_t ronin_node_start_us = state->ith == 0 ? ggml_time_us() : 0;
+source = source.replace(marker, """        const int64_t ronin_node_start_us = ronin_sample_graph ? ggml_time_us() : 0;
 
 """ + marker, 1)
 
@@ -50,10 +52,22 @@ marker = """        if (node_n + 1 < cgraph->n_nodes) {
 if source.count(marker) != 1:
     raise SystemExit("Could not locate per-node barrier")
 replacement = marker + """
-        if (state->ith == 0) {
+        if (ronin_sample_graph) {
             if (node_n + 1 < cgraph->n_nodes) {
-                ronin_op_us[node->op] += (uint64_t) (ggml_time_us() - ronin_node_start_us);
+                const uint64_t ronin_node_us = (uint64_t) (ggml_time_us() - ronin_node_start_us);
+                ronin_op_us[node->op] += ronin_node_us;
                 ronin_op_count[node->op]++;
+                if (node->op == GGML_OP_MUL_MAT && node->src[0] != NULL && node->src[1] != NULL) {
+                    const struct ggml_tensor * a = node->src[0];
+                    const struct ggml_tensor * b = node->src[1];
+                    fprintf(stderr, "RONIN_MULMAT graph=%llu node=%d src0=%s src1=%s dst=%s a=%lld,%lld,%lld,%lld b=%lld,%lld,%lld,%lld d=%lld,%lld,%lld,%lld wall_us=%llu\\n",
+                        (unsigned long long) ronin_graph_id, node_n,
+                        ggml_type_name(a->type), ggml_type_name(b->type), ggml_type_name(node->type),
+                        (long long) a->ne[0], (long long) a->ne[1], (long long) a->ne[2], (long long) a->ne[3],
+                        (long long) b->ne[0], (long long) b->ne[1], (long long) b->ne[2], (long long) b->ne[3],
+                        (long long) node->ne[0], (long long) node->ne[1], (long long) node->ne[2], (long long) node->ne[3],
+                        (unsigned long long) ronin_node_us);
+                }
             } else {
                 ronin_last_start_us = ronin_node_start_us;
                 ronin_last_op = node->op;
@@ -72,15 +86,15 @@ if source.count(marker) != 1:
     raise SystemExit("Could not locate final graph barrier")
 replacement = """    ggml_barrier(state->threadpool);
 
-    if (state->ith == 0) {
+    if (ronin_sample_graph) {
         if (ronin_last_start_us != 0) {
             ronin_op_us[ronin_last_op] += (uint64_t) (ggml_time_us() - ronin_last_start_us);
             ronin_op_count[ronin_last_op]++;
         }
-        const uint64_t graph_id = ronin_graph_sequence++;
-        if ((graph_id % 64) == 0) {
+        ronin_graph_sequence++;
+        {
             fprintf(stderr, "RONIN_OP_PROFILE graph=%llu nodes=%d wall_us=%llu\\n",
-                    (unsigned long long) graph_id, cgraph->n_nodes,
+                    (unsigned long long) ronin_graph_id, cgraph->n_nodes,
                     (unsigned long long) (ggml_time_us() - ronin_graph_start_us));
             bool emitted[GGML_OP_COUNT] = {false};
             for (int rank = 0; rank < 8; ++rank) {
