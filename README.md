@@ -22,14 +22,22 @@ We are not trying to maintain a second general-purpose runtime. The engineering 
 - First full-model build-profile candidate: `-fomit-frame-pointer` (T05), with a **single paired 50-prompt run** showing +7.79% median decode, +2.65% median prefill and −6.23% median wall time versus pristine upstream; exact output parity, 50/50 successful prompts and no failures. This is promising but provisional until independent repeats. See [T05 evidence](docs/T05_FRAME_POINTER_OMISSION_2026-12-10.md).
 - The Release build profile in the paired upstream benchmark workflow now includes `-fomit-frame-pointer`; the flag is a compiler/build setting, not a source-level runtime patch. Keep the pristine benchmark comparison available and repeat T05 before making a general CPU performance claim.
 
+### A real kernel-level win
+
+**Ronin V8 is faster than the pinned upstream x86 Q4_K kernel on the tested real Qwen3.5 weight tensors.** Across nine interleaved comparisons on three runners, it delivered 1.042×–1.121× the throughput, with a 1.074× median (about 7.4% faster). It passed 10,000-block reference parity; maximum absolute output error was approximately 2e-6.
+
+The simple explanation: for this operation, Ronin prepares a compact sidecar containing unpacked Q4_K scales, so the inner loop does less repeated unpacking work. The trade-off is extra memory (1,474,560 bytes per tested tensor) and a one-time preparation step (0.81–1.11 ms). Activations in this kernel test were deterministic synthetic Q8_K values, not live model inference.
+
+**This is a genuine win over upstream for a measured kernel. It is not yet a claim that Qwen3.5 generates tokens 7.4% faster.** Integration, cache lifetime, memory budget and complete-model A/B remain the next gates.
+
 ### Evidence we keep—without overclaiming
 
 | Experiment | Recorded result | What it does and does not prove |
 |---|---:|---|
 | Q4_K × Q8_K scalar vs Ronin AVX2/VNNI | 6.62× / 6.89× | Against Ronin's scalar oracle, not upstream's optimized x86 kernel. |
-| Four-row shared-activation microkernel | 12.5% lower median latency | Hot-cache microbenchmark only. |
-| Earlier same-host Q4_K projection vs upstream x86 | Ronin was 2.25–2.89× slower | A reason to reject the old block-dot route as a replacement. |
-| Prepared full-row GEMV on one real Qwen3.5 tensor | 1.046–1.138× vs upstream x86 in the recorded three-runner comparison | Single layer, synthetic Q8_K activations, with preparation and extra-memory cost; not full-model throughput. |
+| Four-row shared-activation microkernel | **12.5% lower median latency** than four independent row calls | Hot-cache microbenchmark; a kernel-level win, not a full-model result. |
+| V8 scale-only prepared Q4_K kernel on real Qwen3.5 weights | **1.042×–1.121×** vs upstream x86; median **1.074×** across nine comparisons | Three runners, 10,000-block reference parity, max absolute error ~2e-6. Uses synthetic deterministic Q8_K activations and a 1,474,560-byte sidecar per tested tensor (11.11% of source); preparation 0.81–1.11 ms. This is the clearest measured Ronin-vs-upstream kernel win, but not a full-model speedup. [Run 48422329821](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48422329821). |
+| Earlier Ronin block-dot projection vs upstream x86 | Ronin was 2.25–2.89× slower | Rejected implementation; it is not the V8 kernel. |
 | Pinned llama.cpp Qwen3.5-4B full-model baseline | 21.97 prompt tok/s; 9.40 decode tok/s in llama-bench | Historical external baseline only. |
 | Native Qwen3.5 decode tournament, best VNNI/4t | 3.06 tok/s vs llama.cpp 10.14 tok/s (0.302×) | Paired 72-token decode harness; native implementation loses badly and is rejected as the production path. This is not a test of the new upstream-integrated VNNI patch. |
 | T05 `-fomit-frame-pointer`, Qwen3.5-4B Q4_K_M full-model holdout | Decode 7.058 → 7.608 tok/s (+7.79%); prefill 23.777 → 24.408 (+2.65%); median wall 20.665 → 19.377 s (−6.23%) | One paired GitHub-hosted runner, 50 prompts, exact output parity, 0 failures, same model SHA and 4 decode / 1 batch threads. Promising single-run evidence; independent repeats pending. [Run 48547271814](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48547271814). |
@@ -79,14 +87,22 @@ No queremos mantener un segundo runtime generalista. El objetivo es que el motor
 - Primera candidata de perfil de compilación a nivel de modelo completo: `-fomit-frame-pointer` (T05). Una ejecución A/B pareada de 50 prompts midió +7,79% en decode mediano, +2,65% en prefill y −6,23% en tiempo mediano total frente a upstream limpio; paridad exacta, 50/50 prompts completados y cero fallos. Es prometedor, pero provisional hasta repetirlo de forma independiente. Véase [la evidencia T05](docs/T05_FRAME_POINTER_OMISSION_2026-12-10.md).
 - El perfil Release por defecto incorpora ahora `-fomit-frame-pointer`. Es una opción de compilación, no un parche del runtime. Se conserva la comparación contra upstream limpio y se repetirán las mediciones antes de afirmar una mejora general para todas las CPU.
 
+### Una victoria real a nivel de kernel
+
+**Ronin V8 es más rápido que el kernel Q4_K x86 de upstream en los tensores de pesos Qwen3.5 reales que hemos probado.** En nueve comparaciones intercaladas sobre tres runners logró entre 1,042× y 1,121× el rendimiento de upstream, con una mediana de 1,074× (aproximadamente un 7,4% más rápido). Superó la prueba de paridad de 10.000 bloques; el error absoluto máximo fue de aproximadamente 2e-6.
+
+Explicado fácil: para esta operación, Ronin prepara una pequeña estructura auxiliar con las escalas Q4_K ya desempaquetadas. Así, el bucle principal evita repetir parte de ese trabajo. El precio es memoria adicional (1.474.560 bytes por tensor probado) y una preparación inicial de 0,81–1,11 ms. En esta prueba las activaciones Q8_K eran sintéticas y deterministas; todavía no era una inferencia real del modelo.
+
+**Es una victoria auténtica frente a upstream en un kernel medido. No significa todavía que Qwen3.5 genere tokens un 7,4% más rápido.** Faltan la integración, el control del ciclo de vida de la caché, el presupuesto de memoria y el A/B del modelo completo.
+
 ### Evidencia que conservamos, sin inflarla
 
 | Experimento | Resultado registrado | Qué demuestra y qué no |
 |---|---:|---|
 | Q4_K × Q8_K escalar vs AVX2/VNNI Ronin | 6,62× / 6,89× | Frente al oráculo escalar de Ronin, no frente al kernel x86 optimizado de upstream. |
-| Microkernel de cuatro filas y activación compartida | 12,5% menos latencia mediana | Solo microbenchmark en caché caliente. |
-| Comparación anterior Q4_K contra upstream x86 en el mismo host | Ronin fue 2,25–2,89× más lento | Motivo para descartar el antiguo camino block-dot como sustituto. |
-| GEMV full-row preparado en un tensor Qwen3.5 real | 1,046–1,138× frente a upstream x86 en la comparación registrada de tres runners | Una capa, activaciones Q8_K sintéticas y coste de preparación/memoria; no es throughput integral. |
+| Microkernel de cuatro filas y activación compartida | **12,5% menos latencia mediana** que cuatro llamadas de fila independientes | Microbenchmark en caché caliente; victoria a nivel de kernel, no del modelo completo. |
+| Kernel Q4_K V8 con escalas preparadas sobre pesos Qwen3.5 reales | **1,042×–1,121×** frente a upstream x86; mediana **1,074×** en nueve comparaciones | Tres runners, paridad con la referencia en 10.000 bloques y error absoluto máximo ~2e-6. Usa activaciones Q8_K deterministas sintéticas y un sidecar de 1.474.560 bytes por tensor probado (11,11% del original); preparación de 0,81–1,11 ms. Es nuestra victoria medida más clara frente al kernel upstream, pero no una mejora de velocidad del modelo completo. [Run 48422329821](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48422329821). |
+| Antiguo block-dot de Ronin frente a upstream x86 | Ronin fue 2,25–2,89× más lento | Implementación descartada; no es el kernel V8. |
 | Baseline de llama.cpp con Qwen3.5-4B completo | 21,97 tok/s de prompt; 9,40 tok/s de decode en llama-bench | Solo baseline externo histórico. |
 | Torneo de decode nativo Qwen3.5, mejor VNNI/4h | 3,06 tok/s frente a 10,14 tok/s de llama.cpp (0,302×) | Harness pareado de 72 tokens; la implementación nativa pierde claramente y se descarta como ruta de producción. No es una prueba del nuevo VNNI integrado en upstream. |
 | T05 `-fomit-frame-pointer`, holdout Qwen3.5-4B Q4_K_M completo | Decode 7,058 → 7,608 tok/s (+7,79%); prefill 23,777 → 24,408 (+2,65%); tiempo mediano 20,665 → 19,377 s (−6,23%) | Una ejecución pareada en GitHub Actions, 50 prompts, paridad exacta, cero fallos, mismo SHA del modelo y 4 hilos decode / 1 batch. Señal prometedora de una sola ejecución; faltan repeticiones independientes. [Run 48547271814](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48547271814). |
