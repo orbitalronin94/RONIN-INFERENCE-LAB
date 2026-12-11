@@ -15,6 +15,7 @@ on:
       - ".github/workflows/q4k-tiled-stage-profile.yml"
       - "scripts/summarize_tiled_q4k_profile.py"
       - "scripts/instrument_tiled_q4k.py"
+      - "scripts/instrument_tiled_q4k_caller.py"
 
 permissions:
   contents: read
@@ -104,7 +105,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .cache/llama
-          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v2
+          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v3
 
       - name: Fetch pinned upstream
         if: steps.llama-build-cache.outputs.cache-hit != 'true'
@@ -121,6 +122,8 @@ jobs:
           set -euo pipefail
           python3 "$RUNNER_TEMP/ronin-source/scripts/instrument_tiled_q4k.py" "$GITHUB_WORKSPACE/.cache/llama/ggml/src/ggml-cpu/tiled/tiled.cpp"
           grep -n "RONIN_TILED_PROFILE" "$GITHUB_WORKSPACE/.cache/llama/ggml/src/ggml-cpu/tiled/tiled.cpp"
+          python3 "$RUNNER_TEMP/ronin-source/scripts/instrument_tiled_q4k_caller.py" "$GITHUB_WORKSPACE/.cache/llama/ggml/src/ggml-cpu/ggml-cpu.c"
+          grep -n "RONIN_MULMAT_CALL" "$GITHUB_WORKSPACE/.cache/llama/ggml/src/ggml-cpu/ggml-cpu.c"
 
       - name: Build instrumented llama-server (cache miss only)
         if: steps.llama-build-cache.outputs.cache-hit != 'true'
