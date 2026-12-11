@@ -88,7 +88,7 @@ jobs:
           mv "models/$MODEL_FILE.tmp" "models/$MODEL_FILE"
           actual_bytes="$(stat -c '%s' "models/$MODEL_FILE")"
           actual_sha256="$(sha256sum "models/$MODEL_FILE" | awk '{print $1}')"
-          printf 'model_bytes=%s\\nexpected_sha256=%s\\nactual_sha256=%s\\nrevision=%s\\n' \
+          printf 'model_bytes=%s\\nexpected_sha256=%s\\nactual_sha256=%s\\nrevision=%s\\n' \\
             "$actual_bytes" "$MODEL_SHA256" "$actual_sha256" "$MODEL_REVISION" | tee artifacts/model-verification.txt
           test "$actual_bytes" = "3032091584"
           test "$actual_sha256" = "$MODEL_SHA256"
@@ -114,7 +114,7 @@ jobs:
           git clone --no-checkout https://github.com/ggml-org/llama.cpp.git "$GITHUB_WORKSPACE/.cache/llama"
           git -C "$GITHUB_WORKSPACE/.cache/llama" checkout --detach "$UPSTREAM_COMMIT"
           test "$(git -C "$GITHUB_WORKSPACE/.cache/llama" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
-          printf 'repository=ggml-org/llama.cpp\ncommit=%s\n' "$UPSTREAM_COMMIT" | tee artifacts/upstream-pin.txt
+          printf 'repository=ggml-org/llama.cpp\\ncommit=%s\\n' "$UPSTREAM_COMMIT" | tee artifacts/upstream-pin.txt
 
       - name: Instrument active Q4_K tiled implementation (fail closed)
         if: steps.llama-build-cache.outputs.cache-hit != 'true'
@@ -130,16 +130,16 @@ jobs:
         if: steps.llama-build-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          cmake -S "$GITHUB_WORKSPACE/.cache/llama" -B "$GITHUB_WORKSPACE/.cache/llama/build" \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG" \
-            -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG" \
-            -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
-            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
+          cmake -S "$GITHUB_WORKSPACE/.cache/llama" -B "$GITHUB_WORKSPACE/.cache/llama/build" \\
+            -DCMAKE_BUILD_TYPE=Release \\
+            -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG" \\
+            -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG" \\
+            -DGGML_NATIVE=ON -DGGML_CUDA=OFF \\
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \\
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON
           cmake --build "$GITHUB_WORKSPACE/.cache/llama/build" --config Release --target llama-server -j4
           test -x "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server"
-          strings "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server" | grep -q "RONIN_TILED_BOOT"
+          strings "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server" | grep "RONIN_TILED_BOOT" >/dev/null
 
       - name: Verify frozen llama-server
         run: |
@@ -147,9 +147,9 @@ jobs:
           test "$(git -C "$GITHUB_WORKSPACE/.cache/llama" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
           test -x "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server"
           sha256sum "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server" | tee artifacts/llama-server.sha256
-          if ! strings "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server" | grep -q "RONIN_MULMAT_CALL type="; then echo "instrumented caller marker missing from binary" >&2; exit 1; fi
-          printf 'cache_key=llama-server-q4k-profile-ubuntu-24.04-gcc13-%s-instrument-v4\n' "$UPSTREAM_COMMIT" | tee artifacts/llama-server-build.txt
-          printf 'cache_hit=%s\n' "${{ steps.llama-build-cache.outputs.cache-hit || 'miss' }}" | tee -a artifacts/llama-server-build.txt
+          strings "$GITHUB_WORKSPACE/.cache/llama/build/bin/llama-server" | grep "RONIN_MULMAT_CALL type=" >/dev/null
+          printf 'cache_key=llama-server-q4k-profile-ubuntu-24.04-gcc13-%s-instrument-v4\\n' "$UPSTREAM_COMMIT" | tee artifacts/llama-server-build.txt
+          printf 'cache_hit=%s\\n' "${{ steps.llama-build-cache.outputs.cache-hit || 'miss' }}" | tee -a artifacts/llama-server-build.txt
 
       - name: Save frozen instrumented llama-server cache
         if: steps.llama-build-cache.outputs.cache-hit != 'true'
@@ -172,12 +172,12 @@ jobs:
             export GGML_CPU_TILED_MM=1
             export RONIN_ENGINE_ID="upstream-tiled-profile"
             export RONIN_ENGINE_COMMIT="$UPSTREAM_COMMIT"
-            timeout --signal=TERM --kill-after=20s 25m python3 "$HARNESS" \
-              --model "$MODEL_PATH" --llama-server "$SERVER" \
-              --holdout "$HOLDOUT" --threads 4 --threads-batch 1 \
-              --context-size 2048 --max-items "$MAX_ITEMS" --warmup-items "$WARMUP_ITEMS" \
-              --max-new-tokens "$MAX_NEW_TOKENS" --skip-llama-bench \
-              --startup-timeout 900 --request-timeout 1200 \
+            timeout --signal=TERM --kill-after=20s 25m python3 "$HARNESS" \\
+              --model "$MODEL_PATH" --llama-server "$SERVER" \\
+              --holdout "$HOLDOUT" --threads 4 --threads-batch 1 \\
+              --context-size 2048 --max-items "$MAX_ITEMS" --warmup-items "$WARMUP_ITEMS" \\
+              --max-new-tokens "$MAX_NEW_TOKENS" --skip-llama-bench \\
+              --startup-timeout 900 --request-timeout 1200 \\
               --output "artifacts/profile$pair-tiled_on"
           done
 
