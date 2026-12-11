@@ -3,13 +3,13 @@ name: H12 shared Q8_K activation reuse — paired full-model A/B
 on:
   push:
     branches:
-      - experiment/shared-q8k-activation-reuse
+      - experiment/h12-shared-q8k-activation-v2
 
 permissions:
   contents: read
 
 concurrency:
-  group: ronin-h12-shared-q8k-activation-reuse
+  group: ronin-h12-shared-q8k-activation-reuse-v2
   cancel-in-progress: false
 
 env:
