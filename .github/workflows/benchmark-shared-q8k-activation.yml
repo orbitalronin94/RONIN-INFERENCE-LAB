@@ -104,7 +104,7 @@ jobs:
             -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
             -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
             -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
-            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON
           cmake --build "$RUNNER_TEMP/llama-baseline/build" --config Release --target llama-server -j4
           test -x "$RUNNER_TEMP/llama-baseline/build/bin/llama-server"
@@ -117,7 +117,7 @@ jobs:
             -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
             -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
             -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
-            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON
           cmake --build "$RUNNER_TEMP/llama-candidate/build" --config Release --target llama-server -j4
           test -x "$RUNNER_TEMP/llama-candidate/build/bin/llama-server"
