@@ -1,0 +1,190 @@
+name: Full-model CPU operation profile — pinned llama.cpp
+
+on:
+  push:
+    branches: [audit/fullmodel-op-profiler]
+    paths:
+      - .github/workflows/profile-upstream-ops.yml
+      - scripts/inject_upstream_op_profiler.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-fullmodel-op-profile
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Download Ronin benchmark harness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p harness artifacts models
+          curl --fail --location --retry 4 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" \
+            -o /tmp/ronin-harness.tar.gz
+          tar -xzf /tmp/ronin-harness.tar.gz --strip-components=1 -C harness
+          cp -a harness/. .
+          test -f scripts/run_llm_server_benchmark.py
+          test -f benchmarks/text-holdout-50.jsonl
+
+      - name: Install build dependencies and record runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git python3
+          lscpu | tee artifacts/lscpu.txt
+          free -h | tee artifacts/memory.txt
+          c++ --version | head -n1 | tee artifacts/compiler.txt
+          grep -m1 -E '^flags[[:space:]]*:' /proc/cpuinfo | tee artifacts/cpu-flags.txt
+
+      - name: Fetch pinned public llama.cpp repository
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git upstream
+          git -C upstream checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C upstream rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          printf 'repository=ggml-org/llama.cpp\ncommit=%s\n' "$UPSTREAM_COMMIT" | tee artifacts/upstream-pin.txt
+
+      - name: Inject sampled graph-synchronous operation profiler
+        run: |
+          set -euo pipefail
+          python3 scripts/inject_upstream_op_profiler.py upstream
+          git -C upstream diff --check
+          git -C upstream diff -- ggml/src/ggml-cpu/ggml-cpu.c > artifacts/op-profiler.patch
+          test -s artifacts/op-profiler.patch
+
+      - name: Build instrumented full-model server
+        run: |
+          set -euo pipefail
+          cmake -S upstream -B build-profile -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -fomit-frame-pointer" \
+            -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
+          cmake --build build-profile --target llama-server -j4
+          build-profile/bin/llama-server --version 2>&1 | tee artifacts/server-version.txt
+
+      - name: Restore pinned model cache
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify pinned Qwen3.5 model
+        run: |
+          set -euo pipefail
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+              -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+          stat --printf='model_bytes=%s\\n' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+
+      - name: Save pinned model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Run 50-prompt full-model profile
+        env:
+          OMP_NUM_THREADS: "4"
+          MKL_NUM_THREADS: "4"
+        run: |
+          set -euo pipefail
+          python3 scripts/run_llm_server_benchmark.py \
+            --model "models/$MODEL_FILE" \
+            --llama-server build-profile/bin/llama-server \
+            --skip-llama-bench \
+            --holdout benchmarks/text-holdout-50.jsonl \
+            --threads 4 --threads-batch 1 --max-items 0 \
+            --warmup-items 3 --max-new-tokens 64 \
+            --context-size 2048 --startup-timeout 900 --request-timeout 1200 \
+            --output artifacts/fullmodel-profile
+
+      - name: Aggregate sampled operator timings
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, re
+          from collections import defaultdict
+          from pathlib import Path
+          log = Path("artifacts/fullmodel-profile/llama-server.log")
+          graph_re = re.compile(r"RONIN_OP_PROFILE graph=(\\d+) nodes=(\\d+) wall_us=(\\d+)")
+          op_re = re.compile(r"RONIN_OP_PROFILE_OP op=(\\S+) count=(\\d+) wall_us=(\\d+)")
+          graphs, totals, samples = [], defaultdict(lambda: {"count": 0, "wall_us": 0}), []
+          current = None
+          if log.exists():
+              for line in log.read_text(errors="replace").splitlines():
+                  m = graph_re.search(line)
+                  if m:
+                      current = {"graph": int(m.group(1)), "nodes": int(m.group(2)), "wall_us": int(m.group(3)), "ops": []}
+                      graphs.append(current)
+                      continue
+                  m = op_re.search(line)
+                  if m and current is not None:
+                      op, count, wall = m.group(1), int(m.group(2)), int(m.group(3))
+                      current["ops"].append({"op": op, "count": count, "wall_us": wall})
+                      totals[op]["count"] += count
+                      totals[op]["wall_us"] += wall
+          ranked = sorted(
+              ({"op": op, **v, "share_of_sampled_op_wall": round(v["wall_us"] / max(1, sum(x["wall_us"] for x in totals.values())), 4)} for op, v in totals.items()),
+              key=lambda x: x["wall_us"], reverse=True
+          )
+          summary = {
+              "upstream_commit": "756aea708a097e27c1aa437c4f1a2059c592ab8a",
+              "model": "Qwen3.5-4B-Q4_K_M",
+              "sample_rate": "1 in 64 graph executions",
+              "timing_semantics": "worker-0 wall interval from node dispatch through graph barrier; includes synchronization wait",
+              "sampled_graphs": len(graphs),
+              "top_ops": ranked,
+              "sampled_graph_examples": graphs[:20],
+              "limitations": [
+                  "This is a diagnostic instrumented build, not a performance benchmark.",
+                  "Per-op wall intervals include synchronization wait and must not be interpreted as exclusive CPU time.",
+                  "Sampling can capture both prefill and decode graphs; graph node count is retained for phase-shape grouping.",
+                  "No source optimization is justified until hot operations are traced into their dispatch and kernel implementations."
+              ]
+          }
+          Path("artifacts/op-profile-summary.json").write_text(json.dumps(summary, indent=2) + "\\n")
+          md = ["# Pinned llama.cpp full-model CPU operation profile", "", f"Sampled graphs: **{len(graphs)}**", "", "| Rank | GGML op | Calls in samples | Accumulated wall µs | Share of sampled op wall |", "|---:|---|---:|---:|---:|"]
+          for i, row in enumerate(ranked, 1):
+              md.append(f"| {i} | {row['op']} | {row['count']} | {row['wall_us']} | {row['share_of_sampled_op_wall']:.1%} |")
+          md += ["", "## Interpretation", "", "- Timings include worker synchronization wait; they are graph-synchronous wall intervals, not exclusive CPU cycles.", "- The instrumented run is diagnostic only and must not be compared against production throughput.", "- Next step: inspect the top operations' dispatch branches and kernel implementations, then formulate one source-level candidate."]
+          Path("artifacts/op-profile-summary.md").write_text("\\n".join(md) + "\\n")
+          print(Path("artifacts/op-profile-summary.md").read_text())
+          if not log.exists() or not graphs:
+              raise SystemExit("No graph profiler events captured.")
+          PY
+
+      - name: Upload profile and raw evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: llama-public-repo-fullmodel-op-profile-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
