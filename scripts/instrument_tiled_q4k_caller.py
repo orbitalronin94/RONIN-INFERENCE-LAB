@@ -59,7 +59,7 @@ if "RONIN_MULMAT_ID_TYPE type=" not in s:
 
 # Instrument the generic dispatcher before CPU extra-buffer backends can consume
 # MUL_MAT / MUL_MAT_ID and bypass the ordinary tiled callers.
-generic_anchor = "    // extra_buffer op?\\n    if (ggml_cpu_extra_compute_forward(params, tensor)) {"
+generic_anchor = "    // extra_buffer op?\n    if (ggml_cpu_extra_compute_forward(params, tensor)) {"
 generic_replacement = r"""    // extra_buffer op?
     const bool ronin_extra_taken = ggml_cpu_extra_compute_forward(params, tensor);
     if ((tensor->op == GGML_OP_MUL_MAT || tensor->op == GGML_OP_MUL_MAT_ID) &&
@@ -69,7 +69,7 @@ generic_replacement = r"""    // extra_buffer op?
         const int seen = __sync_fetch_and_add(&ronin_generic_counts[slot], 1);
         if (seen < 24) {
             fprintf(stderr,
-                "RONIN_GENERIC_MATMUL op=%d observation=%d src0_type=%d src1_type=%d src0_extra=%d src0_buffer=%d extra_taken=%d ith=%d nth=%d ne0=%lld ne1=%lld ne2=%lld\\n",
+                "RONIN_GENERIC_MATMUL op=%d observation=%d src0_type=%d src1_type=%d src0_extra=%d src0_buffer=%d extra_taken=%d ith=%d nth=%d ne0=%lld ne1=%lld ne2=%lld\n",
                 (int) tensor->op, seen + 1, (int) tensor->src[0]->type,
                 tensor->src[1] ? (int) tensor->src[1]->type : -1,
                 tensor->src[0]->extra != NULL, tensor->src[0]->buffer != NULL,
