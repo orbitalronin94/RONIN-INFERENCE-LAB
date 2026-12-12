@@ -78,6 +78,7 @@ generic_replacement = r"""    // extra_buffer op?
                 tensor->src[0]->extra != NULL, tensor->src[0]->buffer != NULL, ronin_buft_name,
                 ronin_extra_taken ? 1 : 0, params->ith, params->nth,
                 (long long) tensor->ne[0], (long long) tensor->ne[1], (long long) tensor->ne[2]);
+        }
     }
     if (ronin_extra_taken) {"""
 if "RONIN_GENERIC_MATMUL op=" not in s:
