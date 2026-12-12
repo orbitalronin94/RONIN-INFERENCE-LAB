@@ -68,14 +68,16 @@ generic_replacement = r"""    // extra_buffer op?
         const int slot = tensor->op == GGML_OP_MUL_MAT ? 0 : 1;
         const int seen = __sync_fetch_and_add(&ronin_generic_counts[slot], 1);
         if (seen < 24) {
+            const char * ronin_buft_name = tensor->src[0]->buffer
+                ? ggml_backend_buft_name(ggml_backend_buffer_get_type(tensor->src[0]->buffer))
+                : "(none)";
             fprintf(stderr,
-                "RONIN_GENERIC_MATMUL op=%d observation=%d src0_type=%d src1_type=%d src0_extra=%d src0_buffer=%d extra_taken=%d ith=%d nth=%d ne0=%lld ne1=%lld ne2=%lld\n",
+                "RONIN_GENERIC_MATMUL op=%d observation=%d src0_type=%d src1_type=%d src0_extra=%d src0_buffer=%d src0_buft=%s extra_taken=%d ith=%d nth=%d ne0=%lld ne1=%lld ne2=%lld\n",
                 (int) tensor->op, seen + 1, (int) tensor->src[0]->type,
                 tensor->src[1] ? (int) tensor->src[1]->type : -1,
-                tensor->src[0]->extra != NULL, tensor->src[0]->buffer != NULL,
+                tensor->src[0]->extra != NULL, tensor->src[0]->buffer != NULL, ronin_buft_name,
                 ronin_extra_taken ? 1 : 0, params->ith, params->nth,
                 (long long) tensor->ne[0], (long long) tensor->ne[1], (long long) tensor->ne[2]);
-        }
     }
     if (ronin_extra_taken) {"""
 if "RONIN_GENERIC_MATMUL op=" not in s:
