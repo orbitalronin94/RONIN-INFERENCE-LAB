@@ -109,7 +109,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .cache/llama
-          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v14-no-amx-no-repack
+          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v15-avx2-amd-no-amx
 
       - name: Fetch pinned upstream
         if: steps.llama-build-cache.outputs.cache-hit != 'true'
@@ -140,7 +140,7 @@ jobs:
             -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG" \
             -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG" \
             -DGGML_NATIVE=OFF -DGGML_CUDA=OFF -DGGML_CPU_REPACK=OFF \
-            -DGGML_AVX2=ON -DGGML_AVX512=ON -DGGML_AVX512_VNNI=ON \
+            -DGGML_AVX2=ON -DGGML_AVX512=OFF -DGGML_AVX512_VNNI=OFF \
             -DGGML_AMX_TILE=OFF -DGGML_AMX_INT8=OFF -DGGML_AMX_BF16=OFF \
             -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON
@@ -158,13 +158,13 @@ jobs:
           grep -qx 'GGML_CPU_REPACK:BOOL=OFF' "$GITHUB_WORKSPACE/.cache/llama/build/CMakeCache.txt"
           grep -qx 'GGML_NATIVE:BOOL=OFF' "$GITHUB_WORKSPACE/.cache/llama/build/CMakeCache.txt"
           grep -qx 'GGML_AVX2:BOOL=ON' "$GITHUB_WORKSPACE/.cache/llama/build/CMakeCache.txt"
-          grep -qx 'GGML_AVX512:BOOL=ON' "$GITHUB_WORKSPACE/.cache/llama/build/CMakeCache.txt"
-          grep -qx 'GGML_AVX512_VNNI:BOOL=ON' "$GITHUB_WORKSPACE/.cache/llama/build/CMakeCache.txt"
+          grep -qx 'GGML_AVX512:BOOL=OFF' "$GITHUB_WORKSPACE/.cache/llama/build/CMakeCache.txt"
+          grep -qx 'GGML_AVX512_VNNI:BOOL=OFF' "$GITHUB_WORKSPACE/.cache/llama/build/CMakeCache.txt"
           grep -qx 'GGML_AMX_TILE:BOOL=OFF' "$GITHUB_WORKSPACE/.cache/llama/build/CMakeCache.txt"
           grep -qx 'GGML_AMX_INT8:BOOL=OFF' "$GITHUB_WORKSPACE/.cache/llama/build/CMakeCache.txt"
           grep -qx 'GGML_AMX_BF16:BOOL=OFF' "$GITHUB_WORKSPACE/.cache/llama/build/CMakeCache.txt"
           find "$GITHUB_WORKSPACE/.cache/llama/build" -type f \( -name '*.so*' -o -name 'llama-server' \) -print0 | xargs -0 -r strings | grep "RONIN_MULMAT_TYPE type=" >/dev/null
-          printf 'cache_key=llama-server-q4k-profile-ubuntu-24.04-gcc13-%s-instrument-v14-no-amx-no-repack\n' "$UPSTREAM_COMMIT" | tee artifacts/llama-server-build.txt
+          printf 'cache_key=llama-server-q4k-profile-ubuntu-24.04-gcc13-%s-instrument-v15-avx2-amd-no-amx\n' "$UPSTREAM_COMMIT" | tee artifacts/llama-server-build.txt
           printf 'cache_hit=%s\n' "${{ steps.llama-build-cache.outputs.cache-hit || 'miss' }}" | tee -a artifacts/llama-server-build.txt
 
       - name: Save frozen instrumented llama-server cache
@@ -172,7 +172,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .cache/llama
-          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v14-no-amx-no-repack
+          key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v15-avx2-amd-no-amx
 
       - name: Run instrumented tiled-on full-model profile
         env:
