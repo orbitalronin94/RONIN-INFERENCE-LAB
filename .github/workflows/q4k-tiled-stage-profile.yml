@@ -27,10 +27,10 @@ env:
   MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
   MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
   # v8 caller probe reports first observations for each MUL_MAT source tensor type.
-  PROFILE_MODE: ${{ github.event.inputs.repeats || 'smoke' }}
-  MAX_ITEMS: ${{ github.event.inputs.repeats == 'full' && '50' || '5' }}
-  WARMUP_ITEMS: ${{ github.event.inputs.repeats == 'full' && '3' || '1' }}
-  MAX_NEW_TOKENS: ${{ github.event.inputs.repeats == 'full' && '32' || '8' }}
+  PROFILE_MODE: ${{ github.event.inputs.repeats || 'full' }}
+  MAX_ITEMS: ${{ (github.event.inputs.repeats || 'full') == 'full' && '50' || '5' }}
+  WARMUP_ITEMS: ${{ (github.event.inputs.repeats || 'full') == 'full' && '3' || '1' }}
+  MAX_NEW_TOKENS: ${{ (github.event.inputs.repeats || 'full') == 'full' && '32' || '8' }}
 
 jobs:
   tiled-stage-profile:
@@ -174,7 +174,7 @@ jobs:
           path: .cache/llama
           key: llama-server-q4k-profile-ubuntu-24.04-gcc13-${{ env.UPSTREAM_COMMIT }}-instrument-v15-avx2-amd-no-amx
 
-      - name: Run instrumented tiled-on full-model profile
+      - name: Run paired full-model tiled-on versus stock-path profile
         env:
           MODEL_PATH: models/${{ env.MODEL_FILE }}
           SERVER: ${{ github.workspace }}/.cache/llama/build/bin/llama-server
@@ -183,22 +183,24 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts
-          for pair in 1; do
-            echo "PROFILE_MODE=$PROFILE_MODE MODE=tiled_forced GGML_CPU_TILED_MM=1 GGML_CPU_TILED_MM_FORCE=1 items=$MAX_ITEMS tokens=$MAX_NEW_TOKENS"
-            export GGML_CPU_TILED_MM=1
-            # The pinned tiled kernel has a minimum batch of 8 unless explicitly forced.
-            # The server smoke requests use smaller batches; force is diagnostic only,
-            # to exercise and profile the Q4_K implementation rather than claim a natural speedup.
-            export GGML_CPU_TILED_MM_FORCE=1
-            export RONIN_ENGINE_ID="upstream-tiled-profile"
+          for mode in tiled_on tiled_off; do
+            if [[ "$mode" == "tiled_on" ]]; then
+              export GGML_CPU_TILED_MM=1
+              export GGML_CPU_TILED_MM_FORCE=0
+            else
+              export GGML_CPU_TILED_MM=0
+              export GGML_CPU_TILED_MM_FORCE=0
+            fi
+            export RONIN_ENGINE_ID="upstream-$mode"
             export RONIN_ENGINE_COMMIT="$UPSTREAM_COMMIT"
+            echo "PROFILE_MODE=$PROFILE_MODE MODE=$mode GGML_CPU_TILED_MM=$GGML_CPU_TILED_MM FORCE=$GGML_CPU_TILED_MM_FORCE items=$MAX_ITEMS tokens=$MAX_NEW_TOKENS"
             timeout --signal=TERM --kill-after=20s 25m python3 "$HARNESS" \
               --model "$MODEL_PATH" --llama-server "$SERVER" \
               --holdout "$HOLDOUT" --threads 4 --threads-batch 1 \
               --context-size 2048 --max-items "$MAX_ITEMS" --warmup-items "$WARMUP_ITEMS" \
               --max-new-tokens "$MAX_NEW_TOKENS" --skip-llama-bench \
               --startup-timeout 900 --request-timeout 1200 \
-              --output "artifacts/profile$pair-tiled_on"
+              --output "artifacts/profile1-$mode"
           done
 
       - name: Validate tiled-path instrumentation and summarize stages
