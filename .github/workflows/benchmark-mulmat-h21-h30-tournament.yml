@@ -39,7 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.ref }}
       - name: Record pinned source and runner
         run: |
           set -euo pipefail
@@ -123,7 +123,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.ref }}
       - name: Require an isolated candidate patch
         env:
           HYPOTHESIS: ${{ matrix.id }}
