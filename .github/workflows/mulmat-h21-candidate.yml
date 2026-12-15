@@ -29,7 +29,7 @@ env:
 
 jobs:
   h21-paired-full-model:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
       - name: Clone Ronin repository with SHA-256 Git object format
@@ -52,8 +52,17 @@ jobs:
           assert patch.is_file() and patch.stat().st_size > 0
           print("PASS: 50 unique prompts and non-empty H21 patch")
           PY
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build git python3
+          # GitHub's ubuntu-24.04 image already includes the build toolchain.
+          # Avoid apt-get update: the hosted image's Microsoft feed has intermittently
+          # returned HTTP 403, aborting the benchmark before compilation.
+          command -v cmake
+          command -v ninja
+          command -v git
+          command -v python3
+          command -v curl
+          cmake --version
+          ninja --version
+          python3 --version
 
       - name: Clone and pin upstream llama.cpp
         run: |
