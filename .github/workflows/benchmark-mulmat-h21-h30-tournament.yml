@@ -1,0 +1,225 @@
+name: MUL_MAT H21-H30 — isolated 10-job full-model tournament
+
+on:
+  workflow_dispatch:
+    inputs:
+      repeats:
+        description: Paired full 50-prompt holdout repetitions per candidate
+        required: true
+        default: "5"
+        type: choice
+        options: ["5"]
+      holdout_items:
+        description: Fixed deterministic holdout size
+        required: true
+        default: "50"
+        type: choice
+        options: ["50"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-mulmat-h21-h30
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+
+jobs:
+  prepare-baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Record pinned source and runner
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          lscpu | tee artifacts/lscpu.txt
+          free -h | tee artifacts/memory.txt
+          printf 'upstream_commit=%s\nmodel_sha256=%s\n' "$UPSTREAM_COMMIT" "$MODEL_SHA256" | tee artifacts/pins.txt
+      - name: Restore pinned model cache
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+      - name: Download and verify exact model
+        run: |
+          set -euo pipefail
+          mkdir -p models
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+      - name: Save verified model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+      - name: Build pristine upstream llama-server once
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-upstream"
+          git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/llama-upstream" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          cmake -S "$RUNNER_TEMP/llama-upstream" -B "$RUNNER_TEMP/llama-upstream/build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
+          cmake --build "$RUNNER_TEMP/llama-upstream/build" --config Release --target llama-server -j4
+          test -x "$RUNNER_TEMP/llama-upstream/build/bin/llama-server"
+          mkdir -p artifacts/baseline
+          cp "$RUNNER_TEMP/llama-upstream/build/bin/llama-server" artifacts/baseline/llama-server
+          cp models/"$MODEL_FILE" artifacts/baseline/"$MODEL_FILE"
+          chmod +x artifacts/baseline/llama-server
+      - name: Upload frozen baseline server and model
+        uses: actions/upload-artifact@v4
+        with:
+          name: mulmat-pristine-llama-server-${{ github.run_id }}
+          path: artifacts/baseline/
+          if-no-files-found: error
+          retention-days: 2
+
+  hypothesis:
+    needs: prepare-baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - id: H21
+            name: decode-only GEMV dispatch
+          - id: H22
+            name: prefill multi-column kernel
+          - id: H23
+            name: direct Q8_K consumer layout
+          - id: H24
+            name: fused quantize-and-consume tile
+          - id: H25
+            name: Q4_K weight-row packing
+          - id: H26
+            name: integer-domain K accumulation
+          - id: H27
+            name: Q8_K block-sum producer-consumer
+          - id: H28
+            name: direct single-row accumulation
+          - id: H29
+            name: parallel FFN gate/up fusion
+          - id: H30
+            name: shape-aware MUL_MAT partition
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Require an isolated candidate patch
+        env:
+          HYPOTHESIS: ${{ matrix.id }}
+        run: |
+          set -euo pipefail
+          patch="patches/mulmat/$HYPOTHESIS.patch"
+          if [[ ! -s "$patch" ]]; then
+            echo "::error::Missing $patch. No placeholder/no-op candidate is allowed; implement and validate this hypothesis before launching the tournament."
+            exit 2
+          fi
+          git apply --check "$patch"
+      - name: Download frozen baseline and exact model
+        uses: actions/download-artifact@v4
+        with:
+          name: mulmat-pristine-llama-server-${{ github.run_id }}
+          path: frozen/
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git python3
+      - name: Verify model and baseline identity
+        run: |
+          set -euo pipefail
+          echo "$MODEL_SHA256  frozen/$MODEL_FILE" | sha256sum --check
+          test -x frozen/llama-server
+          mkdir -p artifacts
+          lscpu > artifacts/lscpu.txt
+          printf 'hypothesis=%s\nupstream_commit=%s\nmodel_sha256=%s\n' \
+            "${{ matrix.id }}" "$UPSTREAM_COMMIT" "$MODEL_SHA256" > artifacts/pins.txt
+      - name: Build isolated candidate from pinned upstream
+        env:
+          HYPOTHESIS: ${{ matrix.id }}
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-candidate"
+          git -C "$RUNNER_TEMP/llama-candidate" checkout --detach "$UPSTREAM_COMMIT"
+          git -C "$RUNNER_TEMP/llama-candidate" apply "$GITHUB_WORKSPACE/patches/mulmat/$HYPOTHESIS.patch"
+          git -C "$RUNNER_TEMP/llama-candidate" diff --check
+          git -C "$RUNNER_TEMP/llama-candidate" diff > "artifacts/$HYPOTHESIS.patch"
+          cmake -S "$RUNNER_TEMP/llama-candidate" -B "$RUNNER_TEMP/llama-candidate/build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
+          cmake --build "$RUNNER_TEMP/llama-candidate/build" --config Release --target llama-server -j4
+      - name: Run five interleaved full 50-prompt A/B pairs
+        env:
+          HYPOTHESIS: ${{ matrix.id }}
+          REPEATS: ${{ github.event.inputs.repeats || '5' }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/pairs
+          for pair in $(seq 1 "$REPEATS"); do
+            if (( pair % 2 == 1 )); then order="baseline candidate"; else order="candidate baseline"; fi
+            for variant in $order; do
+              if [[ "$variant" == baseline ]]; then server="frozen/llama-server"; else server="$RUNNER_TEMP/llama-candidate/build/bin/llama-server"; fi
+              python3 scripts/run_llm_server_benchmark.py \
+                --model "frozen/$MODEL_FILE" --llama-server "$server" --skip-llama-bench \
+                --holdout benchmarks/text-holdout-50.jsonl --threads 4 --max-items 50 \
+                --warmup-items 3 --max-new-tokens 256 --context-size 2048 \
+                --output "artifacts/pairs/pair-$pair-$variant"
+            done
+          done
+      - name: Enforce exact response parity and successful holdout
+        env:
+          REPEATS: ${{ github.event.inputs.repeats || '5' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, pathlib, sys, os
+          root = pathlib.Path("artifacts/pairs")
+          failed = []
+          for pair in range(1, int(os.environ["REPEATS"]) + 1):
+              a = root / f"pair-{pair}-baseline"
+              b = root / f"pair-{pair}-candidate"
+              for d in (a, b):
+                  summary = json.loads((d / "summary.json").read_text())
+                  if summary.get("successful_prompts") != 50 or summary.get("failed_prompts") != 0:
+                      failed.append(f"{d}: holdout not 50/50")
+              ra = [json.loads(x) for x in (a / "responses.jsonl").read_text().splitlines()]
+              rb = [json.loads(x) for x in (b / "responses.jsonl").read_text().splitlines()]
+              if len(ra) != 50 or len(rb) != 50:
+                  failed.append(f"pair {pair}: response count mismatch")
+                  continue
+              for i, (x, y) in enumerate(zip(ra, rb)):
+                  if x.get("prompt_id") != y.get("prompt_id") or x.get("response_text") != y.get("response_text"):
+                      failed.append(f"pair {pair}, item {i}: exact output mismatch")
+                      break
+          if failed:
+              print("\n".join(failed))
+              sys.exit(1)
+          print("PASS: all five pairs are 50/50 and exact response parity holds.")
+          PY
+      - name: Upload complete candidate evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mulmat-${{ matrix.id }}-evidence-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
