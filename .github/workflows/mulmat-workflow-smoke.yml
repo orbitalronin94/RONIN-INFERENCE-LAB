@@ -5,7 +5,6 @@ on:
     branches:
       - fix/mulmat-workflow-smoke
     paths:
-      - ".github/workflows/benchmark-mulmat-h21-h30-tournament.yml"
       - ".github/workflows/mulmat-workflow-smoke.yml"
       - "scripts/run_llm_server_benchmark.py"
       - "benchmarks/text-holdout-50.jsonl"
@@ -32,9 +31,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}
+      - name: Clone repository with its SHA-256 Git object format
+        env:
+          SOURCE_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --branch "$SOURCE_BRANCH" https://github.com/orbitalronin94/RONIN-INFERENCE-LAB.git "$RUNNER_TEMP/ronin-source"
+          cp -a "$RUNNER_TEMP/ronin-source/." "$GITHUB_WORKSPACE/"
       - name: Install build and test dependencies
         run: |
           set -euo pipefail
