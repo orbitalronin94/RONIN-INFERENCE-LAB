@@ -2,7 +2,7 @@ diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
 index 2dcb345ae7ac9bb1ba68a41dd44c5b6b9d7afdb0..0000000000000000000000000000000000000000 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -1534,28 +1534,38 @@ void ggml_compute_forward_mul_mat(
+@@ -1534,28 +1534,46 @@ void ggml_compute_forward_mul_mat(
 -    int current_chunk = ith;
 -
 -    while (current_chunk < nchunk0 * nchunk1) {
