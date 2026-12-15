@@ -37,9 +37,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}
+      - name: Clone repository with its SHA-256 Git object format
+        env:
+          SOURCE_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --branch "$SOURCE_BRANCH" https://github.com/orbitalronin94/RONIN-INFERENCE-LAB.git "$RUNNER_TEMP/ronin-source"
+          cp -a "$RUNNER_TEMP/ronin-source/." "$GITHUB_WORKSPACE/"
       - name: Record pinned source and runner
         run: |
           set -euo pipefail
@@ -121,9 +125,13 @@ jobs:
           - id: H30
             name: shape-aware MUL_MAT partition
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}
+      - name: Clone repository with its SHA-256 Git object format
+        env:
+          SOURCE_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --branch "$SOURCE_BRANCH" https://github.com/orbitalronin94/RONIN-INFERENCE-LAB.git "$RUNNER_TEMP/ronin-source"
+          cp -a "$RUNNER_TEMP/ronin-source/." "$GITHUB_WORKSPACE/"
       - name: Require an isolated candidate patch
         env:
           HYPOTHESIS: ${{ matrix.id }}
