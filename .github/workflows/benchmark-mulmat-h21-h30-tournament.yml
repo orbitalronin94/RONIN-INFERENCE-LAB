@@ -39,7 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
       - name: Record pinned source and runner
         run: |
           set -euo pipefail
@@ -75,14 +75,14 @@ jobs:
           git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
           test "$(git -C "$RUNNER_TEMP/llama-upstream" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
           cmake -S "$RUNNER_TEMP/llama-upstream" -B "$RUNNER_TEMP/llama-upstream/build" \
-            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_CUDA=OFF \
             -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
           cmake --build "$RUNNER_TEMP/llama-upstream/build" --config Release --target llama-server -j4
           test -x "$RUNNER_TEMP/llama-upstream/build/bin/llama-server"
           mkdir -p artifacts/baseline
-          cp "$RUNNER_TEMP/llama-upstream/build/bin/llama-server" artifacts/baseline/llama-server
+          cp -a "$RUNNER_TEMP/llama-upstream/build" artifacts/baseline/build
           cp models/"$MODEL_FILE" artifacts/baseline/"$MODEL_FILE"
-          chmod +x artifacts/baseline/llama-server
+          chmod +x artifacts/baseline/build/bin/llama-server
       - name: Upload frozen baseline server and model
         uses: actions/upload-artifact@v4
         with:
@@ -148,7 +148,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "$MODEL_SHA256  frozen/$MODEL_FILE" | sha256sum --check
-          test -x frozen/llama-server
+          test -x frozen/build/bin/llama-server
           mkdir -p artifacts
           lscpu > artifacts/lscpu.txt
           printf 'hypothesis=%s\nupstream_commit=%s\nmodel_sha256=%s\n' \
@@ -177,7 +177,7 @@ jobs:
           for pair in $(seq 1 "$REPEATS"); do
             if (( pair % 2 == 1 )); then order="baseline candidate"; else order="candidate baseline"; fi
             for variant in $order; do
-              if [[ "$variant" == baseline ]]; then server="frozen/llama-server"; else server="$RUNNER_TEMP/llama-candidate/build/bin/llama-server"; fi
+              if [[ "$variant" == baseline ]]; then server="frozen/build/bin/llama-server"; else server="$RUNNER_TEMP/llama-candidate/build/bin/llama-server"; fi
               python3 scripts/run_llm_server_benchmark.py \
                 --model "frozen/$MODEL_FILE" --llama-server "$server" --skip-llama-bench \
                 --holdout benchmarks/text-holdout-50.jsonl --threads 4 --max-items 50 \
@@ -207,7 +207,7 @@ jobs:
                   failed.append(f"pair {pair}: response count mismatch")
                   continue
               for i, (x, y) in enumerate(zip(ra, rb)):
-                  if x.get("prompt_id") != y.get("prompt_id") or x.get("response_text") != y.get("response_text"):
+                  if x.get("id") != y.get("id") or x.get("response_text") != y.get("response_text"):
                       failed.append(f"pair {pair}, item {i}: exact output mismatch")
                       break
           if failed:
