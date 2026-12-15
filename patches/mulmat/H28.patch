@@ -1,0 +1,34 @@
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 2dcb345ae7ac9bb1ba68a41dd44c5b6b9d7afdb0..0000000000000000000000000000000000000000 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -1275,14 +1275,24 @@ static void ggml_compute_forward_mul_mat_one_chunk(
+                 //    vec_dot(ne00, &dst_col[ir0], src0_row + ir0*nb01, src1_col);
+                 //}
+ 
+-                for (int64_t ir0 = iir0; ir0 < iir0 + blck_0_split && ir0 < ir0_end_split; ++ir0) {
+-                    vec_dot(ne00, &tmp[(ir0 - iir0) * num_rows_per_vec_dot], (num_rows_per_vec_dot > 1 ? 16 : 0), src0_row + ir0 * nb01, (num_rows_per_vec_dot > 1 ? nb01 * nr0_split : 0), src1_col, (num_rows_per_vec_dot > 1 ? src1_col_stride : 0), num_rows_per_vec_dot);
+-                }
+-
+-                const int64_t n = MIN(iir0 + blck_0_split, ir0_end_split) - iir0;
+-                float * dst0 = dst_col + iir0;
+-                ggml_deinterleave_f32(dst0, dst0 + nr0_split, tmp, n, nb1 / nb0, num_rows_per_vec_dot);
++                if (num_rows_per_vec_dot == 1) {
++                    // A single-row dot already produces the final contiguous output.
++                    // Avoid the temporary store followed by a one-row deinterleave.
++                    for (int64_t ir0 = iir0; ir0 < iir0 + blck_0_split && ir0 < ir0_end_split; ++ir0) {
++                        vec_dot(ne00, dst_col + ir0, 0, src0_row + ir0 * nb01, 0, src1_col, 0, 1);
++                    }
++                } else {
++                    for (int64_t ir0 = iir0; ir0 < iir0 + blck_0_split && ir0 < ir0_end_split; ++ir0) {
++                        vec_dot(ne00, &tmp[(ir0 - iir0) * num_rows_per_vec_dot], 16, src0_row + ir0 * nb01, nb01 * nr0_split, src1_col, src1_col_stride, num_rows_per_vec_dot);
++                    }
++
++                    const int64_t n = MIN(iir0 + blck_0_split, ir0_end_split) - iir0;
++                    float * dst0 = dst_col + iir0;
++                    ggml_deinterleave_f32(dst0, dst0 + nr0_split, tmp, n, nb1 / nb0, num_rows_per_vec_dot);
++                }
+             }
+         }
+     }
+ }
