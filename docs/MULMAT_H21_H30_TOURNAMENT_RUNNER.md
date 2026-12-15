@@ -1,6 +1,6 @@
 # MUL_MAT H21–H30 full-model tournament
 
-This workflow is intentionally fail-closed. It creates ten isolated matrix jobs, runs them serially on one runner class, builds the pristine upstream server once, reuses that frozen binary, pins the same Qwen3.5-4B Q4_K_M GGUF and runs five interleaved A/B repetitions of the complete 50-prompt holdout per hypothesis.
+This workflow is intentionally fail-closed. It creates ten isolated matrix jobs and allows all ten to run in parallel (`max-parallel: 10`). A preparation job builds the pristine upstream server once and uploads that frozen binary plus the pinned Qwen3.5-4B Q4_K_M GGUF. Each hypothesis then runs five interleaved A/B repetitions of the complete 50-prompt holdout on its own runner. Baseline and candidate use identical portable CPU build flags (`GGML_NATIVE=OFF`).
 
 ## Candidate patch contract
 
