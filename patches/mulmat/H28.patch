@@ -2,7 +2,7 @@ diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
 index 2dcb345ae7ac9bb1ba68a41dd44c5b6b9d7afdb0..0000000000000000000000000000000000000000 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -1278,14 +1278,22 @@ static void ggml_compute_forward_mul_mat_one_chunk(
+@@ -1275,14 +1275,22 @@ static void ggml_compute_forward_mul_mat_one_chunk(
                  //    vec_dot(ne00, &dst_col[ir0], src0_row + ir0*nb01, src1_col);
                  //}
  
