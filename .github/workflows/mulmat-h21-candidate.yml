@@ -1,4 +1,4 @@
-name: H21 direct single-row output — paired full-model validation
+name: H21 static decode partition — paired full-model validation
 
 on:
   push:
