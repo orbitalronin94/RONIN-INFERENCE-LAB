@@ -164,7 +164,7 @@ jobs:
           git -C "$RUNNER_TEMP/llama-candidate" diff --check
           git -C "$RUNNER_TEMP/llama-candidate" diff > "artifacts/$HYPOTHESIS.patch"
           cmake -S "$RUNNER_TEMP/llama-candidate" -B "$RUNNER_TEMP/llama-candidate/build" \
-            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_CUDA=OFF \
             -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
           cmake --build "$RUNNER_TEMP/llama-candidate/build" --config Release --target llama-server -j4
       - name: Run five interleaved full 50-prompt A/B pairs
