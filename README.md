@@ -20,6 +20,7 @@ We are not trying to maintain a second general-purpose runtime. The engineering 
 - Model pin: `ggml-org/Qwen3.5-4B-GGUF`, revision `main` (verified file SHA pin), SHA-256 `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e2e0c0953ef8254a89c14`.
 - The pinned upstream branch import is prepared as a manual workflow; it has **not** yet been run. Ronin uses SHA-256 Git object IDs, so the import rewrites upstream's SHA-1 history while preserving its commit graph and source tree.
 - T05 `-fomit-frame-pointer` had one positive paired full-model run (+7.79% decode, +2.65% prefill, −6.23% median wall), but a later three-pair repeat was mixed and did not confirm a repeatable gain (geometric-mean decode −0.28%; wall deltas −1.65%, −0.75%, +5.20%). It is an unconfirmed build-profile hypothesis, not an established win. See [T05 evidence](docs/T05_FRAME_POINTER_OMISSION_2026-12-10.md).
+- H28 direct-output MUL_MAT path: five interleaved full-model pairs, 50 prompts per invocation, zero failed prompts and exact response parity in every pair. Geometric-mean decode was **+0.71%** and prefill **+0.56%**, but total wall time was **0.69% slower**. This is a small decode/prefill signal, not a whole-request speedup. 43/50 prompts hit the 32-token cap, so it is not a long-answer quality claim. [H28 five-pair run](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/49744672030).
 
 ### A real Ronin kernel win — and the honest boundary
 
@@ -43,6 +44,7 @@ The four-row shared-activation microkernel also measured **12.5% lower hot-cache
 | Pinned llama.cpp Qwen3.5-4B full-model baseline | 21.97 prompt tok/s; 9.40 decode tok/s in llama-bench | Historical external baseline only. |
 | Native Qwen3.5 decode tournament, best VNNI/4t | 3.06 tok/s vs llama.cpp 10.14 tok/s (0.302×) | Paired 72-token decode harness; native implementation loses badly and is rejected as the production path. This is not a test of the new upstream-integrated VNNI patch. |
 | T05 `-fomit-frame-pointer`, Qwen3.5-4B Q4_K_M full-model holdout | One run: decode +7.79%, prefill +2.65%, wall −6.23%; three-pair repeat inconclusive | Geometric-mean decode −0.28%; paired wall deltas −1.65%, −0.75%, +5.20%. Not a confirmed win. [Run 48547271814](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48547271814). |
+| H28 direct-output MUL_MAT, Qwen3.5-4B full-model holdout | Decode +0.71%, prefill +0.56% geometric mean; exact response parity in all five pairs | Wall time 0.69% slower; 43/50 prompts hit the 32-token cap. Small decode/prefill gain only, not a whole-request win. [Run 49744672030](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/49744672030). |
 
 ### Rules
 
@@ -99,6 +101,7 @@ No queremos mantener un segundo runtime generalista. El objetivo es que el motor
 - La importación de upstream a una rama propia está preparada como workflow manual; **todavía no se ha ejecutado**. Ronin usa IDs Git SHA-256, por lo que la importación reescribe los IDs del historial SHA-1 de upstream conservando su grafo de commits y el árbol fuente.
 - Primera candidata de perfil de compilación a nivel de modelo completo: `-fomit-frame-pointer` (T05). Una ejecución A/B pareada de 50 prompts midió +7,79% en decode mediano, +2,65% en prefill y −6,23% en tiempo mediano total frente a upstream limpio; paridad exacta, 50/50 prompts completados y cero fallos. Es prometedor, pero provisional hasta repetirlo de forma independiente. Véase [la evidencia T05](docs/T05_FRAME_POINTER_OMISSION_2026-12-10.md).
 - El perfil Release por defecto incorpora ahora `-fomit-frame-pointer`. Es una opción de compilación, no un parche del runtime. Se conserva la comparación contra upstream limpio y se repetirán las mediciones antes de afirmar una mejora general para todas las CPU.
+- H28, ruta MUL_MAT de escritura directa: cinco parejas intercaladas de modelo completo, 50 prompts por ejecución, cero fallos y paridad exacta de respuestas en todas las parejas. La media geométrica mejoró **+0,71% en decode** y **+0,56% en prefill**, pero el tiempo total de pared fue **0,69% más lento**. Es una señal pequeña en decode/prefill, no una mejora del tiempo total de respuesta. 43/50 prompts alcanzaron el límite de 32 tokens; no demuestra calidad en respuestas largas. [Ejecución H28 de cinco parejas](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/49744672030).
 
 ### Una victoria real de kernel Ronin — y su límite honesto
 
@@ -122,6 +125,7 @@ El microkernel de cuatro filas y activación compartida también midió **un 12,
 | Baseline de llama.cpp con Qwen3.5-4B completo | 21,97 tok/s de prompt; 9,40 tok/s de decode en llama-bench | Solo baseline externo histórico. |
 | Torneo de decode nativo Qwen3.5, mejor VNNI/4h | 3,06 tok/s frente a 10,14 tok/s de llama.cpp (0,302×) | Harness pareado de 72 tokens; la implementación nativa pierde claramente y se descarta como ruta de producción. No es una prueba del nuevo VNNI integrado en upstream. |
 | T05 `-fomit-frame-pointer`, holdout Qwen3.5-4B Q4_K_M completo | Una ejecución: decode +7,79%, prefill +2,65%, tiempo −6,23%; repetición de tres parejas no concluyente | Cambio geométrico de decode −0,28%; deltas de tiempo total −1,65%, −0,75%, +5,20%. No es una victoria confirmada. [Run 48547271814](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/48547271814). |
+| H28 MUL_MAT de escritura directa, holdout Qwen3.5-4B completo | Decode +0,71%, prefill +0,56% geométricos; paridad exacta en las cinco parejas | Tiempo total 0,69% más lento; 43/50 prompts alcanzaron el límite de 32 tokens. Mejora pequeña solo en decode/prefill, no en el tiempo total. [Run 49744672030](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/49744672030). |
 
 ### Reglas
 

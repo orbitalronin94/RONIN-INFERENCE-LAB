@@ -1,0 +1,171 @@
+name: H21 static decode partition — paired full-model validation
+
+on:
+  push:
+    branches:
+      - fix/mulmat-workflow-smoke
+    paths:
+      - ".github/workflows/mulmat-h21-candidate.yml"
+      - "patches/mulmat/H21.patch"
+      - "scripts/run_llm_server_benchmark.py"
+      - "benchmarks/text-holdout-50.jsonl"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mulmat-h21-candidate
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+
+jobs:
+  h21-paired-full-model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Clone Ronin repository with SHA-256 Git object format
+        env:
+          SOURCE_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --branch "$SOURCE_BRANCH" https://github.com/orbitalronin94/RONIN-INFERENCE-LAB.git "$RUNNER_TEMP/ronin-source"
+          cp -a "$RUNNER_TEMP/ronin-source/." "$GITHUB_WORKSPACE/"
+
+      - name: Validate holdout and H21 patch
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          rows = [json.loads(x) for x in Path("benchmarks/text-holdout-50.jsonl").read_text().splitlines() if x.strip()]
+          assert len(rows) == 50 and len({x["id"] for x in rows}) == 50
+          patch = Path("patches/mulmat/H21.patch")
+          assert patch.is_file() and patch.stat().st_size > 0
+          print("PASS: 50 unique prompts and non-empty H21 patch")
+          PY
+          # GitHub's ubuntu-24.04 image already includes the build toolchain.
+          # Avoid apt-get update: the hosted image's Microsoft feed has intermittently
+          # returned HTTP 403, aborting the benchmark before compilation.
+          command -v cmake
+          command -v ninja
+          command -v git
+          command -v python3
+          command -v curl
+          cmake --version
+          ninja --version
+          python3 --version
+
+      - name: Clone and pin upstream llama.cpp
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-h21"
+          git -C "$RUNNER_TEMP/llama-h21" checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/llama-h21" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          mkdir -p artifacts
+          git -C "$RUNNER_TEMP/llama-h21" rev-parse HEAD > artifacts/upstream-commit.txt
+          lscpu > artifacts/lscpu.txt
+
+      - name: Check H21 patch applies cleanly before expensive baseline run
+        run: |
+          set -euo pipefail
+          git -C "$RUNNER_TEMP/llama-h21" apply --check "$GITHUB_WORKSPACE/patches/mulmat/H21.patch"
+
+      - name: Build pristine baseline
+        run: |
+          set -euo pipefail
+          cmake -S "$RUNNER_TEMP/llama-h21" -B "$RUNNER_TEMP/llama-h21/build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
+          cmake --build "$RUNNER_TEMP/llama-h21/build" --config Release --target llama-server -j4
+          cp "$RUNNER_TEMP/llama-h21/build/bin/llama-server" artifacts/llama-server-baseline
+          sha256sum artifacts/llama-server-baseline > artifacts/baseline-binary.sha256
+
+      - name: Download and verify pinned Qwen3.5-4B
+        run: |
+          set -euo pipefail
+          mkdir -p models
+          curl --fail --location --retry 5 --retry-delay 3 \
+            "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+            -o "models/$MODEL_FILE"
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+
+      - name: Run baseline full-model holdout
+        run: |
+          set -euo pipefail
+          python3 scripts/run_llm_server_benchmark.py \
+            --model "models/$MODEL_FILE" \
+            --llama-server artifacts/llama-server-baseline \
+            --skip-llama-bench --holdout benchmarks/text-holdout-50.jsonl \
+            --threads 4 --threads-batch 1 --max-items 50 \
+            --warmup-items 3 --max-new-tokens 32 --context-size 2048 \
+            --output artifacts/baseline
+
+      - name: Apply isolated H21 patch and rebuild candidate
+        run: |
+          set -euo pipefail
+          git -C "$RUNNER_TEMP/llama-h21" apply --check "$GITHUB_WORKSPACE/patches/mulmat/H21.patch"
+          git -C "$RUNNER_TEMP/llama-h21" apply "$GITHUB_WORKSPACE/patches/mulmat/H21.patch"
+          git -C "$RUNNER_TEMP/llama-h21" diff --check
+          git -C "$RUNNER_TEMP/llama-h21" diff > artifacts/H21-applied.patch
+          cmake --build "$RUNNER_TEMP/llama-h21/build" --config Release --target llama-server -j4
+          cp "$RUNNER_TEMP/llama-h21/build/bin/llama-server" artifacts/llama-server-H21
+          sha256sum artifacts/llama-server-H21 > artifacts/H21-binary.sha256
+
+      - name: Run H21 candidate full-model holdout
+        run: |
+          set -euo pipefail
+          python3 scripts/run_llm_server_benchmark.py \
+            --model "models/$MODEL_FILE" \
+            --llama-server artifacts/llama-server-H21 \
+            --skip-llama-bench --holdout benchmarks/text-holdout-50.jsonl \
+            --threads 4 --threads-batch 1 --max-items 50 \
+            --warmup-items 3 --max-new-tokens 32 --context-size 2048 \
+            --output artifacts/H21
+
+      - name: Enforce full-model parity and report paired metrics
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path("artifacts")
+          def load(label):
+              d = root / label
+              s = json.loads((d / "summary.json").read_text())
+              rows = [json.loads(x) for x in (d / "responses.jsonl").read_text().splitlines() if x.strip()]
+              assert s.get("successful_prompts") == 50 and s.get("failed_prompts") == 0, (label, s)
+              assert len(rows) == 50 and all(x.get("response_text", "").strip() for x in rows), label
+              return s, rows
+          base, br = load("baseline")
+          cand, cr = load("H21")
+          parity = all(a.get("id") == b.get("id") and a.get("response_text") == b.get("response_text") for a, b in zip(br, cr))
+          report = {
+              "baseline": {k: base.get(k) for k in ("median_ttft_seconds", "median_decode_tokens_per_second", "median_prefill_tokens_per_second", "median_wall_seconds", "peak_child_rss_mb")},
+              "H21": {k: cand.get(k) for k in ("median_ttft_seconds", "median_decode_tokens_per_second", "median_prefill_tokens_per_second", "median_wall_seconds", "peak_child_rss_mb")},
+              "exact_response_parity": parity,
+              "successful_prompts_each": 50,
+              "failed_prompts_each": 0,
+              "note": "Single screening pair, baseline first; not a promotion-quality repeated benchmark."
+          }
+          (root / "H21-paired-report.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps(report, indent=2))
+          assert parity, "H21 changed one or more generated responses"
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h21-paired-full-model-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14

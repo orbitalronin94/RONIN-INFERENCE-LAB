@@ -37,9 +37,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
+      - name: Clone repository with its SHA-256 Git object format
+        env:
+          SOURCE_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --branch "$SOURCE_BRANCH" https://github.com/orbitalronin94/RONIN-INFERENCE-LAB.git "$RUNNER_TEMP/ronin-source"
+          cp -a "$RUNNER_TEMP/ronin-source/." "$GITHUB_WORKSPACE/"
       - name: Record pinned source and runner
         run: |
           set -euo pipefail
@@ -121,9 +125,13 @@ jobs:
           - id: H30
             name: shape-aware MUL_MAT partition
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
+      - name: Clone repository with its SHA-256 Git object format
+        env:
+          SOURCE_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --branch "$SOURCE_BRANCH" https://github.com/orbitalronin94/RONIN-INFERENCE-LAB.git "$RUNNER_TEMP/ronin-source"
+          cp -a "$RUNNER_TEMP/ronin-source/." "$GITHUB_WORKSPACE/"
       - name: Require an isolated candidate patch
         env:
           HYPOTHESIS: ${{ matrix.id }}
@@ -164,7 +172,7 @@ jobs:
           git -C "$RUNNER_TEMP/llama-candidate" diff --check
           git -C "$RUNNER_TEMP/llama-candidate" diff > "artifacts/$HYPOTHESIS.patch"
           cmake -S "$RUNNER_TEMP/llama-candidate" -B "$RUNNER_TEMP/llama-candidate/build" \
-            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_CUDA=OFF \
             -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=ON
           cmake --build "$RUNNER_TEMP/llama-candidate/build" --config Release --target llama-server -j4
       - name: Run five interleaved full 50-prompt A/B pairs
