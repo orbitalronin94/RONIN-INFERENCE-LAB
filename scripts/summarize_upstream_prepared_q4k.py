@@ -117,15 +117,16 @@ prepared_rss = prepared_holdout.get("peak_child_rss_mb")
 rss_delta = (prepared_rss - baseline_rss) if baseline_rss is not None and prepared_rss is not None else None
 
 # Loader log reports the metadata-only sidecar size and preparation time.
-prep_pattern = re.compile(r"prepared (\d+) Q4_K scale/min sidecars, ([0-9.]+) MiB, in ([0-9.]+) ms")
+prep_pattern = re.compile(r"RONIN_Q4K_PREPARED count=(\d+) bytes=(\d+) mib=([0-9.]+) ms=([0-9.]+)")
 prep_records = []
 for path in list((root / "bench").glob("pair*-prepared.json")) + [root / "holdout-prepared" / "llama-bench.raw.txt", root / "holdout-prepared" / "llama-server.log"]:
     if path.exists():
         for match in prep_pattern.finditer(path.read_text(encoding="utf-8", errors="replace")):
             prep_records.append({
                 "tensors": int(match.group(1)),
-                "metadata_mib": float(match.group(2)),
-                "prepare_ms": float(match.group(3)),
+                "metadata_bytes": int(match.group(2)),
+                "metadata_mib": float(match.group(3)),
+                "prepare_ms": float(match.group(4)),
             })
 prep_summary = None
 if prep_records:
