@@ -265,9 +265,10 @@ def patch_model_loader(text):
     if (n_gpu_layers == 0 && ggml_cpu_q4k_prepared_available() &&
         ggml_cpu_has_avx2() && ggml_cpu_has_fma() && ggml_cpu_has_f16c()) {
         std::vector<ggml_tensor *> q4k_sources;
-        LLAMA_LOG_INFO("%s: Q4_K sidecar eligibility n_gpu_layers=%d available=%d avx2=%d fma=%d f16c=%d tensors=%zu\\n",
-            __func__, n_gpu_layers, ggml_cpu_q4k_prepared_available(), ggml_cpu_has_avx2(),
+        fprintf(stderr, "RONIN_Q4K_ELIGIBILITY n_gpu_layers=%d available=%d avx2=%d fma=%d f16c=%d tensors=%zu\\n",
+            n_gpu_layers, ggml_cpu_q4k_prepared_available(), ggml_cpu_has_avx2(),
             ggml_cpu_has_fma(), ggml_cpu_has_f16c(), tensors_by_name.size());
+        fflush(stderr);
         q4k_sources.reserve(tensors_by_name.size());
         size_t q4k_seen = 0, q4k_skip_data = 0, q4k_skip_extra = 0;
         size_t q4k_skip_shape = 0, q4k_skip_layout = 0, q4k_skip_buffer = 0;
@@ -285,9 +286,10 @@ def patch_model_loader(text):
             if (!ggml_backend_buffer_is_host(t->buffer)) { ++q4k_skip_nonhost; continue; }
             q4k_sources.push_back(t);
         }
-        LLAMA_LOG_INFO("%s: Q4_K sidecar audit seen=%zu eligible=%zu skip_data=%zu skip_extra=%zu skip_shape=%zu skip_layout=%zu skip_buffer=%zu skip_nonhost=%zu\\n",
-            __func__, q4k_seen, q4k_sources.size(), q4k_skip_data, q4k_skip_extra, q4k_skip_shape,
+        fprintf(stderr, "RONIN_Q4K_AUDIT seen=%zu eligible=%zu skip_data=%zu skip_extra=%zu skip_shape=%zu skip_layout=%zu skip_buffer=%zu skip_nonhost=%zu\\n",
+            q4k_seen, q4k_sources.size(), q4k_skip_data, q4k_skip_extra, q4k_skip_shape,
             q4k_skip_layout, q4k_skip_buffer, q4k_skip_nonhost);
+        fflush(stderr);
 
         if (!q4k_sources.empty()) {
             const auto prepare_start = std::chrono::steady_clock::now();
@@ -336,8 +338,9 @@ def patch_model_loader(text):
                             prepared_bytes += bytes;
                         }
                     }
-                    LLAMA_LOG_INFO("%s: Q4_K sidecar preparation attempted=%zu prepared=%zu bytes=%zu\\n",
-                        __func__, records.size(), prepared_count, prepared_bytes);
+                    fprintf(stderr, "RONIN_Q4K_PREP_ATTEMPT attempted=%zu prepared=%zu bytes=%zu\\n",
+                        records.size(), prepared_count, prepared_bytes);
+                    fflush(stderr);
                     if (prepared_count > 0) {
                         std::vector<ggml_backend_buffer_ptr> meta_buffers;
                         meta_buffers.emplace_back(std::move(meta_buffer));
