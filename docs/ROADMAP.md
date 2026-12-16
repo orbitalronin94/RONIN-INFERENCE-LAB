@@ -91,7 +91,7 @@ One paired full-model run for `-fomit-frame-pointer` was positive (+7.79% decode
 
 ### Non-negotiable speed-only rule
 
-A code change to the maintained llama.cpp runtime is allowed only when it increases measured speed. Profiling, tests, baseline work, upstream synchronization and documentation may proceed without runtime changes. A candidate that only wins a microbenchmark is not mergeable; full-model paired A/B must show a net speed gain after charging setup, packing, preparation, memory and cold-start. A statistically inconclusive result is not a win. Only individually winning candidates may be combined, and every combination must pass the same full-model gate.
+A code change to the maintained llama.cpp runtime is allowed only when it increases measured speed. Profiling, tests, baseline work, upstream synchronization and documentation may proceed without runtime changes. A candidate that only wins a microbenchmark is not mergeable; full-model paired A/B must show a positive, repeatable net gain after charging setup, packing, preparation, memory and cold-start. There is no arbitrary +5% floor: a stable +0.2% can qualify. Correctness/parity is mandatory, and regressions in prefill, decode, TTFT, wall time or RSS must be reported rather than hidden behind one headline metric. A statistically inconclusive result is not a win. Only individually winning candidates may be combined, and every combination must pass the same full-model gate.
 
 **M0 — Freeze the laboratory (in progress)**
 - Stop automatic push/PR benchmark tournaments and matrix fan-out.
@@ -333,3 +333,16 @@ Ya existe el workflow manual `.github/workflows/benchmark-upstream-fullmodel-bas
 ### Licencias y limpieza upstream
 
 La revisión upstream elegida tiene licencia MIT. Al copiar archivos de upstream se conservan los avisos de copyright y la licencia MIT de los autores de ggml. Se mantienen los avisos del código escrito por Ronin, se registran por separado dependencias de terceros y no se asume que los pesos del modelo heredan la licencia del código. Cada archivo importado o modificado debe poder rastrearse a su revisión fuente.
+
+
+## Evidence update — 2026-12-16
+
+The acceptance policy is now explicitly **smallest repeatable positive full-model win**, not a fixed percentage target. A sub-1% gain is eligible when it survives independent interleaved pairs against the same pristine control, with identical model bytes, prompt set, build flags, CPU/thread settings and workload. Exact generated-token parity is preferred; if a candidate intentionally changes outputs, it requires a separate quality evaluation and cannot be called a parity-preserving speedup. Report every metric and pair, including regressions and RSS.
+
+Current measured status:
+- H28 direct MUL_MAT output path: ten interleaved full-model pairs across two runs, exact response parity. Aggregate decode geometric mean approximately +0.25%, prefill +0.13%, wall approximately 0.13% slower. Keep as a correctness-preserving cleanup/research candidate; do not call it a net speed win.
+- H28 + T05 combined: first three-pair full-model run was effectively neutral (decode +0.20%, prefill −0.81%, TTFT −0.73%, wall +0.12%), exact parity 3/3 pairs and 50/50 successful prompts per arm. The second clean run must complete and its raw artifact be inspected before any conclusion.
+- Prepared full-row Q4_K GEMV: 1.080×, 1.046× and 1.048× versus pinned upstream x86 on three runners, 21 interleaved repetitions, real Qwen3.5 tensor weights and reference parity. This is a one-layer kernel result using synthetic Q8_K activations, not a full-model win. Its benchmark-only prepared representation is not yet integrated into the production projection path.
+- Q4_K tiled-path experiment: timing gains are not accepted as quality-preserving because exact response equality was 27/50 prompts.
+
+Next engineering priority: integrate the compact prepared-scale metadata into the actual model-lifetime projection path without copying the full weight payload; measure initialization cost, sidecar memory, unload lifecycle, non-AVX2 fallback, and complete-model output/performance. The model's existing read-only mmap and tensor registry are the ownership boundary; avoid process-global mutable caches.
