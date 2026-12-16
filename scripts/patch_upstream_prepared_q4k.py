@@ -54,7 +54,7 @@ edit("ggml/src/ggml-cpu/quants.h", patch_quants_header)
 # Prepare only the 16-byte scale/min metadata; do not duplicate Q4 payload bytes.
 def patch_x86_quants(text):
     include_anchor = '#include <stdio.h>  // for GGML_ASSERT\n'
-    include = '#if defined(__x86_64__) || defined(__i386__)\n#include <immintrin.h>\n#endif\n'
+    include = '#if defined(__x86_64__) || defined(__i386__)\n#include <immintrin.h>\n#include <stdatomic.h>\n#endif\n'
     if include not in text:
         if include_anchor not in text:
             raise SystemExit("cannot find x86 quants include anchor")
@@ -111,6 +111,10 @@ void ggml_vec_dot_q4_K_q8_K_prepared_meta(
         const void * GGML_RESTRICT vx,
         const void * GGML_RESTRICT vy,
         const void * GGML_RESTRICT vmeta) {
+    static atomic_flag ronin_q4k_hit_logged = ATOMIC_FLAG_INIT;
+    if (!atomic_flag_test_and_set_explicit(&ronin_q4k_hit_logged, memory_order_relaxed)) {
+        fprintf(stderr, "RONIN_Q4K_PREPARED_DOT_HIT n=%d\\n", n);
+    }
     static const uint8_t shuffle_masks[8][32] = {
         { 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1 },
         { 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3 },
@@ -257,19 +261,29 @@ def patch_model_loader(text):
     if (n_gpu_layers == 0 && ggml_cpu_q4k_prepared_available() &&
         ggml_cpu_has_avx2() && ggml_cpu_has_fma() && ggml_cpu_has_f16c()) {
         std::vector<ggml_tensor *> q4k_sources;
+        LLAMA_LOG_INFO("%s: Q4_K sidecar eligibility n_gpu_layers=%d available=%d avx2=%d fma=%d f16c=%d tensors=%zu\\n",
+            __func__, n_gpu_layers, ggml_cpu_q4k_prepared_available(), ggml_cpu_has_avx2(),
+            ggml_cpu_has_fma(), ggml_cpu_has_f16c(), tensors_by_name.size());
         q4k_sources.reserve(tensors_by_name.size());
+        size_t q4k_seen = 0, q4k_skip_data = 0, q4k_skip_extra = 0;
+        size_t q4k_skip_shape = 0, q4k_skip_layout = 0, q4k_skip_buffer = 0;
+        size_t q4k_skip_nonhost = 0;
         for (const auto & item : tensors_by_name) {
             ggml_tensor * t = item.second;
-            if (t == nullptr || t->type != GGML_TYPE_Q4_K || t->data == nullptr ||
-                t->extra != nullptr || t->ne[0] <= 0 || t->ne[1] <= 0 ||
-                t->ne[2] != 1 || t->ne[3] != 1 ||
-                t->ne[0] % ggml_blck_size(GGML_TYPE_Q4_K) != 0 ||
-                !ggml_is_contiguous(t) || t->buffer == nullptr ||
-                !ggml_backend_buffer_is_host(t->buffer)) {
-                continue;
-            }
+            if (t == nullptr || t->type != GGML_TYPE_Q4_K) continue;
+            ++q4k_seen;
+            if (t->data == nullptr) { ++q4k_skip_data; continue; }
+            if (t->extra != nullptr) { ++q4k_skip_extra; continue; }
+            if (t->ne[0] <= 0 || t->ne[1] <= 0 || t->ne[2] != 1 || t->ne[3] != 1 ||
+                t->ne[0] % ggml_blck_size(GGML_TYPE_Q4_K) != 0) { ++q4k_skip_shape; continue; }
+            if (!ggml_is_contiguous(t)) { ++q4k_skip_layout; continue; }
+            if (t->buffer == nullptr) { ++q4k_skip_buffer; continue; }
+            if (!ggml_backend_buffer_is_host(t->buffer)) { ++q4k_skip_nonhost; continue; }
             q4k_sources.push_back(t);
         }
+        LLAMA_LOG_INFO("%s: Q4_K sidecar audit seen=%zu eligible=%zu skip_data=%zu skip_extra=%zu skip_shape=%zu skip_layout=%zu skip_buffer=%zu skip_nonhost=%zu\\n",
+            __func__, q4k_seen, q4k_sources.size(), q4k_skip_data, q4k_skip_extra, q4k_skip_shape,
+            q4k_skip_layout, q4k_skip_buffer, q4k_skip_nonhost);
 
         if (!q4k_sources.empty()) {
             const auto prepare_start = std::chrono::steady_clock::now();
@@ -318,6 +332,8 @@ def patch_model_loader(text):
                             prepared_bytes += bytes;
                         }
                     }
+                    LLAMA_LOG_INFO("%s: Q4_K sidecar preparation attempted=%zu prepared=%zu bytes=%zu\\n",
+                        __func__, records.size(), prepared_count, prepared_bytes);
                     if (prepared_count > 0) {
                         std::vector<ggml_backend_buffer_ptr> meta_buffers;
                         meta_buffers.emplace_back(std::move(meta_buffer));
