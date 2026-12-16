@@ -159,3 +159,30 @@ La secuencia es deliberada: **kernel → operación → backend → scheduler/gr
 ### Licencias
 
 La revisión fijada de llama.cpp tiene licencia MIT. Al copiar archivos se conservan los avisos de copyright y licencia MIT de ggml; el código original de Ronin conserva sus avisos, y las dependencias y pesos tienen licencias independientes.
+
+
+### 16 December 2026 — latest evidence and merge policy
+
+We now use a **smallest-repeatable-win policy**: a candidate does not need to reach a +5% threshold. Any positive improvement against the pinned `main`/upstream control is eligible for merge when the same workload, hardware, model bytes and build conditions are used, correctness/parity is preserved, and the gain survives independent paired repetitions. Report decode, prefill, TTFT, wall time and peak RSS separately. A gain in one metric must not conceal a regression in another; borderline/noisy results remain provisional until repeated. Keep the patch isolated and retain an easy fallback.
+
+Recent results:
+
+- **H28 direct MUL_MAT output path:** ten interleaved full-model pairs across two runs, exact response parity and 50/50 successful prompts per arm. Aggregate decode geometric-mean gain is about **+0.25%**, prefill about **+0.13%**, while time is about **0.13% slower**. This is a correctness-preserving cleanup, not yet a demonstrated overall speed win.
+- **H28 + T05 combined full-model test:** first three-pair run measured decode **+0.20%**, prefill **−0.81%**, TTFT **−0.73%**, wall **+0.12%**; exact parity 3/3 pairs and 50/50 successful prompts per arm. Effectively neutral. A second clean run is in progress; do not treat it as evidence until it completes and its artifact is checked.
+- **Prepared full-row Q4_K GEMV:** the real-weight single-layer benchmark beat pinned upstream x86 by **1.080×, 1.046× and 1.048×** on three CPU runners over 21 interleaved repetitions, with reference parity. This is a genuine kernel/layer result, not a full-model tokens/s gain. The benchmark's prepared-scale path is not yet the production Qwen3.5 projection path; integration must account for model-lifetime preparation, memory overhead and full-model parity/performance.
+- **Q4_K tiled-path experiment:** encouraging timing deltas were observed, but exact generated-response equality was only 27/50 prompts. It is not a validated quality-preserving speedup and must not be presented as one.
+
+The README and benchmark reports distinguish kernel/layer wins from complete-model wins. A positive full-model result can qualify even below 1%; the acceptance threshold is repeatability plus correctness, not an arbitrary percentage. All comparisons must publish the actual paired deltas and their variance.
+
+### 16 de diciembre de 2026 — evidencia reciente y política de merge
+
+Aplicamos una política de **victoria pequeña pero reproducible**: no exigimos llegar al +5%. Una mejora positiva frente al control fijado de `main`/upstream puede entrar si conserva las mismas condiciones de carga, hardware, bytes del modelo y compilación, mantiene la corrección/paridad y sobrevive a repeticiones A/B independientes. Publicamos por separado decode, prefill, TTFT, tiempo total y RSS máximo. Una mejora en una métrica no puede ocultar una regresión en otra; los resultados marginales o ruidosos siguen siendo provisionales hasta repetirlos. El parche debe permanecer aislado y tener fallback sencillo.
+
+Resultados recientes:
+
+- **H28, ruta directa de salida MUL_MAT:** diez parejas intercaladas de modelo completo en dos ejecuciones, paridad exacta y 50/50 prompts correctos por brazo. Ganancia geométrica agregada de decode de aproximadamente **+0,25%**, prefill **+0,13%**, pero el tiempo total fue aproximadamente **0,13% más lento**. Es una limpieza que conserva resultados, todavía no una mejora global demostrada.
+- **Prueba integral combinada H28 + T05:** la primera ejecución de tres parejas midió decode **+0,20%**, prefill **−0,81%**, TTFT **−0,73%** y tiempo total **+0,12%**; paridad exacta en 3/3 parejas y 50/50 prompts correctos por brazo. Resultado prácticamente neutro. Hay una segunda ejecución limpia en curso; no se contará como evidencia hasta que termine y se inspeccione su artifact.
+- **GEMV Q4_K full-row preparado:** el benchmark de una capa con pesos reales superó al upstream x86 fijado por **1,080×, 1,046× y 1,048×** en tres runners CPU, con 21 repeticiones intercaladas y paridad de referencia. Es un resultado real de kernel/capa, no una mejora de tokens/s del modelo completo. La ruta de escalas preparadas del benchmark aún no es la ruta de proyección de producción de Qwen3.5; su integración debe contabilizar preparación durante la vida del modelo, memoria adicional y paridad/rendimiento integral.
+- **Experimento de ruta tiled Q4_K:** se observaron deltas de tiempo prometedores, pero la igualdad exacta de respuestas generadas fue solo de 27/50 prompts. No es una aceleración validada que preserve calidad y no debe presentarse como tal.
+
+El README y los informes separan las victorias de kernel/capa de las victorias de modelo completo. Un resultado integral positivo puede ser válido aunque sea inferior al 1%; el criterio de aceptación es la reproducibilidad y la corrección, no un porcentaje arbitrario. Todas las comparaciones deben publicar los deltas pareados reales y su variabilidad.

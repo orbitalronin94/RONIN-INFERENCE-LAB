@@ -2,7 +2,7 @@
 
 ## Decision
 
-Promote `-fomit-frame-pointer` as RoninCPU's current Release build-profile setting, with independent repeats still required before describing the result as a stable/general CPU speedup.
+`-fomit-frame-pointer` is retained in the current Release build profile so baseline and candidate builds use a consistent toolchain configuration. It is **not a confirmed performance win**: the first paired run was positive, but the independent three-pair repeat was mixed. Do not attribute a general speedup to T05.
 
 This is a compiler/build configuration change. It does not modify llama.cpp runtime source or alter model math.
 
@@ -43,3 +43,8 @@ Next acceptance check: run at least three additional independent paired baseline
 ## Build-profile application
 
 The Release build commands in `.github/workflows/benchmark-upstream-q4k-vnni.yml` now pass the flag to both pristine upstream and candidate builds. This keeps future A/B comparisons on the same default build profile; a pristine comparison for T05 itself must explicitly build its control without the flag.
+
+
+## Follow-up status — 2026-12-16
+
+The later three-pair repeat remains the deciding evidence: geometric-mean decode change −0.28%, with paired wall deltas −1.65%, −0.75% and +5.20%. The H28 + T05 combined full-model experiment added another check; its first three-pair run was effectively neutral (decode +0.20%, prefill −0.81%, TTFT −0.73%, wall +0.12%) despite exact output parity. A second clean combined run is still in progress and has no artifact available yet. Until that run completes with inspectable raw results, T05 remains an unconfirmed build-profile hypothesis, not a mergeable speed optimization on its own.

@@ -64,7 +64,7 @@ A candidate is accepted only when all of the following are satisfied:
 4. Cold preparation cost, warm latency, extra allocations and peak RSS are included.
 5. The 50-prompt full-model holdout completes on both variants.
 6. Prefill/decode tok/s, TTFT, p50/p95 latency and peak RSS are reported.
-7. At least five interleaved repetitions are measured after warmup; repeat on three runners before making a general CPU claim.
+7. Use at least five interleaved repetitions after warmup for an initial full-model signal; repeat independent runs and report pair-level variance. Repeat on three runners before making a general CPU claim. There is no minimum percentage threshold: any positive, repeatable net gain can qualify, even below 1%, provided correctness/parity holds and all metric regressions and RSS costs are disclosed.
 
 Microkernel speedups are diagnostic, not release criteria. A faster kernel that does not make full-model inference faster is rejected.
 
