@@ -168,16 +168,15 @@ void ggml_vec_dot_q4_K_q8_K_prepared_meta(
             const __m256i scaled_high = _mm256_madd_epi16(dot_high, scale_high);
             block_dot = _mm256_add_epi32(block_dot, _mm256_add_epi32(scaled_low, scaled_high));
         }
-        // Match upstream AVX2 accumulation order: multiply then add (not FMA).
-        scaled_acc = _mm256_add_ps(_mm256_mul_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(block_dot)), scaled_acc);
+        // Match pinned upstream AVX2 Q4_K dot accumulation exactly.
+        scaled_acc = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(block_dot), scaled_acc);
     }
 
-    __m128 sum = _mm_add_ps(_mm256_castps256_ps128(scaled_acc), _mm256_extractf128_ps(scaled_acc, 1));
-    sum = _mm_hadd_ps(sum, sum);
-    sum = _mm_hadd_ps(sum, sum);
+    // Use the same horizontal reduction helper and association as upstream.
+    const float scaled_sum = hsum_float_8(scaled_acc);
     __m128 min_sum = _mm_add_ps(min_acc, _mm_movehl_ps(min_acc, min_acc));
     min_sum = _mm_add_ss(min_sum, _mm_shuffle_ps(min_sum, min_sum, 1));
-    *s = _mm_cvtss_f32(sum) + _mm_cvtss_f32(min_sum);
+    *s = scaled_sum + _mm_cvtss_f32(min_sum);
 }
 #endif
 """
