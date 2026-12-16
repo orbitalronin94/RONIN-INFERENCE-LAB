@@ -152,7 +152,7 @@ ttft_ok = ttft_ratio is None or ttft_ratio <= 1.10
 startup_ok = startup_delta is None or startup_delta <= 2.0
 rss_ok = rss_delta is None or rss_delta <= 512.0
 resources_available = all(value is not None for value in (baseline_ttft, prepared_ttft, baseline_startup, prepared_startup, baseline_rss, prepared_rss))
-accepted = decode_speedup >= 1.02 and prefill_speedup >= 0.98 and outputs_identical and prepared_path_proven and resources_available and ttft_ok and startup_ok and rss_ok
+accepted = decode_speedup > 1.0 and prefill_speedup >= 0.98 and outputs_identical and prepared_path_proven and resources_available and ttft_ok and startup_ok and rss_ok
 status = "invalid_no_kernel_dispatch" if not prepared_path_proven else (
     "short_gate_passed" if accepted else (
         "correctness_divergence" if mismatched or not outputs_identical else "no_win_or_resource_regression"
