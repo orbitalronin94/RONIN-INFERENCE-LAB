@@ -13,11 +13,11 @@ on:
         type: choice
         options: ["3", "5"]
       holdout_items:
-        description: Deterministic output-parity smoke prompts
+        description: Full deterministic output-parity holdout prompts
         required: true
-        default: "10"
+        default: "50"
         type: choice
-        options: ["5", "10", "50"]
+        options: ["10", "50"]
 
 permissions:
   contents: write
