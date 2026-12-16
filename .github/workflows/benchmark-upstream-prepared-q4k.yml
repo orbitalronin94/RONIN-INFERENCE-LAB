@@ -31,7 +31,8 @@ env:
 
 concurrency:
   group: ronin-upstream-prepared-q4k-${{ github.ref }}
-  cancel-in-progress: false
+  # Keep only the newest patch revision; obsolete A/B runs must not block the corrected experiment.
+  cancel-in-progress: true
 
 jobs:
   paired-ab:
