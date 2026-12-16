@@ -241,6 +241,25 @@ bool ggml_cpu_q4k_prepared_available(void) {
     return text.replace(needle, replacement, 1)
 edit("ggml/src/ggml-cpu/ggml-cpu.c", patch_scheduler)
 
+# Experimental A/B: keep Q4_K weights in canonical block layout on AVX2 so
+# the single-row prepared dot can own the decode path. Other types and ISAs
+# retain upstream repacking. This isolates the metadata kernel from the
+# CPU_REPACK tensor_traits path, which owns tensor->extra for 97/98 tensors.
+def patch_repack_q4k(text):
+    anchor = "static const ggml::cpu::tensor_traits * ggml_repack_get_optimal_repack_type(const struct ggml_tensor * cur) {"
+    replacement = anchor + """
+    // Ronin experiment: preserve canonical Q4_K blocks for prepared GEMV.
+    if (cur->type == GGML_TYPE_Q4_K && ggml_cpu_has_avx2()) {
+        return nullptr;
+    }
+"""
+    if "Ronin experiment: preserve canonical Q4_K blocks" in text:
+        raise SystemExit("Q4_K repack bypass already present")
+    if anchor not in text:
+        raise SystemExit("cannot find CPU repack selector")
+    return text.replace(anchor, replacement, 1)
+edit("ggml/src/ggml-cpu/repack.cpp", patch_repack_q4k)
+
 # Allocate a lifetime-managed CPU sidecar in the model's existing context/buffer
 # owner. The sidecar is metadata only (16 bytes/block), not a copy of Q4 payloads.
 def patch_model_loader(text):
