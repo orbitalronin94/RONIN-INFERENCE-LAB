@@ -1,6 +1,9 @@
 name: Upstream Q4_K prepared metadata — paired full-model A/B
 
 on:
+  push:
+    branches:
+      - exp/upstream-prepared-q4k
   workflow_dispatch:
     inputs:
       repeats:
