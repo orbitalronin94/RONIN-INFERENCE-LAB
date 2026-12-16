@@ -168,7 +168,8 @@ void ggml_vec_dot_q4_K_q8_K_prepared_meta(
             const __m256i scaled_high = _mm256_madd_epi16(dot_high, scale_high);
             block_dot = _mm256_add_epi32(block_dot, _mm256_add_epi32(scaled_low, scaled_high));
         }
-        scaled_acc = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(block_dot), scaled_acc);
+        // Match upstream AVX2 accumulation order: multiply then add (not FMA).
+        scaled_acc = _mm256_add_ps(_mm256_mul_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(block_dot)), scaled_acc);
     }
 
     __m128 sum = _mm_add_ps(_mm256_castps256_ps128(scaled_acc), _mm256_extractf128_ps(scaled_acc, 1));
