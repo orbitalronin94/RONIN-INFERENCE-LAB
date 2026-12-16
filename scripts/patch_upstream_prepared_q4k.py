@@ -352,8 +352,9 @@ def patch_model_loader(text):
                         }
                         const double prepare_ms = std::chrono::duration<double, std::milli>(
                             std::chrono::steady_clock::now() - prepare_start).count();
-                        LLAMA_LOG_INFO("%s: prepared %zu Q4_K scale/min sidecars, %.2f MiB, in %.2f ms\n",
-                            __func__, prepared_count, prepared_bytes / (1024.0 * 1024.0), prepare_ms);
+                        fprintf(stderr, "RONIN_Q4K_PREPARED count=%zu bytes=%zu mib=%.2f ms=%.2f\\n",
+                            prepared_count, prepared_bytes, prepared_bytes / (1024.0 * 1024.0), prepare_ms);
+                        fflush(stderr);
                     }
                 } else {
                     LLAMA_LOG_WARN("%s: could not allocate Q4_K metadata buffer; using upstream kernels\n", __func__);
