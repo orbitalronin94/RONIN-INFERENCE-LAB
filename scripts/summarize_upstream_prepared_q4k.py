@@ -119,7 +119,7 @@ rss_delta = (prepared_rss - baseline_rss) if baseline_rss is not None and prepar
 # Loader log reports the metadata-only sidecar size and preparation time.
 prep_pattern = re.compile(r"prepared (\d+) Q4_K scale/min sidecars, ([0-9.]+) MiB, in ([0-9.]+) ms")
 prep_records = []
-for path in list((root / "bench").glob("pair*-prepared.json")) + [root / "holdout-prepared" / "llama-bench.raw.txt", root / "holdout-prepared" / "server.log"]:
+for path in list((root / "bench").glob("pair*-prepared.json")) + [root / "holdout-prepared" / "llama-bench.raw.txt", root / "holdout-prepared" / "llama-server.log"]:
     if path.exists():
         for match in prep_pattern.finditer(path.read_text(encoding="utf-8", errors="replace")):
             prep_records.append({
