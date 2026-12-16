@@ -113,7 +113,7 @@ void ggml_vec_dot_q4_K_q8_K_prepared_meta(
         const void * GGML_RESTRICT vmeta) {
     static atomic_flag ronin_q4k_hit_logged = ATOMIC_FLAG_INIT;
     if (!atomic_flag_test_and_set_explicit(&ronin_q4k_hit_logged, memory_order_relaxed)) {
-        fprintf(stderr, "RONIN_Q4K_PREPARED_DOT_HIT n=%d\\n", n);
+        fprintf(stderr, "RONIN_Q4K_PREPARED_DOT_HIT n=%d\n", n);
     }
     static const uint8_t shuffle_masks[8][32] = {
         { 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1 },
@@ -258,14 +258,14 @@ def patch_model_loader(text):
     insert = r"""    load_tensors_hadamard();
 
 #if defined(__x86_64__) || defined(__i386__)
-    fprintf(stderr, "RONIN_Q4K_LOADER_ENTER n_gpu_layers=%d available=%d avx2=%d fma=%d f16c=%d\\n",
+    fprintf(stderr, "RONIN_Q4K_LOADER_ENTER n_gpu_layers=%d available=%d avx2=%d fma=%d f16c=%d\n",
         n_gpu_layers, ggml_cpu_q4k_prepared_available(), ggml_cpu_has_avx2(),
         ggml_cpu_has_fma(), ggml_cpu_has_f16c());
     fflush(stderr);
     if (n_gpu_layers == 0 && ggml_cpu_q4k_prepared_available() &&
         ggml_cpu_has_avx2() && ggml_cpu_has_fma() && ggml_cpu_has_f16c()) {
         std::vector<ggml_tensor *> q4k_sources;
-        fprintf(stderr, "RONIN_Q4K_ELIGIBILITY n_gpu_layers=%d available=%d avx2=%d fma=%d f16c=%d tensors=%zu\\n",
+        fprintf(stderr, "RONIN_Q4K_ELIGIBILITY n_gpu_layers=%d available=%d avx2=%d fma=%d f16c=%d tensors=%zu\n",
             n_gpu_layers, ggml_cpu_q4k_prepared_available(), ggml_cpu_has_avx2(),
             ggml_cpu_has_fma(), ggml_cpu_has_f16c(), tensors_by_name.size());
         fflush(stderr);
@@ -286,7 +286,7 @@ def patch_model_loader(text):
             if (!ggml_backend_buffer_is_host(t->buffer)) { ++q4k_skip_nonhost; continue; }
             q4k_sources.push_back(t);
         }
-        fprintf(stderr, "RONIN_Q4K_AUDIT seen=%zu eligible=%zu skip_data=%zu skip_extra=%zu skip_shape=%zu skip_layout=%zu skip_buffer=%zu skip_nonhost=%zu\\n",
+        fprintf(stderr, "RONIN_Q4K_AUDIT seen=%zu eligible=%zu skip_data=%zu skip_extra=%zu skip_shape=%zu skip_layout=%zu skip_buffer=%zu skip_nonhost=%zu\n",
             q4k_seen, q4k_sources.size(), q4k_skip_data, q4k_skip_extra, q4k_skip_shape,
             q4k_skip_layout, q4k_skip_buffer, q4k_skip_nonhost);
         fflush(stderr);
@@ -338,7 +338,7 @@ def patch_model_loader(text):
                             prepared_bytes += bytes;
                         }
                     }
-                    fprintf(stderr, "RONIN_Q4K_PREP_ATTEMPT attempted=%zu prepared=%zu bytes=%zu\\n",
+                    fprintf(stderr, "RONIN_Q4K_PREP_ATTEMPT attempted=%zu prepared=%zu bytes=%zu\n",
                         records.size(), prepared_count, prepared_bytes);
                     fflush(stderr);
                     if (prepared_count > 0) {
@@ -352,7 +352,7 @@ def patch_model_loader(text):
                         }
                         const double prepare_ms = std::chrono::duration<double, std::milli>(
                             std::chrono::steady_clock::now() - prepare_start).count();
-                        fprintf(stderr, "RONIN_Q4K_PREPARED count=%zu bytes=%zu mib=%.2f ms=%.2f\\n",
+                        fprintf(stderr, "RONIN_Q4K_PREPARED count=%zu bytes=%zu mib=%.2f ms=%.2f\n",
                             prepared_count, prepared_bytes, prepared_bytes / (1024.0 * 1024.0), prepare_ms);
                         fflush(stderr);
                     }
