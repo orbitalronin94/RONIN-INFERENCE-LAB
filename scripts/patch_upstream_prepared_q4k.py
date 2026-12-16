@@ -258,6 +258,10 @@ def patch_model_loader(text):
     insert = r"""    load_tensors_hadamard();
 
 #if defined(__x86_64__) || defined(__i386__)
+    fprintf(stderr, "RONIN_Q4K_LOADER_ENTER n_gpu_layers=%d available=%d avx2=%d fma=%d f16c=%d\\n",
+        n_gpu_layers, ggml_cpu_q4k_prepared_available(), ggml_cpu_has_avx2(),
+        ggml_cpu_has_fma(), ggml_cpu_has_f16c());
+    fflush(stderr);
     if (n_gpu_layers == 0 && ggml_cpu_q4k_prepared_available() &&
         ggml_cpu_has_avx2() && ggml_cpu_has_fma() && ggml_cpu_has_f16c()) {
         std::vector<ggml_tensor *> q4k_sources;
