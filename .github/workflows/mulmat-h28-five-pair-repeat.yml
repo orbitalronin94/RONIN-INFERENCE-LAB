@@ -84,15 +84,6 @@ jobs:
           cp "$RUNNER_TEMP/llama-h28/build/bin/llama-server" artifacts/llama-server-baseline
           sha256sum artifacts/llama-server-baseline > artifacts/baseline-binary.sha256
 
-      - name: Download and verify pinned Qwen3.5-4B
-        run: |
-          set -euo pipefail
-          mkdir -p models
-          curl --fail --location --retry 5 --retry-delay 3 \
-            "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
-            -o "models/$MODEL_FILE"
-          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
-
       - name: Apply isolated H28 patch and build candidate
         run: |
           set -euo pipefail
