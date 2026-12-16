@@ -35,7 +35,7 @@ concurrency:
 
 jobs:
   paired-ab:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
       - name: Download exact Ronin patch and benchmark harness snapshot
@@ -43,6 +43,7 @@ jobs:
           SOURCE_REF: ${{ github.sha }}
         run: |
           set -euo pipefail
+          mkdir -p artifacts/bench
           mkdir -p "$RUNNER_TEMP/ronin-source"
           curl --fail --location --retry 4 "https://codeload.github.com/$GITHUB_REPOSITORY/tar.gz/$SOURCE_REF" -o "$RUNNER_TEMP/ronin-source.tar.gz"
           tar -xzf "$RUNNER_TEMP/ronin-source.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/ronin-source"
@@ -221,6 +222,7 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
+          mkdir -p artifacts/bench
           if [[ -f artifacts/bench/pair1-baseline.json && -f artifacts/bench/pair3-prepared.json && \
                 -f artifacts/holdout-baseline/responses.jsonl && -f artifacts/holdout-prepared/responses.jsonl ]]; then
             python3 "$RUNNER_TEMP/ronin-source/scripts/summarize_upstream_prepared_q4k.py" artifacts
@@ -232,6 +234,7 @@ jobs:
       - name: Record upstream branch publication status
         if: always()
         run: |
+          mkdir -p artifacts
           echo "Upstream history publication step: ${{ steps.upstream-import.outcome }}" | tee -a artifacts/upstream-import-status.txt
           if [[ -f artifacts/upstream-import-map.txt ]]; then cat artifacts/upstream-import-map.txt; fi
           cat artifacts/upstream-import-status.txt >> "$GITHUB_STEP_SUMMARY"
