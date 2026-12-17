@@ -455,7 +455,7 @@ mod executable_tests {
     #[test]
     fn encode_decode_round_trips_mixed_language_text_and_whitespace() {
         let tokenizer = tiny_tokenizer();
-        let sample = "Hello, mundo! ¿Qué tal? 123\\nTabs\\tand spaces  \\n漢字";
+        let sample = "Hello, mundo! ¿Qué tal? 123\nTabs\tand spaces  \n漢字";
         let ids = tokenizer.encode(sample, false).unwrap();
         assert_eq!(tokenizer.decode(&ids, false).unwrap(), sample);
     }
