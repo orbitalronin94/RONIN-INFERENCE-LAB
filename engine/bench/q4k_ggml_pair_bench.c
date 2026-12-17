@@ -83,7 +83,7 @@ int main(int argc, char **argv) {
     }
     double gm=median(gt,reps),om=median(ot,reps),rm=median(rt,reps);
     printf("benchmark=single_real_q4k_row_gemv_kernel_only\n");
-    printf("ronin_simd_kind=%u\\n",(unsigned)ronin_q4k_simd_kind_ffi());
+    printf("ronin_simd_kind=%u\n",(unsigned)ronin_q4k_simd_kind_ffi());
     printf("reference_generic=compiled_pinned_ggml_vec_dot_q4_K_q8_K_generic\n");
     printf("reference_upstream_dispatch=compiled_pinned_ggml_vec_dot_q4_K_q8_K\n");
     printf("upstream_commit=756aea708a097e27c1aa437c4f1a2059c592ab8a\n");
