@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <fstream>
+#include <filesystem>
+#include <cstdio>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -14,8 +16,8 @@ static bool write_vector(const std::string & path, const float * values, size_t 
 }
 
 int main(int argc, char ** argv) {
-    if (argc != 8) {
-        std::cerr << "usage: llama_qwen35_layer0_oracle MODEL.gguf LAYER0_INPUT.f32 LAYER1_INPUT.f32 LAYER3_INPUT.f32 LAYER4_INPUT.f32 LOGITS.f32 TOKEN_ID.txt\n";
+    if (argc != 9) {
+        std::cerr << "usage: llama_qwen35_layer0_oracle MODEL.gguf LAYER0_INPUT.f32 LAYER1_INPUT.f32 LAYER3_INPUT.f32 LAYER4_INPUT.f32 LOGITS.f32 TOKEN_ID.txt LAYER_INPUT_DIR\n";
         return 64;
     }
 
@@ -68,6 +70,9 @@ int main(int argc, char ** argv) {
     llama_set_embeddings_layer_inp(context, 1, true);
     llama_set_embeddings_layer_inp(context, 3, true);
     llama_set_embeddings_layer_inp(context, 4, true);
+    for (int32_t layer = 0; layer < llama_model_n_layer(model); ++layer) {
+        llama_set_embeddings_layer_inp(context, layer, true);
+    }
     llama_batch batch = llama_batch_get_one(&token, 1);
     const int32_t decode_status = llama_decode(context, batch);
     if (decode_status != 0) {
@@ -91,6 +96,28 @@ int main(int argc, char ** argv) {
         llama_backend_free();
         return 5;
     }
+    std::filesystem::create_directories(argv[8]);
+    for (int32_t layer = 0; layer < llama_model_n_layer(model); ++layer) {
+        const float * layer_input = llama_get_embeddings_layer_inp(context, layer);
+        if (!layer_input) {
+            std::cerr << "missing captured input for layer " << layer << "\\n";
+            llama_free(context);
+            llama_model_free(model);
+            llama_backend_free();
+            return 9;
+        }
+        char filename[64];
+        std::snprintf(filename, sizeof(filename), "layer-%02d-input.f32", layer);
+        const std::string output_path = (std::filesystem::path(argv[8]) / filename).string();
+        if (!write_vector(output_path, layer_input, hidden)) {
+            std::cerr << "failed to write " << output_path << "\\n";
+            llama_free(context);
+            llama_model_free(model);
+            llama_backend_free();
+            return 10;
+        }
+    }
+
     const int32_t vocab_size = llama_vocab_n_tokens(vocab);
     const float * logits = llama_get_logits_ith(context, 0);
     if (!logits || vocab_size <= 0) {
