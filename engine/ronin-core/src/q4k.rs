@@ -71,26 +71,27 @@ fn q4k_gemv_into(
     }
     output.fill(0.0);
 
-    // Use row-level SIMD in the native path; feature detection is once per GEMV.
     #[cfg(target_arch = "x86_64")]
-    if !reference && std::is_x86_feature_detected!("avx2")
-        && std::is_x86_feature_detected!("fma") {
-        let use_vnni = q4k_has_avx512_vnni();
-        let activation_bytes = activations.as_ptr().cast::<u8>();
-        for (row, result) in output.iter_mut().enumerate() {
-            let row_start = row * blocks_per_row * 144;
-            // SAFETY: tensor length was checked against rows*blocks*144 and
-            // activations contains exactly blocks_per_row repr(C) Q8_K blocks.
-            *result = unsafe {
-                if use_vnni {
-                    q4k_row_dot_avx512vnni(tensor.as_ptr().add(row_start), activation_bytes, blocks_per_row)
-                } else {
-                    q4k_row_dot_avx2(tensor.as_ptr().add(row_start), activation_bytes, blocks_per_row)
-                }
-            };
+    if !reference {
+        // Resolve SIMD capability once per GEMV, not once per output row.
+        let simd_kind = q4k_simd_kind();
+        if simd_kind != 0 {
+            let activation_bytes = activations.as_ptr().cast::<u8>();
+            for (row, result) in output.iter_mut().enumerate() {
+                let row_start = row * blocks_per_row * 144;
+                // SAFETY: tensor and activation lengths were validated above.
+                *result = unsafe {
+                    if simd_kind == 2 {
+                        q4k_row_dot_avx512vnni(tensor.as_ptr().add(row_start), activation_bytes, blocks_per_row)
+                    } else {
+                        q4k_row_dot_avx2(tensor.as_ptr().add(row_start), activation_bytes, blocks_per_row)
+                    }
+                };
+            }
+            return Ok(());
         }
-        return Ok(());
     }
+
     for (row, result) in output.iter_mut().enumerate() {
         let row_start = row * blocks_per_row * 144;
         for (block_index, activation) in activations.iter().enumerate() {
@@ -391,6 +392,25 @@ fn q4k_has_avx512_vnni() -> bool {
     }
     std::arch::x86_64::__cpuid_count(7, 0).ecx & (1 << 11) != 0
 }
+#[inline]
+fn q4k_simd_kind() -> u8 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        static KIND: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        *KIND.get_or_init(|| {
+            if !std::is_x86_feature_detected!("avx2") || !std::is_x86_feature_detected!("fma") {
+                0
+            } else if q4k_has_avx512_vnni() {
+                2
+            } else {
+                1
+            }
+        })
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    { 0 }
+}
+
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
@@ -513,14 +533,10 @@ pub unsafe extern "C" fn ronin_q4k_row_dot_q8k_ffi(
     // The previous experiment performed eight feature checks and eight
     // target-feature function calls for every Q4_K block.
     #[cfg(target_arch = "x86_64")]
-    if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") {
-        if q4k_has_avx512_vnni() {
-            return unsafe { q4k_row_dot_avx512vnni(q4_bytes.as_ptr(), q8_bytes.as_ptr(), block_count) };
-        }
-        // Match GGML's row-level accumulation: retain eight independent i32
-        // lanes across blocks, convert/accumulate in f32, and horizontally
-        // reduce once after the complete row instead of once per block.
-        return unsafe { q4k_row_dot_avx2(q4_bytes.as_ptr(), q8_bytes.as_ptr(), block_count) };
+    match q4k_simd_kind() {
+        2 => return unsafe { q4k_row_dot_avx512vnni(q4_bytes.as_ptr(), q8_bytes.as_ptr(), block_count) },
+        1 => return unsafe { q4k_row_dot_avx2(q4_bytes.as_ptr(), q8_bytes.as_ptr(), block_count) },
+        _ => {}
     }
     let mut result = 0.0f32;
     for block in 0..block_count {
