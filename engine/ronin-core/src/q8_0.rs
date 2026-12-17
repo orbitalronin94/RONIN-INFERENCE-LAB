@@ -174,7 +174,7 @@ pub fn q8_0_gemv_f32(
     let mut output = vec![0.0f32; rows];
     for (row, result) in output.iter_mut().enumerate() {
         let row_start = row * blocks_per_row * Q8_0_BLOCK_BYTES;
-        for (block_index, activation) in activations.iter().enumerate() {
+        for block_index in 0..blocks_per_row {
             let start = row_start + block_index * Q8_0_BLOCK_BYTES;
             let weight = &tensor[start..start + Q8_0_BLOCK_BYTES];
             *result += dot_q8_0_bytes(weight, &activations[block_index]);
