@@ -66,3 +66,8 @@ The AVX2 Q4_K block path now processes packed groups with integer SIMD accumulat
 On the pinned real Qwen3.5-4B Q4_K_M token-embedding row (K=2,560; 10 Q4_K blocks), the same-runner alternating kernel harness ran 21 paired repetitions, 2,000 iterations per arm/repetition. Medians: Ronin AVX2 **113.095 ns**, pinned GGML generic **293.555 ns**, pinned GGML optimized dispatch **65.656 ns**. Ronin is **2.596× faster than the generic diagnostic**, but only **0.581× the optimized GGML dispatch speed** (about 1.72× slower). Absolute output error was **8.94069672e-8** and parity passed.
 
 This is a real-weight, kernel-only diagnostic—not a model-layer or full-model throughput result. The generic GGML function is not the production optimized dispatch. Therefore this result does **not** establish a win over llama.cpp and does not pass the full-model acceptance gate. The AVX2 implementation is retained as a validated candidate and fallback experiment while optimization continues. Evidence: [real-model paired audit run 50026638987](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/50026638987) and [Rust CI run 50026639103](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/50026639103).
+
+
+### Qwen3.5 execution contract
+
+The pinned upstream hybrid graph and tensor/state bring-up contract are documented in [`docs/QWEN35_EXECUTION_MAP.md`](docs/QWEN35_EXECUTION_MAP.md). This is a source audit, not an implemented model path. The exact recurrent-layer mask and GGUF tensor inventory must be extracted from the pinned file before graph execution is written.
