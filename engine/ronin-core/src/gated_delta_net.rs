@@ -92,8 +92,9 @@ pub fn gated_delta_net_sequence(
     let vv = tokens.checked_mul(value_heads).and_then(|n| n.checked_mul(dim)).ok_or("V size overflow")?;
     let gg = tokens.checked_mul(value_heads).and_then(|n| n.checked_mul(gate_width)).ok_or("gate size overflow")?;
     let ss = value_heads.checked_mul(dim).and_then(|n| n.checked_mul(dim)).ok_or("state size overflow")?;
+    let bb = tokens.checked_mul(value_heads).ok_or("beta size overflow")?;
     if query.len() != qk || key.len() != qk || value.len() != vv || gate.len() != gg
-        || beta.len() != tokens * value_heads || state.len() != ss {
+        || beta.len() != bb || state.len() != ss {
         return Err("Gated DeltaNet sequence tensor shape mismatch".into());
     }
     let mut output = vec![0.0f32; vv];
@@ -113,6 +114,35 @@ pub fn gated_delta_net_sequence(
         }
     }
     Ok(output)
+}
+
+/// # Safety
+/// All pointers must reference the exact tensor ranges described by `shape`.
+#[no_mangle]
+pub unsafe extern "C" fn ronin_gated_delta_net_sequence_ffi(
+    query: *const f32, key: *const f32, value: *const f32,
+    gate: *const f32, beta: *const f32, state: *mut f32,
+    tokens: usize, key_heads: usize, value_heads: usize, dim: usize,
+    gate_width: usize, output: *mut f32,
+) -> i32 {
+    if query.is_null() || key.is_null() || value.is_null() || gate.is_null()
+        || beta.is_null() || state.is_null() || output.is_null() { return -1; }
+    let Some(qk) = tokens.checked_mul(key_heads).and_then(|n| n.checked_mul(dim)) else { return -1; };
+    let Some(vv) = tokens.checked_mul(value_heads).and_then(|n| n.checked_mul(dim)) else { return -1; };
+    let Some(gg) = tokens.checked_mul(value_heads).and_then(|n| n.checked_mul(gate_width)) else { return -1; };
+    let Some(bb) = tokens.checked_mul(value_heads) else { return -1; };
+    let Some(ss) = value_heads.checked_mul(dim).and_then(|n| n.checked_mul(dim)) else { return -1; };
+    let q = unsafe { std::slice::from_raw_parts(query, qk) };
+    let k = unsafe { std::slice::from_raw_parts(key, qk) };
+    let v = unsafe { std::slice::from_raw_parts(value, vv) };
+    let g = unsafe { std::slice::from_raw_parts(gate, gg) };
+    let b = unsafe { std::slice::from_raw_parts(beta, bb) };
+    let s = unsafe { std::slice::from_raw_parts_mut(state, ss) };
+    let y = unsafe { std::slice::from_raw_parts_mut(output, vv) };
+    let shape = GatedDeltaNetShape { tokens, key_heads, value_heads, dim, gate_width };
+    match gated_delta_net_sequence(q, k, v, g, b, s, shape) {
+        Ok(result) => { y.copy_from_slice(&result); 0 }, Err(_) => -2,
+    }
 }
 
 /// # Safety
