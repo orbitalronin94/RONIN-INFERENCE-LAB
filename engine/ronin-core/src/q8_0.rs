@@ -196,16 +196,7 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
         let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
         let ax = _mm256_sign_epi8(qx, qx);
         let sy = _mm256_sign_epi8(qy, qx);
-        let mut sums = _mm256_setzero_si256();
-        unsafe {
-            core::arch::asm!(
-                "vpdpbusd {acc}, {lhs}, {rhs}",
-                acc = inout(ymm_reg) sums,
-                lhs = in(ymm_reg) ax,
-                rhs = in(ymm_reg) sy,
-                options(pure, nomem, nostack)
-            );
-        }
+        let sums = _mm256_dpbusd_epi32(_mm256_setzero_si256(), ax, sy);
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
         acc0 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc0);
 
@@ -218,16 +209,7 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
         let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
         let ax = _mm256_sign_epi8(qx, qx);
         let sy = _mm256_sign_epi8(qy, qx);
-        let mut sums = _mm256_setzero_si256();
-        unsafe {
-            core::arch::asm!(
-                "vpdpbusd {acc}, {lhs}, {rhs}",
-                acc = inout(ymm_reg) sums,
-                lhs = in(ymm_reg) ax,
-                rhs = in(ymm_reg) sy,
-                options(pure, nomem, nostack)
-            );
-        }
+        let sums = _mm256_dpbusd_epi32(_mm256_setzero_si256(), ax, sy);
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
         acc1 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc1);
 
@@ -240,16 +222,7 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
         let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
         let ax = _mm256_sign_epi8(qx, qx);
         let sy = _mm256_sign_epi8(qy, qx);
-        let mut sums = _mm256_setzero_si256();
-        unsafe {
-            core::arch::asm!(
-                "vpdpbusd {acc}, {lhs}, {rhs}",
-                acc = inout(ymm_reg) sums,
-                lhs = in(ymm_reg) ax,
-                rhs = in(ymm_reg) sy,
-                options(pure, nomem, nostack)
-            );
-        }
+        let sums = _mm256_dpbusd_epi32(_mm256_setzero_si256(), ax, sy);
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
         acc2 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc2);
 
@@ -262,16 +235,7 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
         let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
         let ax = _mm256_sign_epi8(qx, qx);
         let sy = _mm256_sign_epi8(qy, qx);
-        let mut sums = _mm256_setzero_si256();
-        unsafe {
-            core::arch::asm!(
-                "vpdpbusd {acc}, {lhs}, {rhs}",
-                acc = inout(ymm_reg) sums,
-                lhs = in(ymm_reg) ax,
-                rhs = in(ymm_reg) sy,
-                options(pure, nomem, nostack)
-            );
-        }
+        let sums = _mm256_dpbusd_epi32(_mm256_setzero_si256(), ax, sy);
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
         acc3 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc3);
         base += 4;
@@ -287,16 +251,7 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
         let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
         let ax = _mm256_sign_epi8(qx, qx);
         let sy = _mm256_sign_epi8(qy, qx);
-        let mut sums = _mm256_setzero_si256();
-        unsafe {
-            core::arch::asm!(
-                "vpdpbusd {acc}, {lhs}, {rhs}",
-                acc = inout(ymm_reg) sums,
-                lhs = in(ymm_reg) ax,
-                rhs = in(ymm_reg) sy,
-                options(pure, nomem, nostack)
-            );
-        }
+        let sums = _mm256_dpbusd_epi32(_mm256_setzero_si256(), ax, sy);
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
         acc0 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc0);
         base += 1;
@@ -330,16 +285,7 @@ unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32
         let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
         let ax = _mm256_sign_epi8(qx, qx);
         let sy = _mm256_sign_epi8(qy, qx);
-        let mut sums = _mm256_setzero_si256();
-        unsafe {
-            core::arch::asm!(
-                "vpdpbusd {acc}, {lhs}, {rhs}",
-                acc = inout(ymm_reg) sums,
-                lhs = in(ymm_reg) ax,
-                rhs = in(ymm_reg) sy,
-                options(pure, nomem, nostack)
-            );
-        }
+        let sums = _mm256_dpbusd_epi32(_mm256_setzero_si256(), ax, sy);
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
         acc0 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc0);
 
@@ -352,16 +298,7 @@ unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32
         let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
         let ax = _mm256_sign_epi8(qx, qx);
         let sy = _mm256_sign_epi8(qy, qx);
-        let mut sums = _mm256_setzero_si256();
-        unsafe {
-            core::arch::asm!(
-                "vpdpbusd {acc}, {lhs}, {rhs}",
-                acc = inout(ymm_reg) sums,
-                lhs = in(ymm_reg) ax,
-                rhs = in(ymm_reg) sy,
-                options(pure, nomem, nostack)
-            );
-        }
+        let sums = _mm256_dpbusd_epi32(_mm256_setzero_si256(), ax, sy);
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
         acc1 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc1);
 
@@ -374,16 +311,7 @@ unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32
         let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
         let ax = _mm256_sign_epi8(qx, qx);
         let sy = _mm256_sign_epi8(qy, qx);
-        let mut sums = _mm256_setzero_si256();
-        unsafe {
-            core::arch::asm!(
-                "vpdpbusd {acc}, {lhs}, {rhs}",
-                acc = inout(ymm_reg) sums,
-                lhs = in(ymm_reg) ax,
-                rhs = in(ymm_reg) sy,
-                options(pure, nomem, nostack)
-            );
-        }
+        let sums = _mm256_dpbusd_epi32(_mm256_setzero_si256(), ax, sy);
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
         acc2 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc2);
 
@@ -396,16 +324,7 @@ unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32
         let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
         let ax = _mm256_sign_epi8(qx, qx);
         let sy = _mm256_sign_epi8(qy, qx);
-        let mut sums = _mm256_setzero_si256();
-        unsafe {
-            core::arch::asm!(
-                "vpdpbusd {acc}, {lhs}, {rhs}",
-                acc = inout(ymm_reg) sums,
-                lhs = in(ymm_reg) ax,
-                rhs = in(ymm_reg) sy,
-                options(pure, nomem, nostack)
-            );
-        }
+        let sums = _mm256_dpbusd_epi32(_mm256_setzero_si256(), ax, sy);
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
         acc3 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc3);
         base += 4;
@@ -421,16 +340,7 @@ unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32
         let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
         let ax = _mm256_sign_epi8(qx, qx);
         let sy = _mm256_sign_epi8(qy, qx);
-        let mut sums = _mm256_setzero_si256();
-        unsafe {
-            core::arch::asm!(
-                "vpdpbusd {acc}, {lhs}, {rhs}",
-                acc = inout(ymm_reg) sums,
-                lhs = in(ymm_reg) ax,
-                rhs = in(ymm_reg) sy,
-                options(pure, nomem, nostack)
-            );
-        }
+        let sums = _mm256_dpbusd_epi32(_mm256_setzero_si256(), ax, sy);
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
         acc0 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc0);
         base += 1;
