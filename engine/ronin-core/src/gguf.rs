@@ -341,13 +341,44 @@ mod tests {
     }
 
     #[test]
-    fn rejects_bad_magic_version_truncation_and_overlap() {
+    fn rejects_bad_magic_version_and_truncation() {
         let mut bad = fixture(); bad[0] = b'X';
         assert!(parse(&bad, ReadOptions::default()).unwrap_err().0.contains("magic"));
         let mut bad = fixture(); bad[4] = 4;
         assert!(parse(&bad, ReadOptions::default()).unwrap_err().0.contains("version"));
         let mut bad = fixture(); bad.pop();
         assert!(parse(&bad, ReadOptions::default()).is_err());
+    }
+
+
+    #[test]
+    fn rejects_duplicate_tensor_names_and_overlapping_payloads() {
+        fn two_tensor_fixture(second_name: &str) -> Vec<u8> {
+            let mut b = b"GGUF".to_vec();
+            put_u32(&mut b, 3);
+            put_u64(&mut b, 2);
+            put_u64(&mut b, 0);
+            for name in ["first.weight", second_name] {
+                put_string(&mut b, name);
+                put_u32(&mut b, 1);
+                put_u64(&mut b, 256);
+                put_u32(&mut b, 12);
+                put_u64(&mut b, 0);
+            }
+            while !b.len().is_multiple_of(32) {
+                b.push(0);
+            }
+            b.resize(b.len() + 144, 0);
+            b
+        }
+
+        let duplicate = two_tensor_fixture("first.weight");
+        assert!(parse(&duplicate, ReadOptions::default())
+            .unwrap_err().0.contains("duplicate GGUF tensor name"));
+
+        let overlapping = two_tensor_fixture("second.weight");
+        assert!(parse(&overlapping, ReadOptions::default())
+            .unwrap_err().0.contains("overlapping GGUF tensor payloads"));
     }
 
     #[test]
@@ -367,7 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_duplicate_names_and_unknown_tensor_types() {
+    fn rejects_unknown_tensor_types() {
         assert!(tensor_storage_bytes(&[256], 999).is_err());
         let mut bad = fixture();
         // Tensor name starts after the 24-byte header and metadata key/value.
