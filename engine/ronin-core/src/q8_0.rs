@@ -76,27 +76,47 @@ pub fn dot_q8_0(x: &BlockQ8_0, y: &BlockQ8_0) -> f32 {
 }
 
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,fma")]
 unsafe fn dot_q8_0_avx2(x: &BlockQ8_0, y: &BlockQ8_0) -> f32 {
     use std::arch::x86_64::*;
-    let ones = _mm256_set1_epi16(1);
-    let mut acc = _mm256_setzero_si256();
-    for half in 0..2 {
-        let offset = half * 16;
-        let xv = unsafe { _mm_loadu_si128(x.qs.as_ptr().add(offset).cast()) };
-        let yv = unsafe { _mm_loadu_si128(y.qs.as_ptr().add(offset).cast()) };
-        let x16 = _mm256_cvtepi8_epi16(xv);
-        let y16 = _mm256_cvtepi8_epi16(yv);
-        let products = _mm256_mullo_epi16(x16, y16);
-        acc = _mm256_add_epi32(acc, _mm256_madd_epi16(products, ones));
-    }
-    let low = _mm256_castsi256_si128(acc);
-    let high = _mm256_extracti128_si256(acc, 1);
-    let pair = _mm_add_epi32(low, high);
-    let sum = _mm_hadd_epi32(pair, pair);
-    let sum = _mm_hadd_epi32(sum, sum);
-    let integer_dot = _mm_cvtsi128_si32(sum);
-    fp16_to_f32(x.d) * fp16_to_f32(y.d) * integer_dot as f32
+    let qx = unsafe { _mm256_loadu_si256(x.qs.as_ptr().cast()) };
+    let qy = unsafe { _mm256_loadu_si256(y.qs.as_ptr().cast()) };
+    // Match GGML's AVX2 signed-byte dot: abs(x), sign(y) by x, pairwise
+    // unsigned×signed multiply-add, then pairwise i16→i32 accumulation.
+    let ax = _mm256_sign_epi8(qx, qx);
+    let sy = _mm256_sign_epi8(qy, qx);
+    let products = _mm256_maddubs_epi16(ax, sy);
+    let sums = _mm256_madd_epi16(_mm256_set1_epi16(1), products);
+    let scale = fp16_to_f32(x.d) * fp16_to_f32(y.d);
+    let scaled = _mm256_mul_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums));
+    let low = _mm256_castps256_ps128(scaled);
+    let high = _mm256_extractf128_ps(scaled, 1);
+    let pair = _mm_add_ps(low, high);
+    let quad = _mm_add_ps(pair, _mm_movehl_ps(pair, pair));
+    let total = _mm_add_ss(quad, _mm_movehdup_ps(quad));
+    _mm_cvtss_f32(total)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn dot_q8_0_bytes_avx2(x: *const u8, y: *const u8) -> f32 {
+    use std::arch::x86_64::*;
+    let xd = u16::from_le_bytes(unsafe { [*x, *x.add(1)] });
+    let yd = u16::from_le_bytes(unsafe { [*y, *y.add(1)] });
+    let qx = unsafe { _mm256_loadu_si256(x.add(2).cast()) };
+    let qy = unsafe { _mm256_loadu_si256(y.add(2).cast()) };
+    let ax = _mm256_sign_epi8(qx, qx);
+    let sy = _mm256_sign_epi8(qy, qx);
+    let products = _mm256_maddubs_epi16(ax, sy);
+    let sums = _mm256_madd_epi16(_mm256_set1_epi16(1), products);
+    let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+    let scaled = _mm256_mul_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums));
+    let low = _mm256_castps256_ps128(scaled);
+    let high = _mm256_extractf128_ps(scaled, 1);
+    let pair = _mm_add_ps(low, high);
+    let quad = _mm_add_ps(pair, _mm_movehl_ps(pair, pair));
+    let total = _mm_add_ss(quad, _mm_movehdup_ps(quad));
+    _mm_cvtss_f32(total)
 }
 
 /// Dispatch once per block to AVX2 when the host supports it; scalar remains
@@ -150,8 +170,12 @@ pub fn q8_0_gemv_f32(
         let row_start = row * blocks_per_row * Q8_0_BLOCK_BYTES;
         for (block_index, activation) in activations.iter().enumerate() {
             let start = row_start + block_index * Q8_0_BLOCK_BYTES;
-            let weight = BlockQ8_0::from_bytes(&tensor[start..start + Q8_0_BLOCK_BYTES])?;
-            *result += dot_q8_0_dispatch(&weight, activation);
+            let weight = &tensor[start..start + Q8_0_BLOCK_BYTES];
+            *result += dot_q8_0_bytes(weight, &{
+                let mut bytes = [0u8; Q8_0_BLOCK_BYTES];
+                activations[block_index].write_bytes(&mut bytes)?;
+                bytes
+            });
         }
     }
     Ok(output)
@@ -186,6 +210,20 @@ fn f32_to_fp16(value: f32) -> u16 {
     sign | ((exponent as u16) << 10) | ((rounded >> 13) as u16)
 }
 
+fn dot_q8_0_bytes(x: &[u8], y: &[u8]) -> f32 {
+    if x.len() != Q8_0_BLOCK_BYTES || y.len() != Q8_0_BLOCK_BYTES {
+        return f32::NAN;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: both slices have been checked to contain one full block.
+        return unsafe { dot_q8_0_bytes_avx2(x.as_ptr(), y.as_ptr()) };
+    }
+    let Ok(x) = BlockQ8_0::from_bytes(x) else { return f32::NAN; };
+    let Ok(y) = BlockQ8_0::from_bytes(y) else { return f32::NAN; };
+    dot_q8_0(&x, &y)
+}
+
 /// C ABI for differential testing against the pinned compiled GGML Q8_0 path.
 ///
 /// # Safety
@@ -215,17 +253,16 @@ pub unsafe extern "C" fn ronin_q8_0_dot_ffi(x: *const u8, y: *const u8) -> f32 {
     if x.is_null() || y.is_null() {
         return f32::NAN;
     }
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: the C ABI contract requires two complete 34-byte blocks.
+        return unsafe { dot_q8_0_bytes_avx2(x, y) };
+    }
     let x_bytes = unsafe { std::slice::from_raw_parts(x, Q8_0_BLOCK_BYTES) };
     let y_bytes = unsafe { std::slice::from_raw_parts(y, Q8_0_BLOCK_BYTES) };
-    let x = match BlockQ8_0::from_bytes(x_bytes) {
-        Ok(block) => block,
-        Err(_) => return f32::NAN,
-    };
-    let y = match BlockQ8_0::from_bytes(y_bytes) {
-        Ok(block) => block,
-        Err(_) => return f32::NAN,
-    };
-    dot_q8_0_dispatch(&x, &y)
+    let x = match BlockQ8_0::from_bytes(x_bytes) { Ok(block) => block, Err(_) => return f32::NAN };
+    let y = match BlockQ8_0::from_bytes(y_bytes) { Ok(block) => block, Err(_) => return f32::NAN };
+    dot_q8_0(&x, &y)
 }
 
 #[cfg(test)]
