@@ -27,6 +27,9 @@ fn run(model_path: &str, input_path: &str, expected_path: &str) -> Result<(), St
     let mut state = Qwen35SequenceState::new(&config, 8)?;
     let actual = forward_recurrent_layer_token(&store, &mut state, &config, 0, &input)?;
 
+    if actual.iter().chain(&expected).any(|value| !value.is_finite()) {
+        return Err("recurrent layer differential contains non-finite values".into());
+    }
     let mut max_abs = 0.0f32;
     let mut sum_squared = 0.0f64;
     let mut max_relative = 0.0f32;
