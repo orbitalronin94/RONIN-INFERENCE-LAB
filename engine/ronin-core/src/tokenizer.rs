@@ -285,6 +285,32 @@ impl Qwen35Tokenizer {
     pub fn vocab_size(&self) -> usize { self.metadata.vocab_size() }
     pub fn eos_token_id(&self) -> u32 { self.metadata.eos_token_id }
 
+    /// Decode byte-level BPE ids. Special-token pieces are preserved unless
+    /// skip_special_tokens is true, matching the usual tokenizer API contract.
+    pub fn decode(&self, ids: &[u32], skip_special_tokens: bool) -> Result<String, String> {
+        let mut bytes = Vec::new();
+        let mut special_text = String::new();
+        for &id in ids {
+            let index = usize::try_from(id).map_err(|_| format!("token id {id} cannot fit usize"))?;
+            let token = self.metadata.tokens.get(index)
+                .ok_or_else(|| format!("token id {id} is outside vocabulary size {}", self.vocab_size()))?;
+            if matches!(self.metadata.token_types[index], 2..=4) {
+                if !skip_special_tokens {
+                    flush_utf8(&mut bytes, &mut special_text)?;
+                    special_text.push_str(token);
+                }
+                continue;
+            }
+            for character in token.chars() {
+                let byte = unicode_to_byte(character)
+                    .ok_or_else(|| format!("token {id} contains a character outside the GPT-2 byte alphabet: {character:?}"))?;
+                bytes.push(byte);
+            }
+        }
+        flush_utf8(&mut bytes, &mut special_text)?;
+        Ok(special_text)
+    }
+
     pub fn encode(&self, text: &str, add_special_tokens: bool) -> Result<Vec<u32>, String> {
         let mut output = Vec::new();
         let mut cursor = 0;
@@ -347,6 +373,22 @@ impl Qwen35Tokenizer {
     }
 }
 
+fn flush_utf8(bytes: &mut Vec<u8>, output: &mut String) -> Result<(), String> {
+    if !bytes.is_empty() {
+        let decoded = String::from_utf8(std::mem::take(bytes))
+            .map_err(|error| format!("decoded token sequence is not valid UTF-8: {error}"))?;
+        output.push_str(&decoded);
+    }
+    Ok(())
+}
+
+fn unicode_to_byte(character: char) -> Option<u8> {
+    (0u16..=255).find_map(|candidate| {
+        let byte = candidate as u8;
+        (byte_to_unicode(byte) == character).then_some(byte)
+    })
+}
+
 /// GPT-2's reversible bytes-to-Unicode alphabet.
 fn byte_to_unicode(byte: u8) -> char {
     let direct = |b: u8| (b'!'..=b'~').contains(&b)
@@ -399,6 +441,21 @@ mod executable_tests {
         assert_eq!(tokenizer.encode("ab", false).unwrap(), vec![256]);
         assert_eq!(tokenizer.encode("a", false).unwrap(), vec![b'a' as u32]);
         assert_eq!(tokenizer.encode("é", false).unwrap(), vec![195, 169]);
+    }
+
+    #[test]
+    fn decodes_merged_utf8_and_special_tokens() {
+        let tokenizer = tiny_tokenizer();
+        assert_eq!(tokenizer.decode(&[256], false).unwrap(), "ab");
+        assert_eq!(tokenizer.decode(&[195, 169], false).unwrap(), "é");
+        assert_eq!(tokenizer.decode(&[257], false).unwrap(), "<|im_end|>");
+        assert_eq!(tokenizer.decode(&[257], true).unwrap(), "");
+    }
+
+    #[test]
+    fn rejects_decode_ids_outside_vocabulary() {
+        let tokenizer = tiny_tokenizer();
+        assert!(tokenizer.decode(&[999], false).unwrap_err().contains("outside vocabulary"));
     }
 
     #[test]
