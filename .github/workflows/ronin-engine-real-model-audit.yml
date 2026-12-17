@@ -185,6 +185,24 @@ jobs:
           artifacts/q4k_ggml_pair_bench artifacts/q4k-row0.bin artifacts/q4k-input.f32 2560 | tee artifacts/q4k-ggml-paired-bench.txt
           grep -q '^parity=PASS$' artifacts/q4k-ggml-paired-bench.txt
 
+      - name: Paired full Q4_K matrix-vector projection against GGML
+        run: |
+          set -euo pipefail
+          K=$(grep '^gemv_input_features=' artifacts/q4k-differential.txt | cut -d= -f2)
+          ROWS=$(grep '^gemv_output_features=' artifacts/q4k-differential.txt | cut -d= -f2)
+          cc -O3 -march=native -Wl,--gc-sections \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/src" \
+            engine/bench/q4k_full_gemv_ggml_pair.c \
+            -L "$RUNNER_TEMP/llama-upstream/build/bin" \
+            -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" \
+            -lggml-cpu -lggml-base \
+            engine/ronin-core/target/release/libronin_core.a \
+            -lm -ldl -pthread -lrt -lutil -lstdc++ \
+            -o artifacts/q4k_full_gemv_ggml_pair
+          artifacts/q4k_full_gemv_ggml_pair artifacts/q4k-matrix.bin artifacts/q4k-input.f32 "$K" "$ROWS" | tee artifacts/q4k-full-gemv-paired-bench.txt
+          grep -Fxq 'parity=PASS' artifacts/q4k-full-gemv-paired-bench.txt
+
       - name: Differential-test Q8_0 quantizer and dot against pinned GGML
         run: |
           set -euo pipefail
