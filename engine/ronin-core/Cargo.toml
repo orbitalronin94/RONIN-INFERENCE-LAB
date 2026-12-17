@@ -6,6 +6,7 @@ license = "MIT"
 description = "Native CPU inference runtime core for Ronin"
 
 [lib]
+crate-type = ["rlib", "staticlib"]
 path = "src/lib.rs"
 
 [dependencies]
