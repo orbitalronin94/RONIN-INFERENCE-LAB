@@ -278,8 +278,8 @@ pub unsafe extern "C" fn ronin_q4k_row_dot_q8k_ffi(
                 (w[4 + group] & 0x3f, w[8 + group] & 0x3f)
             } else {
                 let hi = group - 4;
-                ((w[8 + hi] & 0x0f) | ((w[4 + hi] >> 6) << 4),
-                 (w[4 + hi] >> 4) | ((w[8 + hi] >> 6) << 4))
+                ((w[12 + hi] & 0x0f) | ((w[4 + hi] >> 6) << 4),
+                 (w[12 + hi] >> 4) | ((w[8 + hi] >> 6) << 4))
             };
             let packed_start = 16 + (group / 2) * 32;
             let activation_start = 4 + group * 32;
