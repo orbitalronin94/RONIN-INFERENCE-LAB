@@ -392,7 +392,6 @@ fn q4k_has_avx512_vnni() -> bool {
     }
     std::arch::x86_64::__cpuid_count(7, 0).ecx & (1 << 11) != 0
 }
-#[inline]
 #[no_mangle]
 pub extern "C" fn ronin_q4k_simd_kind_ffi() -> u8 {
     q4k_simd_kind()
