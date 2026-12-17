@@ -1,0 +1,29 @@
+name: Ronin native engine — Rust core
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-core:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download exact source snapshot
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_REF: ${{ github.sha }}
+        run: |
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - name: Check formatting
+        run: cargo fmt --manifest-path engine/ronin-core/Cargo.toml -- --check
+      - name: Run Rust core tests
+        run: cargo test --manifest-path engine/ronin-core/Cargo.toml --locked
+      - name: Run Clippy
+        run: cargo clippy --manifest-path engine/ronin-core/Cargo.toml --all-targets -- -D warnings
