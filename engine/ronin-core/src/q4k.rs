@@ -384,16 +384,7 @@ pub extern "C" fn ronin_q4k_simd_kind_ffi() -> u8 {
 fn q4k_simd_kind() -> u8 {
     #[cfg(target_arch = "x86_64")]
     {
-        static KIND: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-        *KIND.get_or_init(|| {
-            if !std::is_x86_feature_detected!("avx2") || !std::is_x86_feature_detected!("fma") {
-                0
-            } else if q4k_has_avx512_vnni() {
-                2
-            } else {
-                1
-            }
-        })
+        if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") { 1 } else { 0 }
     }
     #[cfg(not(target_arch = "x86_64"))]
     { 0 }
