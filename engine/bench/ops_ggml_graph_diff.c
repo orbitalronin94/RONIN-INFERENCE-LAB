@@ -36,7 +36,7 @@ int main(void) {
     ggml_build_forward_expand(graph,norm); // norm is an independent branch; explicitly schedule it for evaluation.
     ggml_build_forward_expand(graph,resid);
     enum ggml_status st=ggml_graph_compute_with_ctx(ctx,graph,4);
-    if(st!=GGML_STATUS_SUCCESS){fprintf(stderr,"GGML graph status=%d\\n",(int)st);ggml_free(ctx);return 3;}
+    if(st!=GGML_STATUS_SUCCESS){fprintf(stderr,"GGML graph status=%d\n",(int)st);ggml_free(ctx);return 3;}
     float rn[2560],rs[2560],rg[2560],rr[2560];
     if(ronin_rms_norm_ffi(xd,wd,rn,n,1.0e-6f)||ronin_silu_ffi(gd,rs,n)||
        ronin_swiglu_ffi(gd,ud,rg,n)||ronin_residual_add_ffi(ggml_get_data_f32(swiglu),rd,rr,n)){
@@ -46,8 +46,8 @@ int main(void) {
     float es=max_error(rs,ggml_get_data_f32(silu),n);
     float eg=max_error(rg,ggml_get_data_f32(swiglu),n);
     float er=max_error(rr,ggml_get_data_f32(resid),n);
-    printf("benchmark=transformer_scalar_ops_compiled_ggml_graph_diff\\n");
-    printf("hidden_size=%d\\nrms_norm_max_abs_error=%.9g\\nsilu_max_abs_error=%.9g\\nswiglu_max_abs_error=%.9g\\nresidual_max_abs_error=%.9g\\n",n,en,es,eg,er);
+    printf("benchmark=transformer_scalar_ops_compiled_ggml_graph_diff\n");
+    printf("hidden_size=%d\nrms_norm_max_abs_error=%.9g\nsilu_max_abs_error=%.9g\nswiglu_max_abs_error=%.9g\nresidual_max_abs_error=%.9g\n",n,en,es,eg,er);
     int fail=en>2.0e-5f||es>2.0e-5f||eg>2.0e-5f||er>2.0e-5f;
     puts(fail?"parity=FAIL":"parity=PASS"); ggml_free(ctx); return fail?1:0;
 }
