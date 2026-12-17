@@ -22,10 +22,8 @@ static uint32_t next_u32(void) {
 int main(void) {
     ggml_cpu_init();
     const int samples = 4096;
-    int quantize_mismatches = 0;
-    int dot_mismatches = 0;
-    int scale_mismatches = 0;
-    int value_mismatches = 0;
+    int quantize_mismatches = 0, dot_mismatches = 0;
+    int scale_mismatches = 0, value_mismatches = 0;
     float max_abs_error = 0.0f;
 
     for (int sample = 0; sample < samples; ++sample) {
@@ -34,60 +32,36 @@ int main(void) {
             x[i] = ((int32_t)next_u32() / 2147483648.0f) * 4.0f;
             y[i] = ((int32_t)next_u32() / 2147483648.0f) * 2.0f;
         }
+        block_q8_0 gx, gy;
+        uint8_t rx[34], ry[34];
+        quantize_row_q8_0_generic(x, &gx, 32);
+        quantize_row_q8_0_generic(y, &gy, 32);
+        if (ronin_q8_0_quantize_ffi(x, rx) || ronin_q8_0_quantize_ffi(y, ry)) return 2;
 
-        block_q8_0 ggml_x, ggml_y;
-        uint8_t ronin_x[34], ronin_y[34];
-        quantize_row_q8_0_generic(x, &ggml_x, 32);
-        quantize_row_q8_0_generic(y, &ggml_y, 32);
-        if (ronin_q8_0_quantize_ffi(x, ronin_x) != 0 ||
-            ronin_q8_0_quantize_ffi(y, ronin_y) != 0) {
-            fprintf(stderr, "Ronin Q8_0 quantizer FFI failed at sample %d\n", sample);
-            return 2;
+        const uint16_t rxd = (uint16_t)rx[0] | ((uint16_t)rx[1] << 8);
+        const uint16_t ryd = (uint16_t)ry[0] | ((uint16_t)ry[1] << 8);
+        const int xscale = gx.d != rxd, yscale = gy.d != ryd;
+        if (xscale || yscale) ++scale_mismatches;
+        int local_value_diffs = 0;
+        for (int j = 0; j < 32; ++j) {
+            local_value_diffs += gx.qs[j] != (int8_t)rx[j+2];
+            local_value_diffs += gy.qs[j] != (int8_t)ry[j+2];
         }
-        const int x_diff = memcmp(&ggml_x, ronin_x, sizeof(ggml_x)) != 0;
-        const int y_diff = memcmp(&ggml_y, ronin_y, sizeof(ggml_y)) != 0;
-        if (x_diff || y_diff) {
-            ++quantize_mismatches;
-            if (ggml_x.d != (uint16_t)((uint16_t)ronin_x[0] | ((uint16_t)ronin_x[1] << 8)) ||
-                ggml_y.d != (uint16_t)((uint16_t)ronin_y[0] | ((uint16_t)ronin_y[1] << 8))) ++scale_mismatches;
-            int local_value_diffs = 0;
-            for (int j = 0; j < 32; ++j) {
-                if (ggml_x.qs[j] != (int8_t)ronin_x[j+2] ||
-                    ggml_y.qs[j] != (int8_t)ronin_y[j+2]) ++local_value_diffs;
-            }
-            value_mismatches += local_value_diffs;
-            if (quantize_mismatches <= 3) {
-                fprintf(stderr, "Q8_DIFF sample=%d x=%d y=%d ggml_x_d=%u ronin_x_d=%u ggml_y_d=%u ronin_y_d=%u\\n",
-                    sample, x_diff, y_diff, (unsigned)ggml_x.d, (unsigned)((uint16_t)ronin_x[0] | ((uint16_t)ronin_x[1] << 8)),
-                    (unsigned)ggml_y.d, (unsigned)((uint16_t)ronin_y[0] | ((uint16_t)ronin_y[1] << 8)));
-                for (int j = 0; j < 32; ++j) {
-                    if (ggml_x.qs[j] != (int8_t)ronin_x[j+2]) {
-                        fprintf(stderr, "Q8_X_Q_DIFF j=%d ggml=%d ronin=%d\\n", j, ggml_x.qs[j], (int8_t)ronin_x[j+2]);
-                        break;
-                    }
-                }
-            }
-        }
+        value_mismatches += local_value_diffs;
+        if (memcmp(&gx, rx, sizeof(gx)) || memcmp(&gy, ry, sizeof(gy))) ++quantize_mismatches;
 
-        float ggml_dot = 0.0f;
-        ggml_vec_dot_q8_0_q8_0_generic(32, &ggml_dot, 0,
-            &ggml_x, 0, &ggml_y, 0, 1);
-        const float ronin_dot = ronin_q8_0_dot_ffi(ronin_x, ronin_y);
-        const float error = fabsf(ggml_dot - ronin_dot);
+        float gd = 0.0f;
+        ggml_vec_dot_q8_0_q8_0_generic(32, &gd, 0, &gx, 0, &gy, 0, 1);
+        const float rd = ronin_q8_0_dot_ffi(rx, ry);
+        const float error = fabsf(gd - rd);
         if (error > max_abs_error) max_abs_error = error;
-        const float tolerance = 2.0e-6f * fmaxf(fabsf(ggml_dot), 1.0f);
-        if (!isfinite(ronin_dot) || error > tolerance) ++dot_mismatches;
+        if (!isfinite(rd) || error > 2.0e-6f * fmaxf(fabsf(gd), 1.0f)) ++dot_mismatches;
     }
-
     printf("benchmark=q8_0_compiled_ggml_differential_only\n");
-    printf("samples=%d\n", samples);
-    printf("quantize_mismatches=%d\n", quantize_mismatches);
-    printf("dot_mismatches=%d\n", dot_mismatches);
-    printf("max_absolute_dot_error=%.9g\n", max_abs_error);
-    if (quantize_mismatches || dot_mismatches) {
-        printf("parity=FAIL\n");
-        return 1;
-    }
-    printf("parity=PASS\n");
+    printf("samples=%d\nquantize_mismatches=%d\nscale_mismatches=%d\nvalue_mismatches=%d\n",
+        samples, quantize_mismatches, scale_mismatches, value_mismatches);
+    printf("dot_mismatches=%d\nmax_absolute_dot_error=%.9g\n", dot_mismatches, max_abs_error);
+    if (quantize_mismatches || dot_mismatches) { puts("parity=FAIL"); return 1; }
+    puts("parity=PASS");
     return 0;
 }
