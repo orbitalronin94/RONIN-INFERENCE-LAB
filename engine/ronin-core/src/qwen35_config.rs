@@ -70,9 +70,9 @@ impl Qwen35Config {
         let sections_total = rope_dimension_sections.iter().try_fold(0usize, |sum, value| {
             sum.checked_add(*value).ok_or_else(|| "RoPE section sum overflow".to_string())
         })?;
-        if sections_total != rope_dimension_count {
+        if sections_total.checked_mul(2) != Some(rope_dimension_count) {
             return Err(format!(
-                "RoPE section sum {sections_total} does not match rope dimension count {rope_dimension_count}"
+                "twice the RoPE section sum {} does not match rope dimension count {rope_dimension_count}", sections_total.saturating_mul(2)
             ));
         }
         if ssm_inner_size % ssm_group_count != 0 {
@@ -152,7 +152,7 @@ mod tests {
                 ("qwen35.feed_forward_length".into(), Value::Unsigned(9216)),
                 ("qwen35.attention.head_count".into(), Value::Unsigned(16)),
                 ("qwen35.attention.head_count_kv".into(), Value::Unsigned(4)),
-                ("qwen35.rope.dimension_count".into(), Value::Unsigned(32)),
+                ("qwen35.rope.dimension_count".into(), Value::Unsigned(64)),
                 ("qwen35.rope.dimension_sections".into(), Value::Array(vec![
                     Scalar::Unsigned(11), Scalar::Unsigned(11), Scalar::Unsigned(10), Scalar::Unsigned(0),
                 ])),
