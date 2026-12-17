@@ -69,6 +69,26 @@ fn q4k_gemv_impl(
     }
 
     let mut output = vec![0.0f32; rows];
+    // Use the row-level AVX2 kernel in the actual Rust GEMV path. Keep the
+    // scalar/reference path available for portable hosts and differential tests.
+    #[cfg(target_arch = "x86_64")]
+    if !reference && std::is_x86_feature_detected!("avx2")
+        && std::is_x86_feature_detected!("fma") {
+        let activation_bytes = activations.as_ptr().cast::<u8>();
+        for (row, result) in output.iter_mut().enumerate() {
+            let row_start = row * blocks_per_row * 144;
+            // SAFETY: tensor length was checked against rows*blocks*144 and
+            // activations contains exactly blocks_per_row repr(C) Q8_K blocks.
+            *result = unsafe {
+                q4k_row_dot_avx2(
+                    tensor.as_ptr().add(row_start),
+                    activation_bytes,
+                    blocks_per_row,
+                )
+            };
+        }
+        return Ok(output);
+    }
     for (row, result) in output.iter_mut().enumerate() {
         let row_start = row * blocks_per_row * 144;
         for (block_index, activation) in activations.iter().enumerate() {
