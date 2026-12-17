@@ -4,6 +4,7 @@ use ronin_core::chat_template::{ChatMessage, ChatRole, ChatTemplateOptions, Qwen
 use ronin_core::qwen35_config::Qwen35Config;
 use ronin_core::qwen35_manifest::Qwen35Manifest;
 use ronin_core::qwen35_tensors::Qwen35TensorStore;
+use ronin_core::qwen35_state::Qwen35SequenceState;
 use std::env;
 use std::process::ExitCode;
 
@@ -17,6 +18,7 @@ fn inspect(path: &str) -> Result<(), String> {
     let embedding = tensors.tensor("token_embd.weight")?;
     let recurrent_qkv = tensors.layer_tensor(0, "attn_qkv.weight")?;
     let attention_q = tensors.layer_tensor(3, "attn_q.weight")?;
+    let sequence_state = Qwen35SequenceState::new(&model_config, 8)?;
     for tensor in [&embedding, &recurrent_qkv, &attention_q] {
         if tensor.byte_len() == 0 {
             return Err(format!("mapped tensor has empty payload: {}", tensor.name()));
@@ -58,6 +60,10 @@ fn inspect(path: &str) -> Result<(), String> {
     println!("token_embedding_payload_bytes={}", embedding.byte_len());
     println!("recurrent_qkv_payload_bytes={}", recurrent_qkv.byte_len());
     println!("full_attention_q_payload_bytes={}", attention_q.byte_len());
+    println!("sequence_state=PASS");
+    println!("sequence_state_bytes={}", sequence_state.estimated_bytes());
+    println!("sequence_state_recurrent_layers={}", sequence_state.recurrent_layers.len());
+    println!("sequence_state_attention_layers={}", sequence_state.attention_layers.len());
     println!("tokenizer_model={}", tokenizer.model);
     println!("tokenizer_pre={}", tokenizer.pre);
     println!("vocab_size={}", tokenizer.vocab_size());
