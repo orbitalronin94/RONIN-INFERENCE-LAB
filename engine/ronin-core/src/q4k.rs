@@ -243,7 +243,7 @@ unsafe fn q4k_row_dot_avx2(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
     use std::arch::x86_64::*;
     let mask = _mm256_set1_epi8(0x0f);
     let mut acc = _mm256_setzero_ps();
-    let mut min_acc = 0.0f32;
+    let mut acc_m = _mm_setzero_ps();
     for block in 0..blocks {
         let w = unsafe { q4.add(block * 144) };
         let a = unsafe { q8.add(block * 292) };
@@ -252,23 +252,39 @@ unsafe fn q4k_row_dot_avx2(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
         let activation_scale = unsafe {
             f32::from_le_bytes([*a, *a.add(1), *a.add(2), *a.add(3)])
         };
-        let mut scales = [0i16; 8];
-        let mut min_sum = 0i32;
-        for (group, scale_slot) in scales.iter_mut().enumerate() {
-            let (scale, min) = if group < 4 {
-                (unsafe { *w.add(4 + group) } & 0x3f,
-                 unsafe { *w.add(8 + group) } & 0x3f)
-            } else {
-                let hi = group - 4;
-                (unsafe { *w.add(12 + hi) } & 0x0f | ((unsafe { *w.add(4 + hi) } >> 6) << 4),
-                 unsafe { *w.add(12 + hi) } >> 4 | ((unsafe { *w.add(8 + hi) } >> 6) << 4))
-            };
-            *scale_slot = i16::from(scale);
-            let sum_offset = 260 + group * 4;
-            let s0 = unsafe { i16::from_le_bytes([*a.add(sum_offset), *a.add(sum_offset+1)]) };
-            let s1 = unsafe { i16::from_le_bytes([*a.add(sum_offset+2), *a.add(sum_offset+3)]) };
-            min_sum += i32::from(min) * (i32::from(s0) + i32::from(s1));
+        // Unpack all eight scale/min fields in the same packed-u32 order as
+        // GGML, then compute the min correction with one vector reduction.
+        let mut packed = [0u32; 4];
+        for i in 0..3 {
+            let offset = 4 + i * 4;
+            packed[i] = u32::from_le_bytes(unsafe {
+                [*w.add(offset), *w.add(offset+1), *w.add(offset+2), *w.add(offset+3)]
+            });
         }
+        packed[3] = ((packed[2] >> 4) & 0x0f0f_0f0f)
+            | (((packed[1] >> 6) & 0x0303_0303) << 4);
+        let aux = packed[1] & 0x3f3f_3f3f;
+        packed[1] = (packed[2] & 0x0f0f_0f0f)
+            | (((packed[0] >> 6) & 0x0303_0303) << 4);
+        packed[2] = aux;
+        packed[0] &= 0x3f3f_3f3f;
+
+        let mut scales = [0i16; 8];
+        for (group, slot) in scales.iter_mut().enumerate() {
+            *slot = ((packed[group / 4] >> ((group % 4) * 8)) & 0xff) as i16;
+        }
+        let all_fields = _mm256_cvtepu8_epi16(_mm_set_epi32(
+            packed[3] as i32, packed[2] as i32, packed[1] as i32, packed[0] as i32));
+        let mins = _mm256_extracti128_si256(all_fields, 1);
+        let q8_sums = unsafe { _mm256_loadu_si256(a.add(260).cast()) };
+        let paired_sums = _mm_hadd_epi16(
+            _mm256_castsi256_si128(q8_sums),
+            _mm256_extracti128_si256(q8_sums, 1));
+        let min_products = _mm_madd_epi16(mins, paired_sums);
+        let dmin = -activation_scale * fp16_to_f32(dmin_bits);
+        acc_m = _mm_fmadd_ps(
+            _mm_set1_ps(dmin), _mm_cvtepi32_ps(min_products), acc_m);
+
         let mut sumi = _mm256_setzero_si256();
         for chunk in 0..4 {
             let packed = unsafe { _mm256_loadu_si256(w.add(16 + chunk*32).cast()) };
@@ -283,16 +299,17 @@ unsafe fn q4k_row_dot_avx2(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
             sumi = _mm256_add_epi32(sumi, _mm256_add_epi32(pl, ph));
         }
         let d = activation_scale * fp16_to_f32(d_bits);
-        let dmin = -activation_scale * fp16_to_f32(dmin_bits);
+        let d = activation_scale * fp16_to_f32(d_bits);
         acc = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(sumi), acc);
-        min_acc += dmin * min_sum as f32;
     }
     let low = _mm256_castps256_ps128(acc);
     let high = _mm256_extractf128_ps(acc, 1);
     let pair = _mm_add_ps(low, high);
     let quad = _mm_add_ps(pair, _mm_movehl_ps(pair, pair));
     let total = _mm_add_ss(quad, _mm_shuffle_ps(quad, quad, 0x55));
-    _mm_cvtss_f32(total) + min_acc
+    let min_pair = _mm_add_ps(acc_m, _mm_movehl_ps(acc_m, acc_m));
+    let min_total = _mm_add_ss(min_pair, _mm_movehdup_ps(min_pair));
+    _mm_cvtss_f32(total) + _mm_cvtss_f32(min_total)
 }
 
 /// Row-level C ABI used to compare one Ronin projection against GGML in-place.
