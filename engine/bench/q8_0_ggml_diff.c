@@ -48,7 +48,21 @@ int main(void) {
             local_value_diffs += gy.qs[j] != (int8_t)ry[j+2];
         }
         value_mismatches += local_value_diffs;
-        if (memcmp(&gx, rx, sizeof(gx)) || memcmp(&gy, ry, sizeof(gy))) ++quantize_mismatches;
+        if (memcmp(&gx, rx, sizeof(gx)) || memcmp(&gy, ry, sizeof(gy))) {
+            if (quantize_mismatches < 8) {
+                int first_x = -1, first_y = -1;
+                for (int j = 0; j < 32; ++j) {
+                    if (first_x < 0 && gx.qs[j] != (int8_t)rx[j+2]) first_x = j;
+                    if (first_y < 0 && gy.qs[j] != (int8_t)ry[j+2]) first_y = j;
+                }
+                fprintf(stderr, "Q8_DEBUG sample=%d gx_d=%04x rx_d=%02x%02x first_x=%d x=%.9g gx_q=%d rx_q=%d gy_d=%04x ry_d=%02x%02x first_y=%d y=%.9g gy_q=%d ry_q=%d\\n",
+                    sample, (unsigned)gx.d, rx[1], rx[0], first_x,
+                    first_x >= 0 ? x[first_x] : 0.0, first_x >= 0 ? gx.qs[first_x] : 0, first_x >= 0 ? (int8_t)rx[first_x+2] : 0,
+                    (unsigned)gy.d, ry[1], ry[0], first_y,
+                    first_y >= 0 ? y[first_y] : 0.0, first_y >= 0 ? gy.qs[first_y] : 0, first_y >= 0 ? (int8_t)ry[first_y+2] : 0);
+            }
+            ++quantize_mismatches;
+        }
 
         float gd = 0.0f;
         ggml_vec_dot_q8_0_q8_0_generic(32, &gd, 0, &gx, 0, &gy, 0, 1);
