@@ -61,7 +61,7 @@ impl Qwen35Config {
                 recurrent_layers.len()
             ));
         }
-        if attention_head_count % attention_head_count_kv != 0 {
+        if !attention_head_count.is_multiple_of(attention_head_count_kv) {
             return Err("attention_head_count must be divisible by attention_head_count_kv".into());
         }
         if rope_dimension_count > embedding_length {
@@ -75,7 +75,7 @@ impl Qwen35Config {
                 "twice the RoPE section sum {} does not match rope dimension count {rope_dimension_count}", sections_total.saturating_mul(2)
             ));
         }
-        if ssm_inner_size % ssm_group_count != 0 {
+        if !ssm_inner_size.is_multiple_of(ssm_group_count) {
             return Err("SSM inner size must be divisible by SSM group count".into());
         }
         if vocab_size == 0 {
