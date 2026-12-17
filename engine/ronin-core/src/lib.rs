@@ -15,3 +15,5 @@ pub const ENGINE_NAME: &str = "Ronin";
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub mod tokenizer;
 pub mod chat_template;
+
+pub mod qwen35_config;
