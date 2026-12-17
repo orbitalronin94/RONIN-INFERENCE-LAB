@@ -1,0 +1,9 @@
+//! Ronin's native CPU inference engine core.
+//!
+//! The crate starts with explicit format contracts. Parsing, mmap, kernels and
+//! model execution are added in separate, independently testable milestones.
+
+pub mod formats;
+
+pub const ENGINE_NAME: &str = "Ronin";
+pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
