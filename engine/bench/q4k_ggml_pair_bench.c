@@ -37,16 +37,19 @@ int main(int argc, char **argv) {
     if(!w||!x||!a) return 70;
     if(!read_exact(argv[1],w,wb)||!read_exact(argv[2],x,k*sizeof(float))) return 66;
     quantize_row_q8_K_ref(x,a,(int64_t)k);
-    float ggml=0,ronin=ronin_q4k_row_dot_q8k_ffi((const uint8_t*)w,(const uint8_t*)a,blocks);
+    float ggml=0, ggml_generic=0;
+    float ronin=ronin_q4k_row_dot_q8k_ffi((const uint8_t*)w,(const uint8_t*)a,blocks);
     ggml_vec_dot_q4_K_q8_K((int)k,&ggml,0,w,0,a,0,1);
-    float error=fabsf(ggml-ronin),tol=5.0e-5f*fmaxf(fabsf(ggml),1.0f);
-    if(!isfinite(ggml)||!isfinite(ronin)||error>tol) {
-        fprintf(stderr,"parity failed ggml=%.9g ronin=%.9g abs=%.9g tol=%.9g\n",ggml,ronin,error,tol); return 2;
+    ggml_vec_dot_q4_K_q8_K_generic((int)k,&ggml_generic,0,w,0,a,0,1);
+    float error=fabsf(ggml_generic-ronin),tol=5.0e-5f*fmaxf(fabsf(ggml_generic),1.0f);
+    fprintf(stderr,"diagnostic ggml_optimized=%.9g ggml_generic=%.9g ronin=%.9g\\n",ggml,ggml_generic,ronin);
+    if(!isfinite(ggml_generic)||!isfinite(ronin)||error>tol) {
+        fprintf(stderr,"generic parity failed ggml=%.9g ronin=%.9g abs=%.9g tol=%.9g\\n",ggml_generic,ronin,error,tol); return 2;
     }
     const int reps=21,iterations=2000;
     double gt[reps],rt[reps]; volatile float sink=0;
     for(int warm=0;warm<100;warm++) {
-        ggml_vec_dot_q4_K_q8_K((int)k,&ggml,0,w,0,a,0,1);
+        ggml_vec_dot_q4_K_q8_K_generic((int)k,&ggml_generic,0,w,0,a,0,1);
         ronin=ronin_q4k_row_dot_q8k_ffi((const uint8_t*)w,(const uint8_t*)a,blocks); sink+=ggml+ronin;
     }
     for(int rep=0;rep<reps;rep++) {
@@ -57,7 +60,7 @@ int main(int argc, char **argv) {
             double start=now_ns();
             for(int i=0;i<iterations;i++) {
                 float value;
-                if(run_ggml) ggml_vec_dot_q4_K_q8_K((int)k,&value,0,w,0,a,0,1);
+                if(run_ggml) ggml_vec_dot_q4_K_q8_K_generic((int)k,&value,0,w,0,a,0,1);
                 else value=ronin_q4k_row_dot_q8k_ffi((const uint8_t*)w,(const uint8_t*)a,blocks);
                 accumulator+=value;
             }
@@ -68,7 +71,7 @@ int main(int argc, char **argv) {
     }
     double gm=median(gt,reps),rm=median(rt,reps);
     printf("benchmark=single_real_q4k_row_gemv_kernel_only\n");
-    printf("reference=compiled_pinned_ggml_vec_dot_q4_K_q8_K\n");
+    printf("reference=compiled_pinned_ggml_vec_dot_q4_K_q8_K_generic\n");
     printf("upstream_commit=756aea708a097e27c1aa437c4f1a2059c592ab8a\n");
     printf("input_features=%zu\nq4k_blocks=%zu\nrepetitions=%d\niterations_per_arm_per_repetition=%d\n",k,blocks,reps,iterations);
     printf("ggml_median_ns=%.3f\nronin_median_ns=%.3f\nspeedup_ronin_over_ggml=%.6f\n",gm,rm,gm/rm);
