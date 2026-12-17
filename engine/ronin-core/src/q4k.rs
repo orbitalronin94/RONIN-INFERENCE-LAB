@@ -256,35 +256,47 @@ pub unsafe extern "C" fn ronin_q4k_row_dot_q8k_ffi(
     let Some(q8_len) = block_count.checked_mul(292) else { return f32::NAN; };
     let q4_bytes = unsafe { std::slice::from_raw_parts(q4, q4_len) };
     let q8_bytes = unsafe { std::slice::from_raw_parts(q8, q8_len) };
+
+    // Hot path: consume canonical block bytes in place. The previous FFI
+    // bridge rebuilt four temporary arrays per block before entering the
+    // scalar kernel; this version removes those copies and uses bounded i32
+    // accumulators (the Q4_K/Q8_K block ranges fit comfortably in i32).
     let mut result = 0.0f32;
     for block in 0..block_count {
         let w = &q4_bytes[block * 144..(block + 1) * 144];
         let a = &q8_bytes[block * 292..(block + 1) * 292];
-        let mut scales = [0u8; 12];
-        scales.copy_from_slice(&w[4..16]);
-        let mut qs = [0u8; 128];
-        qs.copy_from_slice(&w[16..144]);
-        let x = BlockQ4K {
-            d: u16::from_le_bytes([w[0], w[1]]),
-            dmin: u16::from_le_bytes([w[2], w[3]]),
-            scales,
-            qs,
-        };
-        let mut activation_qs = [0i8; 256];
-        for (out, &byte) in activation_qs.iter_mut().zip(&a[4..260]) {
-            *out = byte as i8;
+        let d_bits = u16::from_le_bytes([w[0], w[1]]);
+        let dmin_bits = u16::from_le_bytes([w[2], w[3]]);
+        let activation_scale = f32::from_le_bytes(a[0..4].try_into().unwrap());
+        let d = fp16_to_f32(d_bits) * activation_scale;
+        let dmin = fp16_to_f32(dmin_bits) * activation_scale;
+        let mut scaled_sum = 0i32;
+        let mut min_sum = 0i32;
+
+        for group in 0..8 {
+            let (scale, min) = if group < 4 {
+                (w[4 + group] & 0x3f, w[8 + group] & 0x3f)
+            } else {
+                let hi = group - 4;
+                ((w[8 + hi] & 0x0f) | ((w[4 + hi] >> 6) << 4),
+                 (w[4 + hi] >> 4) | ((w[8 + hi] >> 6) << 4))
+            };
+            let packed_start = 16 + (group / 2) * 32;
+            let activation_start = 4 + group * 32;
+            let mut dot = 0i32;
+            for lane in 0..32 {
+                let packed = w[packed_start + lane];
+                let q4_value = if group & 1 == 0 { packed & 0x0f } else { packed >> 4 };
+                dot += i32::from(q4_value) * i32::from(a[activation_start + lane] as i8);
+            }
+            scaled_sum += i32::from(scale) * dot;
+
+            let bsum0_offset = 260 + group * 4;
+            let bsum0 = i16::from_le_bytes([a[bsum0_offset], a[bsum0_offset + 1]]);
+            let bsum1 = i16::from_le_bytes([a[bsum0_offset + 2], a[bsum0_offset + 3]]);
+            min_sum += i32::from(min) * (i32::from(bsum0) + i32::from(bsum1));
         }
-        let mut bsums = [0i16; 16];
-        for (i, out) in bsums.iter_mut().enumerate() {
-            let start = 260 + i * 2;
-            *out = i16::from_le_bytes([a[start], a[start + 1]]);
-        }
-        let y = BlockQ8K {
-            d: f32::from_le_bytes(a[0..4].try_into().unwrap()),
-            qs: activation_qs,
-            bsums,
-        };
-        result += dot_q4k_q8k_scalar(&x, &y);
+        result += d * scaled_sum as f32 - dmin * min_sum as f32;
     }
     result
 }
