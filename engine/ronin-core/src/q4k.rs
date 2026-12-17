@@ -1,7 +1,6 @@
 //! Scalar Q4_K x Q8_K block dot product and correctness oracle.
 use crate::formats::{BlockQ4K, BlockQ8K};
 
-#[inline]
 #[inline(always)]
 pub fn fp16_to_f32(h: u16) -> f32 {
     let sign = u32::from(h & 0x8000) << 16;
