@@ -168,7 +168,7 @@ Added a deliberately bounded text-only renderer for the embedded Qwen3.5 templat
 
 The tokenizer now exposes llama.cpp-compatible special-token partition modes: USER_DEFINED tokens are split regardless of `parse_special`, while CONTROL and UNKNOWN tokens are split only when `parse_special=true`. Decode also handles GGML BYTE token entries (`<0xNN>`) as raw bytes instead of incorrectly treating them as GPT-2 byte-alphabet text. The Qwen3.5 pre-tokenizer regex was checked against the exact expression in pinned llama.cpp commit `756aea708a097e27c1aa437c4f1a2059c592ab8a`; it matches the upstream expression byte-for-byte.
 
-Added a fixed 12-case multilingual corpus (Spanish, English, CJK, combining marks, emoji, contractions, whitespace/newlines, digits and embedded special tokens), plus a C++ oracle harness calling the pinned llama.cpp `llama_tokenize` API with `add_special=false, parse_special=true`. A dedicated correctness-only workflow loads the real pinned Qwen3.5 GGUF in vocab-only mode and diffs exact token IDs. This is a functional parity check, not a speed test. Its first dispatch exposed and fixed a GitHub Actions expression-escaping error; the corrected run is in progress. Do not claim tokenizer parity until the diff step passes.
+Added a fixed 12-case multilingual corpus (Spanish, English, CJK, combining marks, emoji, contractions, whitespace/newlines, digits and embedded special tokens), plus a C++ oracle harness calling the pinned llama.cpp `llama_tokenize` API with `add_special=false, parse_special=true`. A dedicated correctness-only workflow loads the real pinned Qwen3.5 GGUF in vocab-only mode and diffs exact token IDs against the pinned llama.cpp C API. The final run **50162181540** passed all 12 fixed multilingual cases with exact ID parity. This is a functional parity check, not a speed test.
 
 The real-GGUF smoke binary now also renders a system/user prompt, encodes it with special-token parsing enabled, and verifies an exact encode/decode round trip. Full text-only prompt-render parity against llama.cpp remains to be established, as does full model graph and generation.
 
@@ -183,4 +183,13 @@ Added an exact tensor manifest derived from that config and the GGUF's key/value
 
 Added `Qwen35TensorStore`, which binds validated tensor names to the existing read-only mmap and returns borrowed byte slices with dimensions and GGML type metadata. It does not copy payloads, cast raw bytes into typed structures, or silently resolve unknown names. The real-GGUF smoke audit now opens the token embedding, a recurrent QKV projection and a full-attention Q projection through this store and asserts that all 426 names are addressable. This establishes tensor discovery and byte-view binding, not tensor decoding, graph execution or logits.
 
-The correctness-only real-model workflow now also asserts the full tensor inventory and zero-copy store checks. The fixed 12-case tokenizer-ID diff against pinned llama.cpp is still running; until it passes, exact tokenizer parity remains unproven. No full model inference or full-model speedup is claimed.
+The correctness-only real-model workflow now also asserts the full tensor inventory and zero-copy store checks. The fixed 12-case tokenizer-ID diff against pinned llama.cpp has passed with exact token-ID parity. The renderer is still a bounded text-only implementation; no full model inference or full-model speedup is claimed.
+
+
+### E13 — real Qwen3.5 tokenizer differential PASS (2026-12-17)
+
+The correctness-only workflow [run 50162181540](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/50162181540) completed successfully against the pinned Qwen3.5-4B GGUF and pinned llama.cpp commit. The real model's embedded tokenizer metadata loaded successfully; the 426-tensor manifest and mmap-backed tensor store smoke checks passed; the text-only chat prompt rendered and round-tripped through the tokenizer.
+
+Most importantly, Ronin and llama.cpp emitted **identical token IDs for all 12 fixed multilingual corpus cases** with `add_special=false, parse_special=true`. Coverage includes English, Spanish, accented/combining Unicode, CJK, emoji, contractions, digit runs, whitespace/tabs/newlines and embedded control tokens. The workflow uploaded artifact `ronin-qwen35-tokenizer-parity-50162181540` with both ID lists and smoke evidence.
+
+This closes the tokenizer-ID parity gate for the tested corpus, not all possible strings. The chat-template renderer remains a strict text-only subset and has not yet been differentially evaluated against the embedded Jinja template. No transformer layer graph, full prefill/decode, logits parity, generation CLI or full-model speedup is claimed.
