@@ -239,20 +239,46 @@ pub unsafe extern "C" fn ronin_q4k_dot_q8k_ffi(q4: *const u8, q8: *const u8) -> 
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-unsafe fn q4k_group_dot_avx2(q4_packed: *const u8, q8_values: *const u8, high_nibble: bool) -> i32 {
+unsafe fn q4k_block_dot_avx2(w: *const u8, a: *const u8) -> f32 {
     use std::arch::x86_64::*;
-    let packed = unsafe { _mm256_loadu_si256(q4_packed.cast()) };
-    let activations = unsafe { _mm256_loadu_si256(q8_values.cast()) };
-    let nibble = if high_nibble {
-        _mm256_and_si256(_mm256_srli_epi16(packed, 4), _mm256_set1_epi8(0x0f))
-    } else {
-        _mm256_and_si256(packed, _mm256_set1_epi8(0x0f))
+    let d_bits = unsafe { u16::from_le_bytes([*w, *w.add(1)]) };
+    let dmin_bits = unsafe { u16::from_le_bytes([*w.add(2), *w.add(3)]) };
+    let activation_scale = unsafe {
+        f32::from_le_bytes([*a, *a.add(1), *a.add(2), *a.add(3)])
     };
-    let pair_sums = _mm256_maddubs_epi16(nibble, activations);
-    let quad_sums = _mm256_madd_epi16(pair_sums, _mm256_set1_epi16(1));
-    let mut lanes = [0i32; 8];
-    unsafe { _mm256_storeu_si256(lanes.as_mut_ptr().cast(), quad_sums); }
-    lanes.iter().sum()
+    let mut scaled_sum = 0i32;
+    let mut min_sum = 0i32;
+    let mask = _mm256_set1_epi8(0x0f);
+    let ones = _mm256_set1_epi16(1);
+    for group in 0..8 {
+        let (scale, min) = if group < 4 {
+            (unsafe { *w.add(4 + group) } & 0x3f,
+             unsafe { *w.add(8 + group) } & 0x3f)
+        } else {
+            let hi = group - 4;
+            (unsafe { *w.add(12 + hi) } & 0x0f | ((unsafe { *w.add(4 + hi) } >> 6) << 4),
+             unsafe { *w.add(12 + hi) } >> 4 | ((unsafe { *w.add(8 + hi) } >> 6) << 4))
+        };
+        let packed_start = 16 + (group / 2) * 32;
+        let activation_start = 4 + group * 32;
+        let packed = unsafe { _mm256_loadu_si256(w.add(packed_start).cast()) };
+        let activations = unsafe { _mm256_loadu_si256(a.add(activation_start).cast()) };
+        let q4 = if group & 1 == 0 { _mm256_and_si256(packed, mask) }
+                 else { _mm256_and_si256(_mm256_srli_epi16(packed, 4), mask) };
+        let pairs = _mm256_maddubs_epi16(q4, activations);
+        let quads = _mm256_madd_epi16(pairs, ones);
+        let mut lanes = [0i32; 8];
+        unsafe { _mm256_storeu_si256(lanes.as_mut_ptr().cast(), quads); }
+        let dot: i32 = lanes.iter().sum();
+        scaled_sum += i32::from(scale) * dot;
+
+        let bsum_offset = 260 + group * 4;
+        let b0 = unsafe { i16::from_le_bytes([*a.add(bsum_offset), *a.add(bsum_offset + 1)]) };
+        let b1 = unsafe { i16::from_le_bytes([*a.add(bsum_offset + 2), *a.add(bsum_offset + 3)]) };
+        min_sum += i32::from(min) * (i32::from(b0) + i32::from(b1));
+    }
+    activation_scale * fp16_to_f32(d_bits) * scaled_sum as f32
+        - activation_scale * fp16_to_f32(dmin_bits) * min_sum as f32
 }
 
 /// Row-level C ABI used to compare one Ronin projection against GGML in-place.
@@ -275,14 +301,23 @@ pub unsafe extern "C" fn ronin_q4k_row_dot_q8k_ffi(
     let q4_bytes = unsafe { std::slice::from_raw_parts(q4, q4_len) };
     let q8_bytes = unsafe { std::slice::from_raw_parts(q8, q8_len) };
 
-    // Hot path: consume canonical block bytes in place. The previous FFI
-    // bridge rebuilt four temporary arrays per block before entering the
-    // scalar kernel; this version removes those copies and uses bounded i32
-    // accumulators (the Q4_K/Q8_K block ranges fit comfortably in i32).
+    // Dispatch once per 256-value block, not once per 32-value group.
+    // The previous experiment performed eight feature checks and eight
+    // target-feature function calls for every Q4_K block.
     let mut result = 0.0f32;
+    #[cfg(target_arch = "x86_64")]
+    let use_avx2 = std::is_x86_feature_detected!("avx2");
     for block in 0..block_count {
         let w = &q4_bytes[block * 144..(block + 1) * 144];
         let a = &q8_bytes[block * 292..(block + 1) * 292];
+        #[cfg(target_arch = "x86_64")]
+        if use_avx2 {
+            // SAFETY: AVX2 is checked once before the block loop; w and a
+            // each point to complete, validated 144/292-byte blocks.
+            result += unsafe { q4k_block_dot_avx2(w.as_ptr(), a.as_ptr()) };
+            continue;
+        }
+
         let d_bits = u16::from_le_bytes([w[0], w[1]]);
         let dmin_bits = u16::from_le_bytes([w[2], w[3]]);
         let activation_scale = f32::from_le_bytes(a[0..4].try_into().unwrap());
@@ -290,7 +325,6 @@ pub unsafe extern "C" fn ronin_q4k_row_dot_q8k_ffi(
         let dmin = fp16_to_f32(dmin_bits) * activation_scale;
         let mut scaled_sum = 0i32;
         let mut min_sum = 0i32;
-
         for group in 0..8 {
             let (scale, min) = if group < 4 {
                 (w[4 + group] & 0x3f, w[8 + group] & 0x3f)
@@ -301,36 +335,12 @@ pub unsafe extern "C" fn ronin_q4k_row_dot_q8k_ffi(
             };
             let packed_start = 16 + (group / 2) * 32;
             let activation_start = 4 + group * 32;
-            #[cfg(target_arch = "x86_64")]
-            let dot = if std::is_x86_feature_detected!("avx2") {
-                // SAFETY: the feature check guards the AVX2 implementation;
-                // each group reads exactly 32 packed and 32 activation bytes.
-                unsafe {
-                    q4k_group_dot_avx2(
-                        w.as_ptr().add(packed_start),
-                        a.as_ptr().add(activation_start),
-                        group & 1 != 0,
-                    )
-                }
-            } else {
-                let mut sum = 0i32;
-                for lane in 0..32 {
-                    let packed = w[packed_start + lane];
-                    let q4_value = if group & 1 == 0 { packed & 0x0f } else { packed >> 4 };
-                    sum += i32::from(q4_value) * i32::from(a[activation_start + lane] as i8);
-                }
-                sum
-            };
-            #[cfg(not(target_arch = "x86_64"))]
-            let dot = {
-                let mut sum = 0i32;
-                for lane in 0..32 {
-                    let packed = w[packed_start + lane];
-                    let q4_value = if group & 1 == 0 { packed & 0x0f } else { packed >> 4 };
-                    sum += i32::from(q4_value) * i32::from(a[activation_start + lane] as i8);
-                }
-                sum
-            };
+            let mut dot = 0i32;
+            for lane in 0..32 {
+                let packed = w[packed_start + lane];
+                let q4_value = if group & 1 == 0 { packed & 0x0f } else { packed >> 4 };
+                dot += i32::from(q4_value) * i32::from(a[activation_start + lane] as i8);
+            }
             scaled_sum += i32::from(scale) * dot;
 
             let bsum0_offset = 260 + group * 4;
