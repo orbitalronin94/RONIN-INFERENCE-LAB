@@ -267,7 +267,7 @@ impl GgufFile {
     /// Returns a zero-copy view into the mapped tensor payload.
     pub fn tensor_bytes<'a>(&self, mapping: &'a MappedFile, tensor: &TensorInfo) -> Result<&'a [u8]> {
         if mapping.len() as u64 != self.file_size { return Err(Error("mapped file size does not match parsed GGUF file".into())); }
-        if tensor.offset % u64::from(self.alignment) != 0 { return Err(Error("GGUF tensor offset is misaligned".into())); }
+        if !tensor.offset.is_multiple_of(u64::from(self.alignment)) { return Err(Error("GGUF tensor offset is misaligned".into())); }
         let start = self.data_offset.checked_add(tensor.offset).ok_or_else(|| Error("GGUF tensor absolute offset overflows".into()))?;
         let end = start.checked_add(tensor.bytes).ok_or_else(|| Error("GGUF tensor end overflows".into()))?;
         let start = usize::try_from(start).map_err(|_| Error("tensor offset exceeds address space".into()))?;
@@ -325,7 +325,7 @@ mod tests {
         put_string(&mut b, "general.alignment"); put_u32(&mut b, 4); put_u32(&mut b, 32);
         put_string(&mut b, "weight"); put_u32(&mut b, 1); put_u64(&mut b, 256);
         put_u32(&mut b, 12); put_u64(&mut b, 0);
-        while b.len() % 32 != 0 { b.push(0); }
+        while !b.len().is_multiple_of(32) { b.push(0); }
         b.resize(b.len() + 144, 0);
         b
     }
@@ -353,7 +353,7 @@ mod tests {
     #[test]
     fn rejects_hostile_dimensions_and_unaligned_offsets() {
         assert!(tensor_storage_bytes(&[u64::MAX, 256], 12).is_err());
-        let mut bad = fixture();
+        let bad = fixture();
         let offset_field = bad.len() - 144 - (bad.len() % 32);
         let _ = offset_field;
         // Parse a separately encoded tensor with relative offset 1.
@@ -361,7 +361,7 @@ mod tests {
         put_u32(&mut unaligned, 3); put_u64(&mut unaligned, 1); put_u64(&mut unaligned, 0);
         put_string(&mut unaligned, "weight"); put_u32(&mut unaligned, 1); put_u64(&mut unaligned, 256);
         put_u32(&mut unaligned, 12); put_u64(&mut unaligned, 1);
-        while unaligned.len() % 32 != 0 { unaligned.push(0); }
+        while !unaligned.len().is_multiple_of(32) { unaligned.push(0); }
         unaligned.resize(unaligned.len() + 144, 0);
         assert!(parse(&unaligned, ReadOptions::default()).unwrap_err().0.contains("aligned"));
     }
