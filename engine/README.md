@@ -202,3 +202,12 @@ Added row-wise Q4_K dequantization for the token embedding matrix, including blo
 The scalar Q4_K row-dequantization tests cover group ordering and malformed requests; the output sampler tests cover deterministic ties and invalid logits. Rust CI passed format, tests and Clippy on commit aed9ce9. The real-model smoke workflow now exercises one actual token row, a complete 248,320-logit tied output projection and greedy selection. Those are functional checks only, not a complete generation path or a speed claim.
 
 A real-weight differential harness is being added around the pinned llama.cpp API: it captures the layer-0 input and layer-1 input for one token, then compares Ronin's complete recurrent block against the upstream model. The same capture also provides an oracle for token embedding row dequantization. The parity thresholds are correctness gates; no full-model throughput result exists yet.
+
+
+### E15 — First-position full-model forward path (2026-12-17)
+
+Implemented the Qwen3.5 full-attention block for position zero, including the joint per-head Q/G projection, Q/K RMSNorm, one-token causal attention, sigmoid output gate, output projection, residual, post-attention norm and SwiGLU FFN. At position zero MRoPE contributes no rotation; later positions, nontrivial MRoPE and KV-cache reads across prior tokens remain deliberately unsupported.
+
+Added the first-token model orchestrator: token embedding → all 32 hybrid blocks (24 recurrent + 8 full-attention) → final RMSNorm → tied vocabulary projection → greedy token. The pinned llama.cpp oracle now captures the same first token's full logits as well as layer activations, and a differential runner checks the full 248,320-logit vector and greedy token. The full-model comparison is running in GitHub Actions; no parity result is claimed until it passes. Rust CI passes **72 tests**, including a regression test for the per-head interleaved Q/G layout.
+
+This is a full 32-layer forward pass for a single token at position zero, not yet multi-token prefill or autoregressive generation. No throughput benchmark has been run and there is still no measured speedup over llama.cpp.
