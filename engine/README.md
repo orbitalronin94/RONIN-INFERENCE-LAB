@@ -42,9 +42,9 @@ Added binary16-to-f32 conversion, Q4_K scale/min unpacking, GGML-compatible Q8_K
 ### E3 — scalar Q4_K GEMV — first implementation in place
 Added a row-major 2D Q4_K matrix-vector operator over mmap-backed tensor bytes. It quantizes the input into Q8_K blocks once and reuses them across output rows. It passed a complete projection over the real `token_embd.weight` tensor (248,320 output rows) against a separate Rust port of the pinned GGML generic algorithm. Next: link the actual pinned GGML C implementation into the same-runner harness and measure both paths before adding prepared layouts or SIMD.
 
-### E3b — Q8_0 projection primitive — implemented, CI pending
+### E3b — Q8_0 projection primitive — implemented, compiled-GGML differential PASS
 
-The pinned Qwen3.5 GGUF inventory contains 152 tensors of GGML type 8 (Q8_0), alongside 97 Q4_K tensors and 177 F32 tensors. Added the canonical 34-byte Q8_0 block layout, signed-scale nearest-even activation quantizer, integer-dot block operator and row-major Q8_0 GEMV. Unit tests cover layout, zero blocks, quantization bounds, dequantized-dot agreement, multi-row GEMV and shape rejection. This closes an important format gap for the real model, but the operator still needs differential validation against the pinned compiled GGML Q8_0 path and performance measurement before it is considered model-ready.
+The pinned Qwen3.5 GGUF inventory contains 152 tensors of GGML type 8 (Q8_0), alongside 97 Q4_K tensors and 177 F32 tensors. Added the canonical 34-byte Q8_0 block layout, signed-scale nearest-even activation quantizer, integer-dot block operator and row-major Q8_0 GEMV. Unit tests cover layout, zero blocks, quantization bounds, dequantized-dot agreement, multi-row GEMV and shape rejection. Direct differential validation against the pinned compiled GGML Q8_0 reference now passes: 4,096 deterministic blocks, zero quantizer byte mismatches, zero dot mismatches and maximum absolute dot error 0. The test validates the canonical block/quantizer/dot contract; Q8_0 GEMV performance and integration into a complete model graph remain unmeasured.
 
 ### E4 — AVX2/FMA and multi-row kernels
 Add SIMD only after scalar parity. Test 1/4/16/64 rows and multiple working sets. Select by measured shape/CPU dispatch, retaining fallback.
@@ -82,3 +82,10 @@ The pinned upstream hybrid graph and tensor/state bring-up contract are document
 ### E4 recheck — Q4_K AVX2 on latest pinned audit (2026-12-17)
 
 The latest real-model audit on the current branch revalidated GGUF v3 parsing (44 metadata entries, 426 tensors; type counts: 177 F32, 152 Q8_0, 97 Q4_K) and Q4_K differential checks. The alternating real-row kernel run measured Ronin **123.188 ns**, GGML generic **245.069 ns**, and optimized GGML dispatch **68.131 ns**. Ronin is **1.989× faster than the generic diagnostic**, but only **0.553× the optimized dispatch** (about 1.81× slower). Absolute output error was **8.94e-8**, parity PASS. This is kernel-only; no full-model result. [Latest audit run 50028554193](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/50028554193).
+
+
+### E3c — Q8_0 direct oracle and Q4_K recheck (2026-12-17)
+
+The real-model audit now compiles and calls the pinned GGML generic Q8_0 quantizer and Q8_0×Q8_0 dot oracle. Run [50030294637](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/50030294637) passed the full audit, including 4,096 Q8_0 blocks with **0 quantization mismatches, 0 dot mismatches and 0 maximum absolute dot error**. This supersedes the earlier failing diagnostic run; no Q8_0 performance claim is made.
+
+The same run rechecked the real Q4_K token-embedding row with 21 alternating paired repetitions and 2,000 iterations per arm: Ronin **169.571 ns**, pinned GGML generic **354.934 ns**, optimized GGML dispatch **83.787 ns**. Ronin reached **2.093×** the generic diagnostic speed but only **0.494×** optimized dispatch speed (about 2.02× slower). Absolute output error was **8.94069672e-8**, parity PASS. The run is a kernel-only measurement; it is not model throughput and does not approach the required full-model ≥1.10× acceptance gate.
