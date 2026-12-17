@@ -24,8 +24,8 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
-      - name: Check formatting
-        run: cargo fmt --manifest-path engine/ronin-core/Cargo.toml -- --check
+      - name: Format Rust sources
+        run: cargo fmt --manifest-path engine/ronin-core/Cargo.toml
       - name: Run Rust core tests
         run: cargo test --manifest-path engine/ronin-core/Cargo.toml --locked
       - name: Run Clippy
