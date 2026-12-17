@@ -193,3 +193,12 @@ The correctness-only workflow [run 50162181540](https://github.com/orbitalronin9
 Most importantly, Ronin and llama.cpp emitted **identical token IDs for all 12 fixed multilingual corpus cases** with `add_special=false, parse_special=true`. Coverage includes English, Spanish, accented/combining Unicode, CJK, emoji, contractions, digit runs, whitespace/tabs/newlines and embedded control tokens. The workflow uploaded artifact `ronin-qwen35-tokenizer-parity-50162181540` with both ID lists and smoke evidence.
 
 This closes the tokenizer-ID parity gate for the tested corpus, not all possible strings. The chat-template renderer remains a strict text-only subset and has not yet been differentially evaluated against the embedded Jinja template. No transformer layer graph, full prefill/decode, logits parity, generation CLI or full-model speedup is claimed.
+
+
+### E14 — Q4_K token embedding lookup and tied output head (2026-12-17)
+
+Added row-wise Q4_K dequantization for the token embedding matrix, including block/row bounds and byte-length validation. The Qwen3.5 runtime can now fetch a token embedding by ID from the real token_embd.weight tensor. Added final RMSNorm, tied Q4_K vocabulary projection (the pinned GGUF has no separate output.weight), and deterministic greedy selection with non-finite-logit rejection.
+
+The scalar Q4_K row-dequantization tests cover group ordering and malformed requests; the output sampler tests cover deterministic ties and invalid logits. Rust CI passed format, tests and Clippy on commit aed9ce9. The real-model smoke workflow now exercises one actual token row, a complete 248,320-logit tied output projection and greedy selection. Those are functional checks only, not a complete generation path or a speed claim.
+
+A real-weight differential harness is being added around the pinned llama.cpp API: it captures the layer-0 input and layer-1 input for one token, then compares Ronin's complete recurrent block against the upstream model. The same capture also provides an oracle for token embedding row dequantization. The parity thresholds are correctness gates; no full-model throughput result exists yet.
