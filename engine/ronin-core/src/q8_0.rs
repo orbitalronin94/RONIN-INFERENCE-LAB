@@ -131,25 +131,6 @@ pub fn dot_q8_0_dispatch(x: &BlockQ8_0, y: &BlockQ8_0) -> f32 {
     dot_q8_0(x, y)
 }
 
-#[cfg(target_arch = "x86_64")]
-fn has_avx512_vnni() -> bool {
-    if !std::is_x86_feature_detected!("avx512f")
-        || !std::is_x86_feature_detected!("avx512vl") {
-        return false;
-    }
-    // CPUID.(EAX=7, ECX=0):ECX[11] advertises AVX-512 VNNI.
-    std::arch::x86_64::__cpuid_count(7, 0).ecx & (1 << 11) != 0
-}
-
-#[cfg(target_arch = "x86_64")]
-fn has_avx_vnni() -> bool {
-    if !std::is_x86_feature_detected!("avx2") {
-        return false;
-    }
-    // CPUID.(EAX=7, ECX=1):EAX[4] advertises AVX-VNNI.
-    std::arch::x86_64::__cpuid_count(7, 1).eax & (1 << 4) != 0
-}
-
 #[no_mangle]
 pub extern "C" fn ronin_q8_0_simd_kind_ffi() -> u8 {
     q8_0_simd_kind()
