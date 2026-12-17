@@ -93,6 +93,10 @@ jobs:
           grep -Fxq 'manifest_full_attention_layer_count=8' artifacts/ronin-tokenizer-smoke.txt
           grep -Fxq 'zero_copy_tensor_store=PASS' artifacts/ronin-tokenizer-smoke.txt
           grep -Fxq 'tensor_store_count=426' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'sequence_state=PASS' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'sequence_state_bytes=53215232' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'sequence_state_recurrent_layers=24' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'sequence_state_attention_layers=8' artifacts/ronin-tokenizer-smoke.txt
           grep -Fxq 'status=PASS' artifacts/ronin-tokenizer-smoke.txt
 
       - name: Emit Ronin token IDs for fixed multilingual corpus
