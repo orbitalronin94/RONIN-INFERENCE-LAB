@@ -1,6 +1,6 @@
 use ronin_core::formats::{BlockQ4K, BlockQ8K};
 use ronin_core::gguf::{parse, MappedFile, ReadOptions};
-use ronin_core::q4k::{dot_q4k_q8k_ggml_reference, dot_q4k_q8k_scalar};
+use ronin_core::q4k::{dot_q4k_q8k_ggml_reference, dot_q4k_q8k_scalar, q4k_gemv_f32, q4k_gemv_ggml_reference};
 use std::env;
 use std::process::ExitCode;
 
@@ -69,11 +69,47 @@ fn check(path: &str) -> Result<(), String> {
         }
     }
 
+    let mut gemv_checked = false;
+    let mut gemv_tensor_name = String::new();
+    let mut gemv_max_abs = 0.0f32;
+    let mut gemv_features = (0usize, 0usize);
+    for tensor in gguf.tensors.iter().filter(|t| t.ggml_type == 12 && t.dimensions.len() == 2) {
+        let k = usize::try_from(tensor.dimensions[0]).map_err(|_| "Q4_K GEMV K exceeds address space")?;
+        if k == 0 || !k.is_multiple_of(256) { continue; }
+        let data = gguf.tensor_bytes(&mapping, tensor).map_err(|e| e.to_string())?;
+        let mut input = vec![0.0f32; k];
+        for value in &mut input {
+            *value = ((next(&mut state) as i32 as f32) / 2147483648.0) * 0.5;
+        }
+        let ronin = q4k_gemv_f32(data, &tensor.dimensions, &input)?;
+        let ggml = q4k_gemv_ggml_reference(data, &tensor.dimensions, &input)?;
+        for (row, (&actual, &expected)) in ronin.iter().zip(&ggml).enumerate() {
+            let abs = (actual - expected).abs();
+            let tolerance = 5.0e-5 * expected.abs().max(1.0);
+            gemv_max_abs = gemv_max_abs.max(abs);
+            if !actual.is_finite() || !expected.is_finite() || abs > tolerance {
+                return Err(format!("Q4_K GEMV mismatch tensor={} row={} expected={} actual={} abs={} tol={}",
+                    tensor.name, row, expected, actual, abs, tolerance));
+            }
+        }
+        gemv_checked = true;
+        gemv_tensor_name = tensor.name.clone();
+        gemv_features = (k, ronin.len());
+        break;
+    }
+    if !gemv_checked {
+        return Err("no eligible 2D Q4_K matrix found for GEMV differential".into());
+    }
+
     println!("gguf_version={}", gguf.version);
     println!("q4k_tensor_count={}", gguf.tensors.iter().filter(|t| t.ggml_type == 12).count());
     println!("differential_samples={samples}");
     println!("max_absolute_error={max_abs:.9e}");
     println!("max_relative_error={max_rel:.9e}");
+    println!("gemv_tensor={gemv_tensor_name}");
+    println!("gemv_input_features={}", gemv_features.0);
+    println!("gemv_output_features={}", gemv_features.1);
+    println!("gemv_max_absolute_error={gemv_max_abs:.9e}");
     println!("reference=pinned_ggml_generic_q4_K_q8_K_756aea708a097e27c1aa437c4f1a2059c592ab8a");
     println!("status=PASS");
     Ok(())
