@@ -53,14 +53,16 @@ int main(int argc, char **argv) {
         int first_ggml=(rep%2)==0;
         for(int arm=0;arm<2;arm++) {
             int run_ggml=arm==0?first_ggml:!first_ggml;
+            float accumulator=0.0f;
             double start=now_ns();
             for(int i=0;i<iterations;i++) {
                 float value;
                 if(run_ggml) ggml_vec_dot_q4_K_q8_K((int)k,&value,0,w,0,a,0,1);
                 else value=ronin_q4k_row_dot_q8k_ffi((const uint8_t*)w,(const uint8_t*)a,blocks);
-                sink+=value;
+                accumulator+=value;
             }
             double ns=(now_ns()-start)/(double)iterations;
+            sink+=accumulator;
             if(run_ggml) gt[rep]=ns; else rt[rep]=ns;
         }
     }
