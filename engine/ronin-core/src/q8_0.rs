@@ -45,16 +45,25 @@ impl BlockQ8_0 {
 
 /// Quantize 32 activations into the canonical GGML Q8_0 representation.
 pub fn quantize_q8_0(input: &[f32; QK8_0]) -> BlockQ8_0 {
-    let amax = input.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    let mut amax = 0.0f32;
+    let mut signed_max = 0.0f32;
+    for &value in input {
+        if value.abs() > amax {
+            amax = value.abs();
+            signed_max = value;
+        }
+    }
     if amax == 0.0 {
         return BlockQ8_0 { d: 0, qs: [0; QK8_0] };
     }
 
-    let d = amax / 127.0;
-    let inv_d = 1.0 / d;
+    // GGML's canonical Q8_0 convention uses a signed negative inverse scale
+    // so the selected signed maximum maps to -127 exactly.
+    let inverse_scale = -127.0 / signed_max;
+    let d = 1.0 / inverse_scale;
     let mut qs = [0i8; QK8_0];
     for (out, &value) in qs.iter_mut().zip(input) {
-        let q = (value * inv_d).round() as i32;
+        let q = (inverse_scale * value).round() as i32;
         *out = q.clamp(-127, 127) as i8;
     }
     BlockQ8_0 { d: f32_to_fp16(d), qs }
