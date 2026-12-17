@@ -46,17 +46,19 @@ fn read_q4k_block(bytes: &[u8]) -> Result<BlockQ4K, String> {
     })
 }
 
-fn q4k_gemv_impl(
+fn q4k_gemv_into(
     tensor: &[u8],
     dimensions: &[u64],
     input: &[f32],
+    output: &mut [f32],
     reference: bool,
-) -> Result<Vec<f32>, String> {
+) -> Result<(), String> {
     if dimensions.len() != 2 { return Err("Q4_K GEMV requires a 2D tensor".into()); }
     let k = usize::try_from(dimensions[0]).map_err(|_| "input dimension exceeds address space")?;
     let rows = usize::try_from(dimensions[1]).map_err(|_| "output dimension exceeds address space")?;
     if k == 0 || !k.is_multiple_of(256) { return Err("Q4_K GEMV input dimension must be a positive multiple of 256".into()); }
     if input.len() != k { return Err("Q4_K GEMV input length does not match tensor".into()); }
+    if output.len() != rows { return Err("Q4_K GEMV output length does not match tensor".into()); }
     let blocks_per_row = k / 256;
     let expected = rows.checked_mul(blocks_per_row).and_then(|v| v.checked_mul(144))
         .ok_or_else(|| "Q4_K GEMV tensor byte count overflow".to_string())?;
@@ -67,14 +69,12 @@ fn q4k_gemv_impl(
         let values: &[f32; 256] = chunk.try_into().map_err(|_| "invalid activation block")?;
         activations.push(quantize_q8k_block(values));
     }
+    output.fill(0.0);
 
-    let mut output = vec![0.0f32; rows];
-    // Use the row-level AVX2 kernel in the actual Rust GEMV path. Keep the
-    // scalar/reference path available for portable hosts and differential tests.
+    // Use row-level SIMD in the native path; feature detection is once per GEMV.
     #[cfg(target_arch = "x86_64")]
     if !reference && std::is_x86_feature_detected!("avx2")
         && std::is_x86_feature_detected!("fma") {
-        // Feature/CPUID dispatch is paid once per GEMV, never once per output row.
         let use_vnni = q4k_has_avx512_vnni();
         let activation_bytes = activations.as_ptr().cast::<u8>();
         for (row, result) in output.iter_mut().enumerate() {
@@ -89,7 +89,7 @@ fn q4k_gemv_impl(
                 }
             };
         }
-        return Ok(output);
+        return Ok(());
     }
     for (row, result) in output.iter_mut().enumerate() {
         let row_start = row * blocks_per_row * 144;
@@ -104,6 +104,19 @@ fn q4k_gemv_impl(
             *result += dot;
         }
     }
+    Ok(())
+}
+
+fn q4k_gemv_impl(
+    tensor: &[u8],
+    dimensions: &[u64],
+    input: &[f32],
+    reference: bool,
+) -> Result<Vec<f32>, String> {
+    if dimensions.len() != 2 { return Err("Q4_K GEMV requires a 2D tensor".into()); }
+    let rows = usize::try_from(dimensions[1]).map_err(|_| "output dimension exceeds address space")?;
+    let mut output = vec![0.0f32; rows];
+    q4k_gemv_into(tensor, dimensions, input, &mut output, reference)?;
     Ok(output)
 }
 
@@ -133,12 +146,11 @@ pub unsafe extern "C" fn ronin_q4k_gemv_ffi(
     let Some(tensor_len) = rows.checked_mul(k / 256).and_then(|n| n.checked_mul(144)) else { return -1; };
     let weights = unsafe { std::slice::from_raw_parts(tensor, tensor_len) };
     let activations = unsafe { std::slice::from_raw_parts(input, k) };
-    let result = match q4k_gemv_f32(weights, &[k as u64, rows as u64], activations) {
-        Ok(values) => values, Err(_) => return -2,
-    };
     let destination = unsafe { std::slice::from_raw_parts_mut(output, rows) };
-    destination.copy_from_slice(&result);
-    0
+    match q4k_gemv_into(weights, &[k as u64, rows as u64], activations, destination, false) {
+        Ok(()) => 0,
+        Err(_) => -2,
+    }
 }
 
 /// Quantizes one 256-float activation block using the pinned GGML Q8_K
