@@ -109,25 +109,38 @@ jobs:
           from pathlib import Path
           src_path = Path(os.environ["RUNNER_TEMP"]) / "llama-upstream/ggml/src/ggml-cpu/quants.c"
           src = src_path.read_text()
-          lines = src.splitlines()
-          matches = [i for i, line in enumerate(lines) if line == "    *s = sumf;"]
-          if len(matches) != 1:
-              raise SystemExit(f"expected exactly one generic dot result store, found {len(matches)}")
-          i = matches[0]
-          diagnostic = [
-              "    static int ronin_debug_calls = 0;",
-              "    if (ronin_debug_calls++ < 2) {",
-              '        fprintf(stderr, "GGML_INTERNAL n=%d nb=%d d_bits=%u dmin_bits=%u d=%.9g dmin=%.9g q8d=%.9g sumi=%d scale0=%u min0=%u auxsum0=%d sumf=%.9g\\n",',
-              "            n, nb, (unsigned)x[0].d, (unsigned)x[0].dmin,",
-              "            (double)GGML_CPU_FP16_TO_FP32(x[0].d),",
-              "            (double)GGML_CPU_FP16_TO_FP32(x[0].dmin),",
-              "            (double)y[0].d, sumi, (unsigned)scales[0],",
-              "            (unsigned)mins[0], aux32[0], (double)sumf);",
-              "    }",
-              "    *s = sumf;",
-          ]
-          lines[i:i+1] = diagnostic
-          Path("artifacts/quants-diagnostic.c").write_text("\\n".join(lines) + "\\n")
+          signature = "void ggml_vec_dot_q4_K_q8_K_generic("
+          start = src.index(signature)
+          brace = src.index("{", start)
+          depth = 0
+          end = None
+          for pos in range(brace, len(src)):
+              if src[pos] == "{":
+                  depth += 1
+              elif src[pos] == "}":
+                  depth -= 1
+                  if depth == 0:
+                      end = pos
+                      break
+          if end is None:
+              raise SystemExit("could not locate generic dot function end")
+          body = src[brace:end]
+          needle = "    *s = sumf;"
+          if body.count(needle) != 1:
+              raise SystemExit(f"expected one result store inside generic dot, found {body.count(needle)}")
+          diagnostic = """    static int ronin_debug_calls = 0;
+              if (ronin_debug_calls++ < 2) {
+                  fprintf(stderr, "GGML_INTERNAL n=%d nb=%d d_bits=%u dmin_bits=%u d=%.9g dmin=%.9g q8d=%.9g sumi=%d scale0=%u min0=%u auxsum0=%d sumf=%.9g\\n",
+                      n, nb, (unsigned)x[0].d, (unsigned)x[0].dmin,
+                      (double)GGML_CPU_FP16_TO_FP32(x[0].d),
+                      (double)GGML_CPU_FP16_TO_FP32(x[0].dmin),
+                      (double)y[0].d, sumi, (unsigned)scales[0],
+                      (unsigned)mins[0], aux32[0], (double)sumf);
+              }
+          """
+          body = body.replace(needle, diagnostic + needle, 1)
+          src = src[:brace] + body + src[end:]
+          Path("artifacts/quants-diagnostic.c").write_text(src)
           PY
           cc -O3 -march=native -ffunction-sections -fdata-sections \\
             -I "$RUNNER_TEMP/llama-upstream/ggml/include" \\
