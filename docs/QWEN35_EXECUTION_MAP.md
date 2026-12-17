@@ -8,7 +8,17 @@ Pinned target used by the engine audit:
 - SHA-256: `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`
 - llama.cpp oracle: `756aea708a097e27c1aa437c4f1a2059c592ab8a`
 
-The dimensions below are the Qwen3.5-4B text trunk configuration. They are taken from the model's Qwen3.5 config and cross-checked against the pinned llama.cpp Qwen3.5 loader/graph. The GGUF inspector is being extended to print the actual metadata and tensor inventory from the exact quantized file; do not silently substitute config values from a different model revision.
+The dimensions below are now cross-checked against the actual pinned quantized GGUF metadata emitted by Ronin's parser (run 50028554193), and against the pinned llama.cpp Qwen3.5 loader/graph. The parser reports GGUF v3, 44 metadata entries, 426 tensors and 3,021,123,584 tensor bytes.
+
+## Exact GGUF metadata
+
+- `general.architecture`: `qwen35`; `general.name`: `Qwen3.5-4B`; size label: `4.2B`.
+- `qwen35.block_count`: 32; `embedding_length`: 2,560; `feed_forward_length`: 9,216.
+- `qwen35.ssm.inner_size`: 4,096; `ssm.state_size`: 128; `ssm.group_count`: 16; `ssm.time_step_rank`: 32; `ssm.conv_kernel`: 4.
+- `qwen35.attention.recurrent_layers` explicitly marks layers 0,1,2 as recurrent and layer 3 as full attention, repeating every four layers through layer 31. This explicit 32-element mask is the runtime authority.
+- `qwen35.rope.dimension_count`: 64; `rope.dimension_sections`: [11, 11, 10, 0]; `rope.freq_base`: 10,000,000.
+- Tokenizer: `tokenizer.ggml.model=gpt2`, `tokenizer.ggml.pre=qwen35`; GGUF EOS token ID 248046, padding ID 248044, `add_bos_token=false`, `add_eos_token=false`. The chat template is stored in `tokenizer.chat_template`; use that exact template rather than substituting a Transformers default.
+- Tensor inventory: 177 F32 tensors (GGML type 0), 152 Q8_0 tensors (type 8), 97 Q4_K tensors (type 12). All 426 tensor descriptors passed the parser audit.
 
 ## Trunk dimensions
 
@@ -76,6 +86,16 @@ For each trunk layer, mirror the pinned graph:
 6. Add FFN output to the saved post-attention residual.
 
 After layer 31: final RMSNorm, tied embedding/output projection, logits.
+
+## Observed tensor layout
+
+The real GGUF confirms the format split that drives kernel priorities:
+
+- Recurrent layers store `attn_qkv.weight` (2,560 × 8,192), `attn_gate.weight` (2,560 × 4,096), `ssm_alpha/beta.weight` (2,560 × 32) and `ssm_out.weight` (4,096 × 2,560) as Q8_0. Norms, convolution weights, `ssm_a`, and `ssm_dt` are F32.
+- Full-attention layers store Q (2,560 × 8,192), K/V (2,560 × 1,024) and output (4,096 × 2,560) as Q8_0; Q/K norm weights and layer norms are F32.
+- All three dense FFN matrices are Q4_K: gate/up (2,560 × 9,216), down (9,216 × 2,560).
+
+This means Q8_0 is not a peripheral format: it is used across the attention and DeltaNet projection path, while Q4_K dominates the dense FFN matrices. Both paths need compiled-GGML differential validation before layer execution.
 
 ## Runtime order to implement and validate
 
