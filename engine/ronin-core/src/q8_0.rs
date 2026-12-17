@@ -132,6 +132,51 @@ pub fn dot_q8_0_dispatch(x: &BlockQ8_0, y: &BlockQ8_0) -> f32 {
 }
 
 #[cfg(target_arch = "x86_64")]
+fn has_avx_vnni() -> bool {
+    if !std::is_x86_feature_detected!("avx2") {
+        return false;
+    }
+    // CPUID.(EAX=7, ECX=1):EAX[4] advertises AVX-VNNI.
+    unsafe { std::arch::x86_64::__cpuid_count(7, 1).eax & (1 << 4) != 0 }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32 {
+    use std::arch::x86_64::*;
+    let mut acc = _mm256_setzero_ps();
+    for block in 0..blocks {
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        // AVX-VNNI dpbusd: abs(Q8) is unsigned, sign(Q8_y, Q8_x) is signed.
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let mut sums = _mm256_setzero_si256();
+        unsafe {
+            core::arch::asm!(
+                "vpdpbusd {acc}, {lhs}, {rhs}",
+                acc = inout(ymm_reg) sums,
+                lhs = in(ymm_reg) ax,
+                rhs = in(ymm_reg) sy,
+                options(nomem, nostack)
+            );
+        }
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc);
+    }
+    let low = _mm256_castps256_ps128(acc);
+    let high = _mm256_extractf128_ps(acc, 1);
+    let pair = _mm_add_ps(low, high);
+    let quad = _mm_add_ps(pair, _mm_movehl_ps(pair, pair));
+    let total = _mm_add_ss(quad, _mm_movehdup_ps(quad));
+    _mm_cvtss_f32(total)
+}
+
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn dot_q8_0_row_avx2(x: *const u8, y: *const u8, blocks: usize) -> f32 {
     use std::arch::x86_64::*;
@@ -167,9 +212,12 @@ fn dot_q8_0_row_bytes(weights: &[u8], activations: &[[u8; Q8_0_BLOCK_BYTES]]) ->
     #[cfg(target_arch = "x86_64")]
     if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") {
         // SAFETY: slices have exact block-aligned lengths and contain all blocks.
-        return unsafe {
-            dot_q8_0_row_avx2(weights.as_ptr(), activations.as_ptr().cast(), activations.len())
-        };
+        let x = weights.as_ptr();
+        let y = activations.as_ptr().cast();
+        if has_avx_vnni() {
+            return unsafe { dot_q8_0_row_avxvnni(x, y, activations.len()) };
+        }
+        return unsafe { dot_q8_0_row_avx2(x, y, activations.len()) };
     }
     let mut result = 0.0f32;
     for (block, activation) in activations.iter().enumerate() {
@@ -191,6 +239,10 @@ pub unsafe extern "C" fn ronin_q8_0_row_dot_ffi(
     }
     #[cfg(target_arch = "x86_64")]
     if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") {
+        if has_avx_vnni() {
+            // SAFETY: CPUID confirms AVX-VNNI and AVX2 detection confirms OS YMM state.
+            return unsafe { dot_q8_0_row_avxvnni(weights, activations, block_count) };
+        }
         // SAFETY: the C ABI contract and checked byte-count bound cover every block.
         return unsafe { dot_q8_0_row_avx2(weights, activations, block_count) };
     }
