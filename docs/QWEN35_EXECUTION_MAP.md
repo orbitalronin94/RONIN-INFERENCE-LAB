@@ -121,3 +121,12 @@ No full-model performance claim until:
 - same-runner, same-job paired runs show at least 1.10× llama.cpp end-to-end generation throughput without quality regression.
 
 Kernel-only measurements remain diagnostic.
+
+
+## Implemented bring-up since the initial map (2026-12-17)
+
+- `Qwen35Config` now reads and validates the real GGUF architecture dimensions, explicit 32-layer recurrent mask, attention head counts, SSM dimensions and paired MRoPE sections.
+- `Qwen35Manifest` checks the full expected tensor inventory, shape and GGML type: 426 descriptors, 24 recurrent layers, 8 full-attention layers, tied token embedding/output contract.
+- `Qwen35TensorStore` provides named, read-only mmap-backed tensor byte views after manifest validation. The real-model smoke audit accesses the embedding matrix, layer-0 recurrent QKV projection and layer-3 full-attention Q projection without copying payload bytes.
+- The text-only chat-template renderer and executable GPT-2/Qwen35 BPE tokenizer are implemented, but exact token-ID parity against pinned llama.cpp is not yet established. A 12-case multilingual differential workflow is in progress.
+- No layer graph, complete prefill/decode, logits parity, generation CLI or full-model performance result exists yet. The next graph milestone must bind and execute one full recurrent or full-attention block with intermediate tensor comparisons before attempting all 32 layers.
