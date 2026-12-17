@@ -24,8 +24,6 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
-      - name: Resolve and lock Rust dependencies
-        run: cargo generate-lockfile --manifest-path engine/ronin-core/Cargo.toml
       - name: Format Rust sources
         run: |
           cargo fmt --manifest-path engine/ronin-core/Cargo.toml
