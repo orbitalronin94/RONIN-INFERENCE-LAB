@@ -6,6 +6,7 @@ use ronin_core::qwen35_manifest::Qwen35Manifest;
 use ronin_core::qwen35_tensors::Qwen35TensorStore;
 use ronin_core::qwen35_state::Qwen35SequenceState;
 use ronin_core::qwen35_recurrent::forward_recurrent_layer_token;
+use ronin_core::qwen35_output::{greedy_token, output_logits, token_embedding};
 use std::env;
 use std::process::ExitCode;
 
@@ -26,6 +27,20 @@ fn inspect(path: &str) -> Result<(), String> {
     let layer_output = forward_recurrent_layer_token(
         &tensors, &mut sequence_state, &model_config, 0, &layer_input,
     )?;
+    let embedding_smoke = token_embedding(&tensors, &model_config, 42)?;
+    if embedding_smoke.len() != model_config.embedding_length
+        || embedding_smoke.iter().any(|value| !value.is_finite()) {
+        return Err("real Qwen3.5 token embedding lookup produced invalid values".into());
+    }
+    let logits_smoke = output_logits(&tensors, &model_config, &layer_output)?;
+    if logits_smoke.len() != model_config.vocab_size
+        || logits_smoke.iter().any(|value| !value.is_finite()) {
+        return Err("real Qwen3.5 tied output projection produced invalid logits".into());
+    }
+    let greedy_smoke = greedy_token(&logits_smoke)?;
+    if greedy_smoke as usize >= model_config.vocab_size {
+        return Err("greedy sampler selected an out-of-vocabulary token".into());
+    }
     if layer_output.len() != model_config.embedding_length || layer_output.iter().any(|value| !value.is_finite()) {
         return Err("real Qwen3.5 recurrent layer smoke produced invalid hidden state".into());
     }
@@ -76,6 +91,12 @@ fn inspect(path: &str) -> Result<(), String> {
     println!("sequence_state_attention_layers={}", sequence_state.attention_layers.len());
     println!("recurrent_layer0=PASS");
     println!("recurrent_layer0_output_length={}", layer_output.len());
+    println!("token_embedding_lookup=PASS");
+    println!("token_embedding_length={}", embedding_smoke.len());
+    println!("tied_output_logits=PASS");
+    println!("logits_length={}", logits_smoke.len());
+    println!("greedy_sampler=PASS");
+    println!("greedy_token_id={}", greedy_smoke);
     println!("tokenizer_model={}", tokenizer.model);
     println!("tokenizer_pre={}", tokenizer.pre);
     println!("vocab_size={}", tokenizer.vocab_size());
