@@ -50,7 +50,7 @@ int main(int argc, char **argv) {
     double gt[reps],rt[reps]; volatile float sink=0;
     for(int warm=0;warm<100;warm++) {
         ggml_vec_dot_q4_K_q8_K_generic((int)k,&ggml_generic,0,w,0,a,0,1);
-        ronin=ronin_q4k_row_dot_q8k_ffi((const uint8_t*)w,(const uint8_t*)a,blocks); sink+=ggml+ronin;
+        ronin=ronin_q4k_row_dot_q8k_ffi((const uint8_t*)w,(const uint8_t*)a,blocks); sink+=ggml_generic+ronin;
     }
     for(int rep=0;rep<reps;rep++) {
         int first_ggml=(rep%2)==0;
