@@ -55,8 +55,8 @@ pub fn dot_q4k_q8k_ggml_reference(x: &BlockQ4K, y: &BlockQ8K) -> f32 {
     let mut accum = [0i32; 8];
     let mut q = 0usize;
     let mut a = 0usize;
-    for group in 0..8 {
-        let scale = i32::from(scales[group]);
+    for &scale_byte in &scales {
+        let scale = i32::from(scale_byte);
         for _ in 0..4 {
             for lane in 0..8 {
                 accum[lane] += scale
