@@ -88,6 +88,9 @@ jobs:
           cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin tokenizer_inspect -- "models/$MODEL_FILE" | tee artifacts/ronin-tokenizer-smoke.txt
           grep -Fxq 'executable_tokenizer=PASS' artifacts/ronin-tokenizer-smoke.txt
           grep -Fxq 'chat_template_render=PASS' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'manifest_tensor_count=426' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'manifest_recurrent_layer_count=24' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'manifest_full_attention_layer_count=8' artifacts/ronin-tokenizer-smoke.txt
           grep -Fxq 'status=PASS' artifacts/ronin-tokenizer-smoke.txt
 
       - name: Emit Ronin token IDs for fixed multilingual corpus
