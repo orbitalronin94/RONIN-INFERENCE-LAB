@@ -227,6 +227,22 @@ jobs:
           artifacts/gated_delta_net_ggml_diff | tee artifacts/gated-delta-net-ggml-differential.txt
           grep -Fxq 'parity=PASS' artifacts/gated-delta-net-ggml-differential.txt
 
+      - name: Differential-test grouped multi-token Gated DeltaNet against compiled GGML
+        run: |
+          set -euo pipefail
+          cc -O3 -march=native -Wl,--gc-sections \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/src" \
+            engine/bench/gated_delta_net_sequence_ggml_diff.c \
+            -L "$RUNNER_TEMP/llama-upstream/build/bin" \
+            -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" \
+            -lggml-cpu -lggml-base \
+            engine/ronin-core/target/release/libronin_core.a \
+            -lm -ldl -pthread -lrt -lutil -lstdc++ \
+            -o artifacts/gated_delta_net_sequence_ggml_diff
+          artifacts/gated_delta_net_sequence_ggml_diff | tee artifacts/gated-delta-net-sequence-ggml-differential.txt
+          grep -Fxq 'parity=PASS' artifacts/gated-delta-net-sequence-ggml-differential.txt
+
       - name: Differential-test causal SSM convolution window against compiled GGML
         run: |
           set -euo pipefail
