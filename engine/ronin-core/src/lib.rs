@@ -27,3 +27,6 @@ pub mod qwen35_state;
 pub mod qwen35_recurrent;
 
 pub mod qwen35_output;
+
+pub mod qwen35_attention;
+pub mod qwen35_model;
