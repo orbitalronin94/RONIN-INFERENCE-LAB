@@ -53,6 +53,7 @@ impl Default for ChatTemplateOptions {
     }
 }
 
+#[derive(Debug)]
 pub struct Qwen35ChatTemplate;
 
 impl Qwen35ChatTemplate {
