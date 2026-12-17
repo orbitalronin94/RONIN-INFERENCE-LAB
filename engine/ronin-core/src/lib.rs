@@ -8,6 +8,7 @@ pub mod gguf;
 pub mod q4k;
 pub mod q8_0;
 pub mod ops;
+pub mod gated_delta_net;
 
 pub const ENGINE_NAME: &str = "Ronin";
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
