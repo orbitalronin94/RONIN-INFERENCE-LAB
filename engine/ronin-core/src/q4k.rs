@@ -526,6 +526,43 @@ mod tests {
                 "case {case}: expected={expected} actual={actual} diff={}", (expected - actual).abs());
         }
     }
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx2_fma_block_kernel_matches_scalar_on_random_blocks() {
+        if !std::is_x86_feature_detected!("avx2") || !std::is_x86_feature_detected!("fma") {
+            return;
+        }
+        let mut state = 0x8c31_74a9_2de0_551bu64;
+        for case in 0..4096 {
+            let mut x = BlockQ4K { d: 0x2c00, dmin: 0x2800, scales: [0; 12], qs: [0; 128] };
+            for v in &mut x.scales { *v = next(&mut state) as u8; }
+            for v in &mut x.qs { *v = next(&mut state) as u8; }
+            let mut y = BlockQ8K { d: 0.015625, qs: [0; 256], bsums: [0; 16] };
+            for v in &mut y.qs { *v = ((next(&mut state) % 255) as i16 - 127) as i8; }
+            for group in 0..16 {
+                let sum: i32 = y.qs[group * 16..group * 16 + 16]
+                    .iter().map(|&v| i32::from(v)).sum();
+                y.bsums[group] = sum as i16;
+            }
+
+            let mut q4_bytes = Vec::with_capacity(144);
+            q4_bytes.extend_from_slice(&x.d.to_le_bytes());
+            q4_bytes.extend_from_slice(&x.dmin.to_le_bytes());
+            q4_bytes.extend_from_slice(&x.scales);
+            q4_bytes.extend_from_slice(&x.qs);
+            let mut q8_bytes = Vec::with_capacity(292);
+            q8_bytes.extend_from_slice(&y.d.to_le_bytes());
+            q8_bytes.extend(y.qs.iter().map(|&v| v as u8));
+            for value in y.bsums { q8_bytes.extend_from_slice(&value.to_le_bytes()); }
+
+            let expected = dot_q4k_q8k_scalar(&x, &y);
+            let actual = unsafe { q4k_block_dot_avx2(q4_bytes.as_ptr(), q8_bytes.as_ptr()) };
+            let tolerance = 3.0e-5 * expected.abs().max(1.0);
+            assert!((actual - expected).abs() <= tolerance,
+                "case {case}: expected={expected} actual={actual} diff={}", (actual - expected).abs());
+        }
+    }
+
 }
 
 
