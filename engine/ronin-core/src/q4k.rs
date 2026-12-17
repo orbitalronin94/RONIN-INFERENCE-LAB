@@ -32,6 +32,55 @@ pub fn unpack_scale_min(scales: &[u8; 12], group: usize) -> (u8, u8) {
     }
 }
 
+/// Independent scalar reference following the pinned GGML generic Q4_K × Q8_K
+/// accumulation order (ggml/src/ggml-cpu/quants.c at 756aea708a097e27c1aa437c4f1a2059c592ab8a).
+pub fn dot_q4k_q8k_ggml_reference(x: &BlockQ4K, y: &BlockQ8K) -> f32 {
+    let mut unpacked = [0i8; 256];
+    for j in 0..4 {
+        for lane in 0..32 {
+            let packed = x.qs[j * 32 + lane];
+            unpacked[j * 64 + lane] = (packed & 0x0f) as i8;
+            unpacked[j * 64 + lane + 32] = (packed >> 4) as i8;
+        }
+    }
+
+    let mut scales = [0u8; 8];
+    let mut mins = [0u8; 8];
+    for group in 0..8 {
+        let (scale, min) = unpack_scale_min(&x.scales, group);
+        scales[group] = scale;
+        mins[group] = min;
+    }
+
+    let mut accum = [0i32; 8];
+    let mut q = 0usize;
+    let mut a = 0usize;
+    for group in 0..8 {
+        let scale = i32::from(scales[group]);
+        for _ in 0..4 {
+            for lane in 0..8 {
+                accum[lane] += scale
+                    * i32::from(y.qs[q + lane])
+                    * i32::from(unpacked[a + lane]);
+            }
+            q += 8;
+            a += 8;
+        }
+    }
+
+    let mut min_correction = 0i32;
+    for j in 0..16 {
+        min_correction += i32::from(y.bsums[j]) * i32::from(mins[j / 2]);
+    }
+    let d = fp16_to_f32(x.d) * y.d;
+    let dmin = fp16_to_f32(x.dmin) * y.d;
+    let mut result = -dmin * min_correction as f32;
+    for value in accum {
+        result += d * value as f32;
+    }
+    result
+}
+
 /// Computes one 256-element quantized block dot product. Q8_K bsums must be
 /// the canonical sums of each consecutive 16-value group.
 pub fn dot_q4k_q8k_scalar(x: &BlockQ4K, y: &BlockQ8K) -> f32 {
