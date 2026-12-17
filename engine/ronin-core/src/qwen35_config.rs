@@ -5,7 +5,7 @@
 
 use crate::gguf::{GgufFile, Scalar, Value};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Qwen35Config {
     pub block_count: usize,
     pub embedding_length: usize,
@@ -15,6 +15,8 @@ pub struct Qwen35Config {
     pub attention_key_length: usize,
     pub attention_value_length: usize,
     pub context_length: usize,
+    pub rope_freq_base: f32,
+    pub rms_norm_epsilon: f32,
     pub rope_dimension_count: usize,
     pub rope_dimension_sections: Vec<usize>,
     pub ssm_inner_size: usize,
@@ -41,6 +43,8 @@ impl Qwen35Config {
         let attention_key_length = positive_usize(gguf, "qwen35.attention.key_length")?;
         let attention_value_length = positive_usize(gguf, "qwen35.attention.value_length")?;
         let context_length = positive_usize(gguf, "qwen35.context_length")?;
+        let rope_freq_base = positive_f32(gguf, "qwen35.rope.freq_base")?;
+        let rms_norm_epsilon = positive_f32(gguf, "qwen35.attention.layer_norm_rms_epsilon")?;
         let rope_dimension_count = positive_usize(gguf, "qwen35.rope.dimension_count")?;
         let rope_dimension_sections = usize_array(gguf, "qwen35.rope.dimension_sections")?;
         let ssm_inner_size = positive_usize(gguf, "qwen35.ssm.inner_size")?;
@@ -92,6 +96,7 @@ impl Qwen35Config {
             block_count, embedding_length, feed_forward_length,
             attention_head_count, attention_head_count_kv,
             attention_key_length, attention_value_length, context_length,
+            rope_freq_base, rms_norm_epsilon,
             rope_dimension_count, rope_dimension_sections,
             ssm_inner_size, ssm_state_size, ssm_group_count,
             ssm_time_step_rank, ssm_conv_kernel, recurrent_layers, vocab_size,
@@ -118,6 +123,17 @@ fn string(gguf: &GgufFile, key: &str) -> Result<String, String> {
         Value::String(value) => Ok(value.clone()),
         _ => Err(format!("GGUF metadata {key} must be a string")),
     }
+}
+
+fn positive_f32(gguf: &GgufFile, key: &str) -> Result<f32, String> {
+    let value = match get(gguf, key)? {
+        Value::Float(value) => *value as f32,
+        _ => return Err(format!("GGUF metadata {key} must be a floating-point value")),
+    };
+    if !value.is_finite() || value <= 0.0 {
+        return Err(format!("GGUF metadata {key} must be finite and positive"));
+    }
+    Ok(value)
 }
 
 fn positive_usize(gguf: &GgufFile, key: &str) -> Result<usize, String> {
@@ -162,6 +178,8 @@ mod tests {
                 ("qwen35.attention.key_length".into(), Value::Unsigned(256)),
                 ("qwen35.attention.value_length".into(), Value::Unsigned(256)),
                 ("qwen35.context_length".into(), Value::Unsigned(262144)),
+                ("qwen35.rope.freq_base".into(), Value::Float(10_000_000.0)),
+                ("qwen35.attention.layer_norm_rms_epsilon".into(), Value::Float(1.0e-6)),
                 ("qwen35.rope.dimension_count".into(), Value::Unsigned(64)),
                 ("qwen35.rope.dimension_sections".into(), Value::Array(vec![
                     Scalar::Unsigned(11), Scalar::Unsigned(11), Scalar::Unsigned(10), Scalar::Unsigned(0),
