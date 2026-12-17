@@ -150,7 +150,6 @@ fn has_avx_vnni() -> bool {
     std::arch::x86_64::__cpuid_count(7, 1).eax & (1 << 4) != 0
 }
 
-#[inline]
 #[no_mangle]
 pub extern "C" fn ronin_q8_0_simd_kind_ffi() -> u8 {
     q8_0_simd_kind()
