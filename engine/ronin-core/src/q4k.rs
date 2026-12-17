@@ -397,71 +397,94 @@ fn q4k_has_avx512_vnni() -> bool {
 unsafe fn q4k_row_dot_avx2(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
     use std::arch::x86_64::*;
     let mask = _mm256_set1_epi8(0x0f);
-    let mut acc = _mm256_setzero_ps();
-    let mut acc_m = _mm_setzero_ps();
-    for block in 0..blocks {
-        let w = unsafe { q4.add(block * 144) };
-        let a = unsafe { q8.add(block * 292) };
-        let d_bits = unsafe { u16::from_le_bytes([*w, *w.add(1)]) };
-        let dmin_bits = unsafe { u16::from_le_bytes([*w.add(2), *w.add(3)]) };
-        let activation_scale = unsafe {
-            f32::from_le_bytes([*a, *a.add(1), *a.add(2), *a.add(3)])
-        };
-        // Unpack all eight scale/min fields in the same packed-u32 order as
-        // GGML, then compute the min correction with one vector reduction.
-        let mut packed = [0u32; 4];
-        for (i, slot) in packed.iter_mut().take(3).enumerate() {
-            let offset = 4 + i * 4;
-            *slot = u32::from_le_bytes(unsafe {
-                [*w.add(offset), *w.add(offset+1), *w.add(offset+2), *w.add(offset+3)]
-            });
-        }
-        packed[3] = ((packed[2] >> 4) & 0x0f0f_0f0f)
-            | (((packed[1] >> 6) & 0x0303_0303) << 4);
-        let aux = packed[1] & 0x3f3f_3f3f;
-        packed[1] = (packed[2] & 0x0f0f_0f0f)
-            | (((packed[0] >> 6) & 0x0303_0303) << 4);
-        packed[2] = aux;
-        packed[0] &= 0x3f3f_3f3f;
+    let mut acc0 = _mm256_setzero_ps();
+    let mut acc1 = _mm256_setzero_ps();
+    let mut acc2 = _mm256_setzero_ps();
+    let mut acc3 = _mm256_setzero_ps();
+    let mut min0 = _mm_setzero_ps();
+    let mut min1 = _mm_setzero_ps();
+    let mut min2 = _mm_setzero_ps();
+    let mut min3 = _mm_setzero_ps();
 
-        let mut scales = [0i16; 8];
-        for (group, slot) in scales.iter_mut().enumerate() {
-            *slot = ((packed[group / 4] >> ((group % 4) * 8)) & 0xff) as i16;
-        }
-        let all_fields = _mm256_cvtepu8_epi16(_mm_set_epi32(
-            packed[3] as i32, packed[2] as i32, packed[1] as i32, packed[0] as i32));
-        let mins = _mm256_extracti128_si256(all_fields, 1);
-        let q8_sums = unsafe { _mm256_loadu_si256(a.add(260).cast()) };
-        let paired_sums = _mm_hadd_epi16(
-            _mm256_castsi256_si128(q8_sums),
-            _mm256_extracti128_si256(q8_sums, 1));
-        let min_products = _mm_madd_epi16(mins, paired_sums);
-        let dmin = -activation_scale * fp16_to_f32(dmin_bits);
-        acc_m = _mm_fmadd_ps(
-            _mm_set1_ps(dmin), _mm_cvtepi32_ps(min_products), acc_m);
+    macro_rules! process_block {
+        ($index:expr, $acc:ident, $min_acc:ident) => {{
+            let w = unsafe { q4.add($index * 144) };
+            let a = unsafe { q8.add($index * 292) };
+            let d_bits = unsafe { u16::from_le_bytes([*w, *w.add(1)]) };
+            let dmin_bits = unsafe { u16::from_le_bytes([*w.add(2), *w.add(3)]) };
+            let activation_scale = unsafe {
+                f32::from_le_bytes([*a, *a.add(1), *a.add(2), *a.add(3)])
+            };
+            let mut packed = [0u32; 4];
+            for (i, slot) in packed.iter_mut().take(3).enumerate() {
+                let offset = 4 + i * 4;
+                *slot = u32::from_le_bytes(unsafe {
+                    [*w.add(offset), *w.add(offset+1), *w.add(offset+2), *w.add(offset+3)]
+                });
+            }
+            packed[3] = ((packed[2] >> 4) & 0x0f0f_0f0f)
+                | (((packed[1] >> 6) & 0x0303_0303) << 4);
+            let aux = packed[1] & 0x3f3f_3f3f;
+            packed[1] = (packed[2] & 0x0f0f_0f0f)
+                | (((packed[0] >> 6) & 0x0303_0303) << 4);
+            packed[2] = aux;
+            packed[0] &= 0x3f3f_3f3f;
 
-        let mut sumi = _mm256_setzero_si256();
-        for chunk in 0..4 {
-            let packed = unsafe { _mm256_loadu_si256(w.add(16 + chunk*32).cast()) };
-            let q4l = _mm256_and_si256(packed, mask);
-            let q4h = _mm256_and_si256(_mm256_srli_epi16(packed, 4), mask);
-            let q8l = unsafe { _mm256_loadu_si256(a.add(4 + chunk*64).cast()) };
-            let q8h = unsafe { _mm256_loadu_si256(a.add(36 + chunk*64).cast()) };
-            let p16l = _mm256_maddubs_epi16(q4l, q8l);
-            let p16h = _mm256_maddubs_epi16(q4h, q8h);
-            let pl = _mm256_madd_epi16(_mm256_set1_epi16(scales[chunk*2]), p16l);
-            let ph = _mm256_madd_epi16(_mm256_set1_epi16(scales[chunk*2+1]), p16h);
-            sumi = _mm256_add_epi32(sumi, _mm256_add_epi32(pl, ph));
-        }
-        let d = activation_scale * fp16_to_f32(d_bits);
-        acc = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(sumi), acc);
+            let mut scales = [0i16; 8];
+            for (group, slot) in scales.iter_mut().enumerate() {
+                *slot = ((packed[group / 4] >> ((group % 4) * 8)) & 0xff) as i16;
+            }
+            let all_fields = _mm256_cvtepu8_epi16(_mm_set_epi32(
+                packed[3] as i32, packed[2] as i32, packed[1] as i32, packed[0] as i32));
+            let mins = _mm256_extracti128_si256(all_fields, 1);
+            let q8_sums = unsafe { _mm256_loadu_si256(a.add(260).cast()) };
+            let paired_sums = _mm_hadd_epi16(
+                _mm256_castsi256_si128(q8_sums),
+                _mm256_extracti128_si256(q8_sums, 1));
+            let min_products = _mm_madd_epi16(mins, paired_sums);
+            let dmin = -activation_scale * fp16_to_f32(dmin_bits);
+            $min_acc = _mm_fmadd_ps(
+                _mm_set1_ps(dmin), _mm_cvtepi32_ps(min_products), $min_acc);
+
+            let mut sumi = _mm256_setzero_si256();
+            for chunk in 0..4 {
+                let packed_q4 = unsafe { _mm256_loadu_si256(w.add(16 + chunk*32).cast()) };
+                let q4l = _mm256_and_si256(packed_q4, mask);
+                let q4h = _mm256_and_si256(_mm256_srli_epi16(packed_q4, 4), mask);
+                let q8l = unsafe { _mm256_loadu_si256(a.add(4 + chunk*64).cast()) };
+                let q8h = unsafe { _mm256_loadu_si256(a.add(36 + chunk*64).cast()) };
+                let p16l = _mm256_maddubs_epi16(q4l, q8l);
+                let p16h = _mm256_maddubs_epi16(q4h, q8h);
+                let pl = _mm256_madd_epi16(_mm256_set1_epi16(scales[chunk*2]), p16l);
+                let ph = _mm256_madd_epi16(_mm256_set1_epi16(scales[chunk*2+1]), p16h);
+                sumi = _mm256_add_epi32(sumi, _mm256_add_epi32(pl, ph));
+            }
+            let d = activation_scale * fp16_to_f32(d_bits);
+            $acc = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(sumi), $acc);
+        }};
     }
+
+    let mut base = 0usize;
+    while base + 4 <= blocks {
+        process_block!(base, acc0, min0);
+        process_block!(base + 1, acc1, min1);
+        process_block!(base + 2, acc2, min2);
+        process_block!(base + 3, acc3, min3);
+        base += 4;
+    }
+    while base < blocks {
+        process_block!(base, acc0, min0);
+        base += 1;
+    }
+
+    let acc = _mm256_add_ps(_mm256_add_ps(acc0, acc1), _mm256_add_ps(acc2, acc3));
     let low = _mm256_castps256_ps128(acc);
     let high = _mm256_extractf128_ps(acc, 1);
     let pair = _mm_add_ps(low, high);
     let quad = _mm_add_ps(pair, _mm_movehl_ps(pair, pair));
     let total = _mm_add_ss(quad, _mm_shuffle_ps(quad, quad, 0x55));
-    let min_pair = _mm_add_ps(acc_m, _mm_movehl_ps(acc_m, acc_m));
+    let min_acc = _mm_add_ps(_mm_add_ps(min0, min1), _mm_add_ps(min2, min3));
+    let min_pair = _mm_add_ps(min_acc, _mm_movehl_ps(min_acc, min_acc));
     let min_total = _mm_add_ss(min_pair, _mm_movehdup_ps(min_pair));
     _mm_cvtss_f32(total) + _mm_cvtss_f32(min_total)
 }
