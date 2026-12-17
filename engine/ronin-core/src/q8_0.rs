@@ -163,7 +163,13 @@ pub fn q8_0_gemv_f32(
     if !remainder.is_empty() {
         return Err("Q8_0 GEMV activation tail is not block-aligned".into());
     }
-    let activations: Vec<BlockQ8_0> = input_blocks.iter().map(quantize_q8_0).collect();
+    let mut activations = Vec::with_capacity(input_blocks.len());
+    for values in input_blocks {
+        let block = quantize_q8_0(values);
+        let mut bytes = [0u8; Q8_0_BLOCK_BYTES];
+        block.write_bytes(&mut bytes)?;
+        activations.push(bytes);
+    }
 
     let mut output = vec![0.0f32; rows];
     for (row, result) in output.iter_mut().enumerate() {
@@ -171,11 +177,7 @@ pub fn q8_0_gemv_f32(
         for (block_index, activation) in activations.iter().enumerate() {
             let start = row_start + block_index * Q8_0_BLOCK_BYTES;
             let weight = &tensor[start..start + Q8_0_BLOCK_BYTES];
-            *result += dot_q8_0_bytes(weight, &{
-                let mut bytes = [0u8; Q8_0_BLOCK_BYTES];
-                activations[block_index].write_bytes(&mut bytes)?;
-                bytes
-            });
+            *result += dot_q8_0_bytes(weight, &activations[block_index]);
         }
     }
     Ok(output)
