@@ -239,69 +239,6 @@ pub unsafe extern "C" fn ronin_q4k_dot_q8k_ffi(q4: *const u8, q8: *const u8) -> 
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
-unsafe fn q4k_block_dot_avx2(w: *const u8, a: *const u8) -> f32 {
-    use std::arch::x86_64::*;
-
-    let d_bits = unsafe { u16::from_le_bytes([*w, *w.add(1)]) };
-    let dmin_bits = unsafe { u16::from_le_bytes([*w.add(2), *w.add(3)]) };
-    let activation_scale = unsafe {
-        f32::from_le_bytes([*a, *a.add(1), *a.add(2), *a.add(3)])
-    };
-
-    // Decode the eight scale/min values once. Each Q4_K group contains 32
-    // values; the four packed 32-byte chunks carry low/high groups in pairs.
-    let mut scales = [0i16; 8];
-    let mut min_sum = 0i32;
-    for (group, scale_slot) in scales.iter_mut().enumerate() {
-        let (scale, min) = if group < 4 {
-            (unsafe { *w.add(4 + group) } & 0x3f,
-             unsafe { *w.add(8 + group) } & 0x3f)
-        } else {
-            let hi = group - 4;
-            (unsafe { *w.add(12 + hi) } & 0x0f | ((unsafe { *w.add(4 + hi) } >> 6) << 4),
-             unsafe { *w.add(12 + hi) } >> 4 | ((unsafe { *w.add(8 + hi) } >> 6) << 4))
-        };
-        *scale_slot = i16::from(scale);
-        let bsum_offset = 260 + group * 4;
-        let b0 = unsafe { i16::from_le_bytes([*a.add(bsum_offset), *a.add(bsum_offset + 1)]) };
-        let b1 = unsafe { i16::from_le_bytes([*a.add(bsum_offset + 2), *a.add(bsum_offset + 3)]) };
-        min_sum += i32::from(min) * (i32::from(b0) + i32::from(b1));
-    }
-
-    // Match GGML's AVX2 structure: process two 32-value groups per packed
-    // chunk, apply each group's scale in the integer lanes, and accumulate
-    // four chunks before converting to float. This avoids eight horizontal
-    // reductions and eight scalar dot extractions per Q4_K block.
-    let mask = _mm256_set1_epi8(0x0f);
-    let mut sumi = _mm256_setzero_si256();
-    for chunk in 0..4 {
-        let packed = unsafe { _mm256_loadu_si256(w.add(16 + chunk * 32).cast()) };
-        let q4_low = _mm256_and_si256(packed, mask);
-        let q4_high = _mm256_and_si256(_mm256_srli_epi16(packed, 4), mask);
-
-        let q8_low = unsafe { _mm256_loadu_si256(a.add(4 + chunk * 64).cast()) };
-        let q8_high = unsafe { _mm256_loadu_si256(a.add(36 + chunk * 64).cast()) };
-
-        let low_pairs = _mm256_maddubs_epi16(q4_low, q8_low);
-        let high_pairs = _mm256_maddubs_epi16(q4_high, q8_high);
-        let low_scaled = _mm256_madd_epi16(_mm256_set1_epi16(scales[chunk * 2]), low_pairs);
-        let high_scaled = _mm256_madd_epi16(_mm256_set1_epi16(scales[chunk * 2 + 1]), high_pairs);
-        sumi = _mm256_add_epi32(sumi, _mm256_add_epi32(low_scaled, high_scaled));
-    }
-
-    let d = activation_scale * fp16_to_f32(d_bits);
-    let dmin = -activation_scale * fp16_to_f32(dmin_bits);
-    let scaled_lanes = _mm256_mul_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(sumi));
-    let low = _mm256_castps256_ps128(scaled_lanes);
-    let high = _mm256_extractf128_ps(scaled_lanes, 1);
-    let pair = _mm_add_ps(low, high);
-    let quad = _mm_add_ps(pair, _mm_movehl_ps(pair, pair));
-    let total = _mm_add_ss(quad, _mm_shuffle_ps(quad, quad, 0x55));
-    _mm_cvtss_f32(total) + dmin * min_sum as f32
-}
-
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma")]
 unsafe fn q4k_row_dot_avx2(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
     use std::arch::x86_64::*;
     let mask = _mm256_set1_epi8(0x0f);
