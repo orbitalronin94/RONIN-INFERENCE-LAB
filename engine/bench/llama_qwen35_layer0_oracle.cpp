@@ -30,7 +30,7 @@ int main(int argc, char ** argv) {
     }
 
     auto context_params = llama_context_default_params();
-    context_params.n_ctx = 8;
+    context_params.n_ctx = 64;
     context_params.n_batch = 1;
     context_params.n_ubatch = 1;
     context_params.n_seq_max = 1;
@@ -60,11 +60,11 @@ int main(int argc, char ** argv) {
         llama_backend_free();
         return 3;
     }
-    const llama_token token = prompt_tokens[0];
+    llama_token token = prompt_tokens[0];
 
     llama_set_embeddings_layer_inp(context, 0, true);
     llama_set_embeddings_layer_inp(context, 1, true);
-    llama_batch batch = llama_batch_get_one(const_cast<llama_token *>(&token), 1);
+    llama_batch batch = llama_batch_get_one(&token, 1);
     const int32_t decode_status = llama_decode(context, batch);
     if (decode_status != 0) {
         std::cerr << "llama_decode failed: " << decode_status << "\n";
