@@ -37,6 +37,9 @@ int main(int argc, char **argv) {
     if(!w||!x||!a) return 70;
     if(!read_exact(argv[1],w,wb)||!read_exact(argv[2],x,k*sizeof(float))) return 66;
     quantize_row_q8_K_ref(x,a,(int64_t)k);
+    fprintf(stderr,"input0=%.9g q4_d=%u q4_dmin=%u q4_q0=%u q8_d=%.9g q8_q0=%d q8_bsum0=%d\\n",
+        x[0], (unsigned)w[0].d, (unsigned)w[0].dmin, (unsigned)w[0].qs[0],
+        a[0].d, (int)a[0].qs[0], (int)a[0].bsums[0]);
     float ggml=0, ggml_generic=0;
     float ronin=ronin_q4k_row_dot_q8k_ffi((const uint8_t*)w,(const uint8_t*)a,blocks);
     ggml_vec_dot_q4_K_q8_K((int)k,&ggml,0,w,0,a,0,1);
