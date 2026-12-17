@@ -152,7 +152,6 @@ fn has_avx_vnni() -> bool {
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512vl,avx512vnni,fma")]
-
 unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> f32 {
     use std::arch::x86_64::*;
     let mut acc0 = _mm256_setzero_ps();
