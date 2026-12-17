@@ -48,7 +48,7 @@ impl Qwen35Config {
         };
         let recurrent_layers = match find(gguf, "qwen35.attention.recurrent_layers") {
             Some(Value::Array(values)) => values.iter().map(|value| match value {
-                Scalar::Bool(value) => Ok(*value),
+                Scalar::Bool(value) => Ok::<bool, String>(*value),
                 _ => Err("qwen35.attention.recurrent_layers must contain booleans".into()),
             }).collect::<Result<Vec<_>, _>>()?,
             Some(_) => return Err("qwen35.attention.recurrent_layers must be an array".into()),
