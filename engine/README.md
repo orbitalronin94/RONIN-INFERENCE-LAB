@@ -151,3 +151,12 @@ The operator-only real-model audit workflow has been retired. From this point on
 The tokenizer module currently extracts and validates GGUF tokenizer metadata (GPT-2 model, Qwen35 pre-tokenizer, vocabulary, merges, special-token IDs and embedded template). It is **not** an executable BPE tokenizer or chat-template renderer. The native engine still cannot perform complete generation. The next implementation gate is therefore not a benchmark: implement executable Qwen35-compatible tokenization/template handling, then architecture metadata/tensor binding and the complete hybrid graph (24 recurrent DeltaNet and 8 full-attention layers), persistent decode state, output logits and greedy generation. Only after Ronin can generate independently and match llama.cpp logits on the same inputs may the 50-prompt paired full-model A/B run be enabled.
 
 No new kernel/operator benchmark is an acceptable substitute. Full-model acceptance remains: same pinned model bytes, tokenizer/template, prompts, runner, threads and decode settings; logits/quality parity; reproducible throughput of at least 1.10x pinned llama.cpp. Until that exists, measured full-model speedup remains 0% / unmeasured.
+
+
+### E9 — GGML token attributes and byte-level decoding (2026-12-17)
+
+The executable Qwen35 tokenizer now reads `tokenizer.ggml.token_type` from the GGUF and requires one attribute per vocabulary entry. Special-token splitting follows GGML token attributes (UNKNOWN, CONTROL and USER_DEFINED) rather than guessing from strings that merely look like `<|...|>`. This prevents ordinary vocabulary text from being silently reclassified as control tokens. The parser rejects missing, malformed or length-mismatched token-type metadata.
+
+Added strict byte-level decoding for merged GPT-2 BPE pieces, UTF-8 reconstruction, optional special-token preservation/skipping, and out-of-vocabulary rejection. Synthetic tests cover merged ASCII, multibyte UTF-8, special-token handling and normal control-looking text. Rust tests passed (40 tests) on commit `16221aff`; that commit's Clippy check caught one style-only range-pattern lint, fixed in `011e4a4`. The expanded encode/decode tests are running in the next CI attempt.
+
+This is still not tokenizer parity evidence: the executable tokenizer has not yet been compared against the pinned llama.cpp tokenizer on a diverse fixed corpus, and the exact GGUF chat template still has no renderer. No inference graph or full-model benchmark is enabled by this change.
