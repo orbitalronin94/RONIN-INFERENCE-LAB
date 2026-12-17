@@ -177,6 +177,22 @@ void ggml_vec_dot_q4_K_q8_K_prepared_meta(
     __m128 min_sum = _mm_add_ps(min_acc, _mm_movehl_ps(min_acc, min_acc));
     min_sum = _mm_add_ss(min_sum, _mm_shuffle_ps(min_sum, min_sum, 1));
     *s = scaled_sum + _mm_cvtss_f32(min_sum);
+
+    // Differentially compare the first 64 real runtime rows against the
+    // pinned upstream AVX2 implementation using identical Q4_K/Q8_K inputs.
+    // This is intentionally a bounded diagnostic, not part of steady-state timing.
+    static atomic_int ronin_q4k_diff_samples = 0;
+    const int diff_sample = atomic_fetch_add_explicit(&ronin_q4k_diff_samples, 1, memory_order_relaxed);
+    if (diff_sample < 64) {
+        float upstream_result = 0.0f;
+        ggml_vec_dot_q4_K_q8_K(n, &upstream_result, 0, vx, 0, vy, 0, 1);
+        float abs_delta = *s - upstream_result;
+        if (abs_delta < 0.0f) abs_delta = -abs_delta;
+        fprintf(stderr,
+            "RONIN_Q4K_DOT_DIFF sample=%d n=%d blocks=%d upstream=%.9g prepared=%.9g abs_delta=%.9g exact=%d\\n",
+            diff_sample, n, n / QK_K, upstream_result, *s, abs_delta,
+            memcmp(s, &upstream_result, sizeof(float)) == 0);
+    }
 }
 #endif
 """
