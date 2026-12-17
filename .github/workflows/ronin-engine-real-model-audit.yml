@@ -105,30 +105,35 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
+          import os
           from pathlib import Path
-          src = Path("$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu/quants.c").read_text()
-          needle = "    *s = sumf;\\n}"
-          replacement = """    static int ronin_debug_calls = 0;
-              if (ronin_debug_calls++ < 2) {
-                  fprintf(stderr, "GGML_INTERNAL n=%d nb=%d d_bits=%u dmin_bits=%u d=%.9g dmin=%.9g q8d=%.9g sumi=%d scale0=%u min0=%u auxsum0=%d sumf=%.9g\\n",
-                      n, nb, (unsigned)x[0].d, (unsigned)x[0].dmin,
-                      (double)GGML_CPU_FP16_TO_FP32(x[0].d),
-                      (double)GGML_CPU_FP16_TO_FP32(x[0].dmin),
-                      (double)y[0].d, sumi, (unsigned)scales[0],
-                      (unsigned)mins[0], aux32[0], (double)sumf);
-              }
-              *s = sumf;
-          }"""
-          if needle not in src:
-              raise SystemExit("generic dot end marker not found")
-          src = src.replace(needle, replacement, 1)
-          Path("artifacts/quants-diagnostic.c").write_text(src)
+          src_path = Path(os.environ["RUNNER_TEMP"]) / "llama-upstream/ggml/src/ggml-cpu/quants.c"
+          src = src_path.read_text()
+          lines = src.splitlines()
+          matches = [i for i, line in enumerate(lines) if line == "    *s = sumf;"]
+          if len(matches) != 1:
+              raise SystemExit(f"expected exactly one generic dot result store, found {len(matches)}")
+          i = matches[0]
+          diagnostic = [
+              "    static int ronin_debug_calls = 0;",
+              "    if (ronin_debug_calls++ < 2) {",
+              '        fprintf(stderr, "GGML_INTERNAL n=%d nb=%d d_bits=%u dmin_bits=%u d=%.9g dmin=%.9g q8d=%.9g sumi=%d scale0=%u min0=%u auxsum0=%d sumf=%.9g\\n",',
+              "            n, nb, (unsigned)x[0].d, (unsigned)x[0].dmin,",
+              "            (double)GGML_CPU_FP16_TO_FP32(x[0].d),",
+              "            (double)GGML_CPU_FP16_TO_FP32(x[0].dmin),",
+              "            (double)y[0].d, sumi, (unsigned)scales[0],",
+              "            (unsigned)mins[0], aux32[0], (double)sumf);",
+              "    }",
+              "    *s = sumf;",
+          ]
+          lines[i:i+1] = diagnostic
+          Path("artifacts/quants-diagnostic.c").write_text("\\n".join(lines) + "\\n")
           PY
-          cc -O3 -march=native -ffunction-sections -fdata-sections \
-            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
-            -I "$RUNNER_TEMP/llama-upstream/ggml/src" \
-            -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu" \
-            -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu/arch/x86" \
+          cc -O3 -march=native -ffunction-sections -fdata-sections \\
+            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \\
+            -I "$RUNNER_TEMP/llama-upstream/ggml/src" \\
+            -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu" \\
+            -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu/arch/x86" \\
             -c artifacts/quants-diagnostic.c -o artifacts/ggml-quants-reference.o
 
       - name: Compile paired native GGML and Ronin kernel harness
