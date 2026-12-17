@@ -1,7 +1,7 @@
 //! Bounded GGUF v2/v3 parser and read-only mmap views.
 //!
-//! The parser reads only descriptors and metadata. Tensor payloads remain in
-//! the OS mapping; callers obtain borrowed byte slices after checked bounds.
+//! The parser reads only descriptors and metadata from the mapping. Tensor
+//! payloads stay OS-backed; callers obtain borrowed byte slices after bounds checks.
 
 use std::collections::HashSet;
 use std::fs::File;
