@@ -116,6 +116,29 @@ pub fn q4k_gemv_ggml_reference(tensor: &[u8], dimensions: &[u64], input: &[f32])
     q4k_gemv_impl(tensor, dimensions, input, true)
 }
 
+/// Full row-major Q4_K matrix-vector projection through the native SIMD path.
+///
+/// # Safety
+/// `tensor` must reference rows*(k/256)*144 bytes, `input` k floats,
+/// and `output` rows writable floats. Dimensions must be valid Q4_K GEMV shapes.
+#[no_mangle]
+pub unsafe extern "C" fn ronin_q4k_gemv_ffi(
+    tensor: *const u8, k: usize, rows: usize, input: *const f32, output: *mut f32,
+) -> i32 {
+    if tensor.is_null() || input.is_null() || output.is_null() || k == 0 || rows == 0 || !k.is_multiple_of(256) {
+        return -1;
+    }
+    let Some(tensor_len) = rows.checked_mul(k / 256).and_then(|n| n.checked_mul(144)) else { return -1; };
+    let weights = unsafe { std::slice::from_raw_parts(tensor, tensor_len) };
+    let activations = unsafe { std::slice::from_raw_parts(input, k) };
+    let result = match q4k_gemv_f32(weights, &[k as u64, rows as u64], activations) {
+        Ok(values) => values, Err(_) => return -2,
+    };
+    let destination = unsafe { std::slice::from_raw_parts_mut(output, rows) };
+    destination.copy_from_slice(&result);
+    0
+}
+
 /// Quantizes one 256-float activation block using the pinned GGML Q8_K
 /// reference rule (nearest-even, signed scale -127/max, canonical 16-value bsums).
 pub fn quantize_q8k_block(input: &[f32; 256]) -> BlockQ8K {
