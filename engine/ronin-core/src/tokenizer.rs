@@ -12,6 +12,8 @@ pub struct TokenizerMetadata {
     pub pre: String,
     pub tokens: Vec<String>,
     pub merges: Vec<String>,
+    /// GGML token attributes: UNKNOWN=2, CONTROL=3, USER_DEFINED=4, etc.
+    pub token_types: Vec<u32>,
     pub bos_token_id: Option<u32>,
     pub eos_token_id: u32,
     pub padding_token_id: Option<u32>,
@@ -26,6 +28,7 @@ impl TokenizerMetadata {
         let pre = required_string(gguf, "tokenizer.ggml.pre")?;
         let tokens = required_string_array(gguf, "tokenizer.ggml.tokens")?;
         let merges = required_string_array(gguf, "tokenizer.ggml.merges")?;
+        let token_types = required_u32_array(gguf, "tokenizer.ggml.token_type")?;
         let eos_token_id = required_u32(gguf, "tokenizer.ggml.eos_token_id")?;
         let bos_token_id = optional_u32(gguf, "tokenizer.ggml.bos_token_id")?;
         let padding_token_id = optional_u32(gguf, "tokenizer.ggml.padding_token_id")?;
@@ -35,6 +38,9 @@ impl TokenizerMetadata {
 
         if tokens.is_empty() {
             return Err("tokenizer.ggml.tokens must not be empty".into());
+        }
+        if token_types.len() != tokens.len() {
+            return Err(format!("tokenizer.ggml.token_type length {} does not match vocabulary length {}", token_types.len(), tokens.len()));
         }
         if chat_template.trim().is_empty() {
             return Err("tokenizer.chat_template must not be empty".into());
@@ -56,6 +62,7 @@ impl TokenizerMetadata {
             pre,
             tokens,
             merges,
+            token_types,
             bos_token_id,
             eos_token_id,
             padding_token_id,
@@ -94,6 +101,19 @@ fn required_string_array(gguf: &GgufFile, key: &str) -> Result<Vec<String>, Stri
                 _ => Err(format!("GGUF metadata {key} must contain only strings")),
             })
             .collect(),
+        _ => Err(format!("GGUF metadata {key} must be an array")),
+    }
+}
+
+fn required_u32_array(gguf: &GgufFile, key: &str) -> Result<Vec<u32>, String> {
+    match metadata_value(gguf, key)? {
+        Value::Array(values) => values.iter().map(|value| match value {
+            Scalar::Unsigned(value) => u32::try_from(*value)
+                .map_err(|_| format!("GGUF metadata {key} contains a value exceeding u32")),
+            Scalar::Signed(value) if *value >= 0 => u32::try_from(*value)
+                .map_err(|_| format!("GGUF metadata {key} contains a value exceeding u32")),
+            _ => Err(format!("GGUF metadata {key} must contain only non-negative integers")),
+        }).collect(),
         _ => Err(format!("GGUF metadata {key} must be an array")),
     }
 }
@@ -148,6 +168,7 @@ mod tests {
                 ("tokenizer.ggml.merges".into(), Value::Array(vec![
                     Scalar::String("a b".into()),
                 ])),
+                ("tokenizer.ggml.token_type".into(), Value::Array(vec![Scalar::Unsigned(1), Scalar::Unsigned(1), Scalar::Unsigned(1)])),
                 ("tokenizer.ggml.bos_token_id".into(), Value::Unsigned(1)),
                 ("tokenizer.ggml.eos_token_id".into(), Value::Unsigned(2)),
                 ("tokenizer.ggml.padding_token_id".into(), Value::Unsigned(0)),
@@ -169,6 +190,7 @@ mod tests {
         assert!(!metadata.add_bos_token);
         assert!(!metadata.add_eos_token);
         assert_eq!(metadata.merges, vec!["a b"]);
+        assert_eq!(metadata.token_types, vec![1, 1, 1]);
         assert_eq!(metadata.chat_template, "{{ messages }}");
     }
 
@@ -177,6 +199,14 @@ mod tests {
         let mut gguf = fixture();
         gguf.metadata.retain(|(key, _)| key != "tokenizer.chat_template");
         assert!(TokenizerMetadata::from_gguf(&gguf).unwrap_err().contains("tokenizer.chat_template"));
+    }
+
+    #[test]
+    fn rejects_token_type_length_mismatch() {
+        let mut gguf = fixture();
+        gguf.metadata.retain(|(key, _)| key != "tokenizer.ggml.token_type");
+        gguf.metadata.push(("tokenizer.ggml.token_type".into(), Value::Array(vec![Scalar::Unsigned(1)])));
+        assert!(TokenizerMetadata::from_gguf(&gguf).unwrap_err().contains("length"));
     }
 
     #[test]
@@ -239,8 +269,10 @@ impl Qwen35Tokenizer {
         let pattern = r"(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
         let pretokenizer = fancy_regex::Regex::new(pattern)
             .map_err(|error| format!("invalid Qwen35 pre-tokenizer expression: {error}"))?;
+        // Match llama.cpp: only UNKNOWN, CONTROL and USER_DEFINED attributes
+        // are split as special tokens. Text shape alone is not authoritative.
         let mut special_tokens: Vec<(String, u32)> = metadata.tokens.iter().enumerate()
-            .filter(|(_, token)| token.starts_with("<|") && token.ends_with("|>"))
+            .filter(|(id, _)| matches!(metadata.token_types[*id], 2 | 3 | 4))
             .map(|(id, token)| (token.clone(), id as u32)).collect();
         special_tokens.sort_by_key(|token| std::cmp::Reverse(token.0.len()));
         Ok(Self { metadata, token_to_id, merge_ranks, pretokenizer, special_tokens })
@@ -338,6 +370,7 @@ mod executable_tests {
             pre: "qwen35".into(),
             tokens,
             merges: vec!["a b".into()],
+            token_types: { let mut types = vec![1; 256]; types.push(1); types.push(3); types },
             bos_token_id: None,
             eos_token_id: 257,
             padding_token_id: None,
@@ -372,6 +405,20 @@ mod executable_tests {
     fn recognizes_added_special_tokens_without_splitting_them() {
         let tokenizer = tiny_tokenizer();
         assert_eq!(tokenizer.encode("<|im_end|>", false).unwrap(), vec![257]);
+    }
+
+    #[test]
+    fn does_not_treat_normal_control_looking_text_as_special() {
+        let mut metadata = tiny_tokenizer().metadata;
+        metadata.tokens.push("<|ordinary|>".into());
+        metadata.token_types.push(1);
+        metadata.tokens.push("<|unknown|>".into());
+        metadata.token_types.push(2);
+        // Both literal strings are encoded as byte-level text except the
+        // UNKNOWN-typed entry, which follows llama.cpp special-token caching.
+        let tokenizer = Qwen35Tokenizer::from_metadata(metadata).unwrap();
+        assert!(!tokenizer.special_tokens.iter().any(|(token, _)| token == "<|ordinary|>"));
+        assert!(tokenizer.special_tokens.iter().any(|(token, _)| token == "<|unknown|>"));
     }
 
     #[test]
