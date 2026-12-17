@@ -180,13 +180,7 @@ jobs:
             -lm -ldl -pthread -lrt -lutil -lstdc++ \
             -o artifacts/q8_0_ggml_diff
           artifacts/q8_0_ggml_diff | tee artifacts/q8_0-ggml-differential.txt
-          grep -q '^parity=PASS        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ronin-qwen35-real-gguf-audit-${{ github.run_id }}
-          path: artifacts/
-          if-no-files-found: warn
-          retention-days: 30 artifacts/q8_0-ggml-differential.txt
+          grep -Fq 'parity=PASS' artifacts/q8_0-ggml-differential.txt
 
       - name: Upload real-model and paired-kernel evidence
         if: always()
