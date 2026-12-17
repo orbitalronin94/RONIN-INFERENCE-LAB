@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: ronin-qwen35-tokenizer-parity
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
