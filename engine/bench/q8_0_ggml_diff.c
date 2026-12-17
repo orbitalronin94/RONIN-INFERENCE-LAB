@@ -9,6 +9,7 @@
 
 extern int32_t ronin_q8_0_quantize_ffi(const float *, uint8_t *);
 extern float ronin_q8_0_dot_ffi(const uint8_t *, const uint8_t *);
+extern float ronin_q8_0_row_dot_ffi(const uint8_t *, const uint8_t *, size_t);
 
 _Static_assert(sizeof(block_q8_0) == 34, "Q8_0 block layout mismatch");
 
@@ -86,21 +87,40 @@ int main(void) {
             fprintf(stderr, "generic_reference_rounding_outlier sample=%d error=%.9g\\n", sample, generic_error);
         }
     }
-    block_q8_0 bench_x, bench_y;
-    float bx[32], by[32];
-    for(int i=0;i<32;i++){bx[i]=sinf(i*0.17f)*2.0f;by[i]=cosf(i*0.11f)*1.5f;}
-    quantize_row_q8_0_generic(bx,&bench_x,32);
-    quantize_row_q8_0_generic(by,&bench_y,32);
+    const int bench_k=2560, bench_blocks=bench_k/32;
+    block_q8_0 *bench_x=malloc((size_t)bench_blocks*sizeof(block_q8_0));
+    block_q8_0 *bench_y=malloc((size_t)bench_blocks*sizeof(block_q8_0));
+    if(!bench_x||!bench_y) return 70;
+    for(int block=0;block<bench_blocks;block++) {
+        float bx[32],by[32];
+        for(int i=0;i<32;i++) {
+            int index=block*32+i;
+            bx[i]=sinf(index*0.017f)*2.0f;
+            by[i]=cosf(index*0.011f)*1.5f;
+        }
+        quantize_row_q8_0_generic(bx,&bench_x[block],32);
+        quantize_row_q8_0_generic(by,&bench_y[block],32);
+    }
+    float ggml_row=0.0f;
+    ggml_vec_dot_q8_0_q8_0(bench_k,&ggml_row,0,bench_x,0,bench_y,0,1);
+    const float ronin_row=ronin_q8_0_row_dot_ffi(
+        (const uint8_t*)bench_x,(const uint8_t*)bench_y,(size_t)bench_blocks);
+    const float row_error=fabsf(ggml_row-ronin_row);
+    if(!isfinite(ronin_row)||row_error>2.0e-6f*fmaxf(fabsf(ggml_row),1.0f)) {
+        fprintf(stderr,"row parity failed ggml=%.9g ronin=%.9g error=%.9g\\n",ggml_row,ronin_row,row_error);
+        return 3;
+    }
     double ggml_times[21], ronin_times[21]; volatile float sink=0.0f;
     for(int rep=0;rep<21;rep++) for(int arm=0;arm<2;arm++) {
         int which=(arm+rep)%2; double start=now_ns();
-        for(int it=0;it<20000;it++) {
+        for(int it=0;it<2000;it++) {
             float value;
-            if(which==0) ggml_vec_dot_q8_0_q8_0(32,&value,0,&bench_x,0,&bench_y,0,1);
-            else value=ronin_q8_0_dot_ffi((const uint8_t*)&bench_x,(const uint8_t*)&bench_y);
+            if(which==0) ggml_vec_dot_q8_0_q8_0(bench_k,&value,0,bench_x,0,bench_y,0,1);
+            else value=ronin_q8_0_row_dot_ffi(
+                (const uint8_t*)bench_x,(const uint8_t*)bench_y,(size_t)bench_blocks);
             sink+=value;
         }
-        double ns=(now_ns()-start)/20000.0;
+        double ns=(now_ns()-start)/2000.0;
         if(which==0) ggml_times[rep]=ns; else ronin_times[rep]=ns;
     }
     double gm=median(ggml_times,21), rm=median(ronin_times,21);
@@ -113,5 +133,6 @@ int main(void) {
     printf("dot_mismatches_vs_dispatch=%d\nmax_absolute_dot_error_vs_dispatch=%.9g\n", dot_mismatches, max_abs_error);
     if (quantize_mismatches || dot_mismatches) { puts("parity=FAIL"); return 1; }
     puts("parity=PASS");
+    free(bench_x); free(bench_y);
     return 0;
 }
