@@ -2,6 +2,7 @@ use ronin_core::formats::{BlockQ4K, BlockQ8K};
 use ronin_core::gguf::{parse, MappedFile, ReadOptions};
 use ronin_core::q4k::{dot_q4k_q8k_ggml_reference, dot_q4k_q8k_scalar, q4k_gemv_f32, q4k_gemv_ggml_reference};
 use std::env;
+use std::fs;
 use std::process::ExitCode;
 
 fn next(state: &mut u64) -> u32 {
@@ -95,6 +96,15 @@ fn check(path: &str) -> Result<(), String> {
         gemv_checked = true;
         gemv_tensor_name = tensor.name.clone();
         gemv_features = (k, ronin.len());
+
+        // Export row zero and the exact activation vector for the compiled-GGML
+        // paired kernel harness. The model remains mmap-backed; only one row is copied.
+        fs::create_dir_all("artifacts").map_err(|e| e.to_string())?;
+        let row_bytes = (k / 256) * 144;
+        fs::write("artifacts/q4k-row0.bin", &data[..row_bytes]).map_err(|e| e.to_string())?;
+        let mut input_bytes = Vec::with_capacity(input.len() * 4);
+        for value in &input { input_bytes.extend_from_slice(&value.to_le_bytes()); }
+        fs::write("artifacts/q4k-input.f32", input_bytes).map_err(|e| e.to_string())?;
         break;
     }
     if !gemv_checked {
