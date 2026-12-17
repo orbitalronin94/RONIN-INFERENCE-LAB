@@ -17,3 +17,5 @@ pub mod tokenizer;
 pub mod chat_template;
 
 pub mod qwen35_config;
+
+pub mod qwen35_manifest;
