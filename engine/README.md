@@ -33,14 +33,14 @@ This branch starts the long-term Ronin-owned inference engine as an isolated Rus
 ### E0 — Rust core and format contracts
 Create a dependency-light crate, establish exact GGUF quantized block layouts, compile/test in CI. No unsafe SIMD yet.
 
-### E1 — GGUF reader and mmap — implemented, CI green
-Ported bounded GGUF v2/v3 metadata and tensor descriptor parsing, read-only POSIX mmap ownership and borrowed zero-copy tensor byte views. Validates file bounds, alignment, dimensions, tensor byte sizes, duplicate keys/names, overlapping ranges and unsupported tensor types. The parser never casts arbitrary mapped bytes to typed structs.
+### E1 — GGUF reader and mmap — implemented, real model validated
+Ported bounded GGUF v2/v3 metadata and tensor descriptor parsing, read-only POSIX mmap ownership and borrowed zero-copy tensor byte views. Validates file bounds, alignment, dimensions, tensor byte sizes, duplicate keys/names and overlapping ranges. The parser never casts arbitrary mapped bytes to typed structs. Pinned Qwen3.5-4B Q4_K_M audit passed: 3,032,091,584-byte file, 426 tensors, 44 metadata entries, 97 Q4_K tensors and 1,631,600,640 Q4_K payload bytes.
 
-### E2 — scalar quantized kernels — initial oracle implemented, CI green
-Added binary16-to-f32 conversion, Q4_K scale/min unpacking and scalar Q4_K × Q8_K dot product. A separate bitfield reconstruction and expanded-nibble reference checks 10,000 deterministic randomized blocks, with FP16 edge-case tests. This is a block-kernel correctness gate, not a model throughput result.
+### E2 — scalar quantized kernels — implemented, real weights validated
+Added binary16-to-f32 conversion, Q4_K scale/min unpacking, GGML-compatible Q8_K activation quantization and scalar Q4_K × Q8_K dot product. A separate bitfield reconstruction and expanded-nibble reference checks 10,000 deterministic randomized blocks. The pinned GGML generic accumulation order was also used for 1,164 sampled blocks from the real model: maximum absolute error 7.152557373e-7. This is arithmetic validation, not a full-model output or throughput result.
 
-### E3 — prepared full-row GEMV
-Implement direct mmap preparation and scalar full-row execution. Measure preparation break-even, extra memory and real Qwen3.5 tensors.
+### E3 — scalar Q4_K GEMV — first implementation in place
+Added a row-major 2D Q4_K matrix-vector operator over mmap-backed tensor bytes. It quantizes the input into Q8_K blocks once, reuses those activations across output rows, and retains a pinned-GGML-order reference path. Unit tests cover a two-row projection. Next: run this operator against a real 2D Qwen3.5 tensor, then measure it against the actual GGML implementation on the same runner before adding prepared layouts or SIMD.
 
 ### E4 — AVX2/FMA and multi-row kernels
 Add SIMD only after scalar parity. Test 1/4/16/64 rows and multiple working sets. Select by measured shape/CPU dispatch, retaining fallback.
@@ -56,4 +56,4 @@ Accumulate only individually validated compatible improvements, then benchmark t
 
 ## First acceptance gate
 
-Current Rust core gate passes on GitHub Actions: formatting, unit tests and Clippy. The GGUF and scalar-kernel tests are synthetic fixtures/randomized block tests; they do not yet prove compatibility with the pinned Qwen3.5-4B file. Next gates must parse the real model, compare sampled block outputs against pinned GGML, add direct-mmap full-row GEMV, and only then wire the same-job paired full-model A/B against llama.cpp.
+Current Rust core CI passes formatting, tests and Clippy. The parser has passed against the pinned real Qwen3.5-4B file, and 1,164 real Q4_K blocks pass differential comparison with the pinned GGML generic implementation. The scalar GEMV is implemented and unit-tested; its real-tensor audit is running. The decisive full-model paired A/B against llama.cpp remains blocked until the native engine can execute the same model end to end.
