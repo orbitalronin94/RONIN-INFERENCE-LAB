@@ -107,9 +107,11 @@ jobs:
             artifacts/layer3-input.f32 \
             artifacts/layer4-input.f32 \
             artifacts/llama-logits.f32 \
-            artifacts/oracle-token-id.txt | tee artifacts/llama-layer0-oracle.txt
+            artifacts/oracle-token-id.txt \
+            artifacts/layer-inputs | tee artifacts/llama-layer0-oracle.txt
           grep -Fxq 'oracle_layer_capture=PASS' artifacts/llama-layer0-oracle.txt
           grep -Fxq 'oracle_attention_layer_capture=PASS' artifacts/llama-layer0-oracle.txt
+          grep -Fxq 'oracle_all_layer_inputs_capture=PASS' artifacts/llama-layer0-oracle.txt
           grep -Fxq 'oracle_logits_capture=PASS' artifacts/llama-layer0-oracle.txt
           TOKEN_ID="$(sed -n 's/^oracle_token_id=//p' artifacts/llama-layer0-oracle.txt)"
           test -n "$TOKEN_ID"
@@ -124,6 +126,14 @@ jobs:
             | tee artifacts/ronin-layer0-differential.txt
           grep -Fxq 'token_embedding_parity=PASS' artifacts/ronin-layer0-differential.txt
           grep -Fxq 'recurrent_layer0_parity=PASS' artifacts/ronin-layer0-differential.txt
+
+      - name: Compare every intermediate Qwen3.5 block against pinned llama.cpp
+        run: |
+          set -euo pipefail
+          cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin layer_step_diff -- \
+            "models/$MODEL_FILE" artifacts/layer-inputs \
+            | tee artifacts/ronin-all-layers-differential.txt
+          grep -Fxq 'all_intermediate_layers_parity=PASS' artifacts/ronin-all-layers-differential.txt
 
       - name: Compare Ronin full-attention layer 3 against pinned llama.cpp
         run: |
