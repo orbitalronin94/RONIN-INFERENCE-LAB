@@ -127,6 +127,91 @@ pub fn q4k_gemv_f32(tensor: &[u8], dimensions: &[u64], input: &[f32]) -> Result<
     q4k_gemv_impl(tensor, dimensions, input, false)
 }
 
+/// Dequantize one row from a row-major Q4_K matrix.
+///
+/// GGUF dimensions are [input_features, output_rows]. This is used for token
+/// embedding lookup, where the token ID selects one quantized row.
+pub fn q4k_dequantize_row(
+    tensor: &[u8],
+    dimensions: &[u64],
+    row: usize,
+) -> Result<Vec<f32>, String> {
+    if dimensions.len() != 2 {
+        return Err("Q4_K row dequantization requires a 2D tensor".into());
+    }
+    let width = usize::try_from(dimensions[0])
+        .map_err(|_| "Q4_K row width exceeds address space")?;
+    let rows = usize::try_from(dimensions[1])
+        .map_err(|_| "Q4_K row count exceeds address space")?;
+    if width == 0 || !width.is_multiple_of(256) {
+        return Err("Q4_K row width must be a positive multiple of 256".into());
+    }
+    if row >= rows {
+        return Err(format!("Q4_K row {row} is outside row count {rows}"));
+    }
+    let blocks_per_row = width / 256;
+    let expected_bytes = rows.checked_mul(blocks_per_row)
+        .and_then(|value| value.checked_mul(144))
+        .ok_or_else(|| "Q4_K row tensor byte count overflow".to_string())?;
+    if tensor.len() != expected_bytes {
+        return Err("Q4_K row tensor byte length mismatch".into());
+    }
+
+    let mut output = Vec::with_capacity(width);
+    let row_start = row * blocks_per_row * 144;
+    for block_index in 0..blocks_per_row {
+        let start = row_start + block_index * 144;
+        let block = read_q4k_block(&tensor[start..start + 144])?;
+        let d = fp16_to_f32(block.d);
+        let dmin = fp16_to_f32(block.dmin);
+        for group in 0..8 {
+            let (scale, min) = unpack_scale_min(&block.scales, group);
+            for lane in 0..32 {
+                let packed = block.qs[(group / 2) * 32 + lane];
+                let quantized = if group % 2 == 0 { packed & 0x0f } else { packed >> 4 };
+                output.push(d * f32::from(scale) * f32::from(quantized)
+                    - dmin * f32::from(min));
+            }
+        }
+    }
+    Ok(output)
+}
+
+#[cfg(test)]
+mod row_dequantization_tests {
+    use super::*;
+
+    fn synthetic_row() -> Vec<u8> {
+        let mut bytes = vec![0u8; 144];
+        bytes[0..2].copy_from_slice(&0x3c00u16.to_le_bytes()); // d = 1
+        bytes[2..4].copy_from_slice(&0x3800u16.to_le_bytes()); // dmin = 0.5
+        bytes[4..8].fill(1); // scales for groups 0..3
+        bytes[8..12].fill(2); // mins for groups 0..3
+        bytes[12..16].fill(0x21); // scale=1, min=2 for groups 4..7
+        bytes[16..144].fill(0x43); // low nibble 3, high nibble 4
+        bytes
+    }
+
+    #[test]
+    fn dequantizes_q4k_row_in_group_order() {
+        let values = q4k_dequantize_row(&synthetic_row(), &[256, 1], 0).unwrap();
+        assert_eq!(values.len(), 256);
+        for group in 0..8 {
+            let expected = if group % 2 == 0 { 2.0 } else { 3.0 };
+            assert!(values[group * 32..(group + 1) * 32]
+                .iter().all(|&value| value == expected));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_q4k_embedding_row_requests() {
+        let bytes = synthetic_row();
+        assert!(q4k_dequantize_row(&bytes, &[256, 1], 1).unwrap_err().contains("outside"));
+        assert!(q4k_dequantize_row(&bytes, &[255, 1], 0).unwrap_err().contains("multiple"));
+        assert!(q4k_dequantize_row(&bytes[..143], &[256, 1], 0).unwrap_err().contains("byte length"));
+    }
+}
+
 /// Same projection using the pinned GGML generic scalar accumulation order.
 pub fn q4k_gemv_ggml_reference(tensor: &[u8], dimensions: &[u64], input: &[f32]) -> Result<Vec<f32>, String> {
     q4k_gemv_impl(tensor, dimensions, input, true)
