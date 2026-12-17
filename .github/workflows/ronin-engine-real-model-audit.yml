@@ -101,14 +101,25 @@ jobs:
       - name: Build Ronin Rust static library
         run: cargo build --manifest-path engine/ronin-core/Cargo.toml --release --lib
 
-      - name: Compile paired native GGML and Ronin kernel harness
+      - name: Compile pinned generic GGML oracle from source
         run: |
           set -euo pipefail
-          cc -O3 -march=native \
+          cc -O3 -march=native -ffunction-sections -fdata-sections \
             -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
             -I "$RUNNER_TEMP/llama-upstream/ggml/src" \
             -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu" \
-            engine/bench/q4k_ggml_pair_bench.c \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu/arch/x86" \
+            -c "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu/quants.c" \
+            -o artifacts/ggml-quants-reference.o
+
+      - name: Compile paired native GGML and Ronin kernel harness
+        run: |
+          set -euo pipefail
+          cc -O3 -march=native -Wl,--gc-sections \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/src" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu" \
+            engine/bench/q4k_ggml_pair_bench.c artifacts/ggml-quants-reference.o \
             -L "$RUNNER_TEMP/llama-upstream/build/bin" \
             -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" \
             -lggml-cpu -lggml-base \
