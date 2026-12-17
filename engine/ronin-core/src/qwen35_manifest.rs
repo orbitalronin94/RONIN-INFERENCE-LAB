@@ -173,6 +173,8 @@ mod tests {
             ("qwen35.attention.key_length".into(), Value::Unsigned(256)),
             ("qwen35.attention.value_length".into(), Value::Unsigned(256)),
             ("qwen35.context_length".into(), Value::Unsigned(262144)),
+            ("qwen35.rope.freq_base".into(), Value::Float(10_000_000.0)),
+            ("qwen35.attention.layer_norm_rms_epsilon".into(), Value::Float(1.0e-6)),
             ("qwen35.rope.dimension_count".into(), Value::Unsigned(64)),
             ("qwen35.rope.dimension_sections".into(), Value::Array(vec![
                 Scalar::Unsigned(11), Scalar::Unsigned(11), Scalar::Unsigned(10), Scalar::Unsigned(0),
