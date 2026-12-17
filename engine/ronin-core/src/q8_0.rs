@@ -562,10 +562,6 @@ fn dot_q8_0_row_bytes_with_kind(
     result
 }
 
-fn dot_q8_0_row_bytes(weights: &[u8], activations: &[[u8; Q8_0_BLOCK_BYTES]]) -> f32 {
-    dot_q8_0_row_bytes_with_kind(weights, activations, q8_0_simd_kind())
-}
-
 /// # Safety
 /// Both pointers must reference at least block_count * 34 readable bytes.
 #[no_mangle]
