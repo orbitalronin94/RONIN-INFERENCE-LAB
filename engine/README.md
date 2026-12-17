@@ -109,3 +109,16 @@ Added scalar f32 correctness baselines for RMSNorm, SiLU/SwiGLU and residual add
 Latest real-model audit [50042247375](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/50042247375) passed, including Q8_0 direct oracle (4,096 blocks; zero scale, value, quantizer and dot mismatches; max absolute dot error 0). Its Q4_K real-row kernel medians were Ronin **147.979 ns**, pinned GGML generic **381.052 ns**, and optimized GGML dispatch **84.480 ns**. Ronin is **2.575×** faster than the generic diagnostic but only **0.571×** optimized dispatch speed (about 1.75× slower). Output error was **8.94e-8**, parity PASS. This is kernel-only; no full-model result.
 
 The exact pinned GGUF and upstream revisions remain unchanged. Full tokenizer execution, 32-layer hybrid graph, recurrent state/KV cache, intermediate-tensor/logit parity, generation CLI and same-runner full-model A/B remain outstanding. The acceptance gate remains at least **1.10×** llama.cpp end-to-end throughput with quality parity on the fixed holdout.
+
+
+### E4f — compiled-GGML operator audit and first full-projection timing (2026-12-17)
+
+The compiled-GGML audit [run 50143853616](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/50143853616) completed successfully against the pinned Qwen3.5-4B Q4_K_M weights and llama.cpp commit. The Rust core CI [run 50143853769](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/50143853769) also passed.
+
+A complete Q4_K matrix-vector projection over the real token-embedding tensor (K=2,560, N=248,320) matched compiled GGML within **4.76837158e-7 maximum absolute error**. In the nine-repetition alternating timing harness (two iterations per arm per repetition), median projection times were **26.7318565 ms for GGML** and **26.2225965 ms for Ronin**, or **1.019421×** (about **1.9% faster**). This is a preliminary single-run operator result, not a 10% win, not a transformer layer, and not end-to-end inference. It needs independent repetition before being treated as a stable performance improvement.
+
+The separate real-row Q4_K kernel-only check measured **89.036 ns Ronin vs 87.147 ns optimized GGML dispatch** (**0.978789×**), with **1.1920929e-7** absolute output error and parity PASS. The generic GGML diagnostic was 354.161 ns; comparing against that generic path would materially overstate the production result.
+
+The Q8_0 row-dot SIMD diagnostic measured **243.310 ns Ronin vs 107.141 ns optimized GGML dispatch** (**0.440345×**), despite exact quantizer and dot parity across 4,096 deterministic blocks. Q8_0 SIMD is therefore a performance regression candidate, not an optimization win; it must be improved or bypassed before it is promoted into model execution.
+
+The same audit passed the scalar transformer-operator graph differential, single-token and grouped multi-token Gated DeltaNet differentials, and streaming multi-token SSM convolution differential. These establish operator-level numerical contracts only. The tokenizer implementation, complete hybrid Qwen3.5 graph, full-attention layers, KV/recurrent cache integration, output head, sampler, generation CLI and 50-prompt full-model paired A/B are still outstanding. **Measured full-model speedup remains 0%; the ≥1.10× acceptance gate is not met.**
