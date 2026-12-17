@@ -283,7 +283,7 @@ mod tests {
                 assert!(actual.qs.iter().all(|&q| q == 0));
                 continue;
             }
-            let signed_max = input.iter().copied().max_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap();
+            let signed_max = input.iter().copied().find(|value| value.abs() == max).unwrap();
             let inverse_scale = -127.0 / signed_max;
             for i in 0..256 {
                 let expected = (inverse_scale * input[i]).round_ties_even() as i32;
