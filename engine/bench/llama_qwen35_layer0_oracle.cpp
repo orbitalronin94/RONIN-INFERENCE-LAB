@@ -14,8 +14,8 @@ static bool write_vector(const std::string & path, const float * values, size_t 
 }
 
 int main(int argc, char ** argv) {
-    if (argc != 4) {
-        std::cerr << "usage: llama_qwen35_layer0_oracle MODEL.gguf LAYER0_INPUT.f32 LAYER1_INPUT.f32\n";
+    if (argc != 6) {
+        std::cerr << "usage: llama_qwen35_layer0_oracle MODEL.gguf LAYER0_INPUT.f32 LAYER1_INPUT.f32 LOGITS.f32 TOKEN_ID.txt\n";
         return 64;
     }
 
@@ -85,16 +85,38 @@ int main(int argc, char ** argv) {
         llama_backend_free();
         return 5;
     }
-    if (!write_vector(argv[2], layer0_input, hidden) || !write_vector(argv[3], layer1_input, hidden)) {
-        std::cerr << "failed to write captured layer vectors\n";
+    const int32_t vocab_size = llama_vocab_n_tokens(vocab);
+    const float * logits = llama_get_logits_ith(context, 0);
+    if (!logits || vocab_size <= 0) {
+        std::cerr << "full-model logits capture failed\n";
         llama_free(context);
         llama_model_free(model);
         llama_backend_free();
         return 6;
     }
+    if (!write_vector(argv[2], layer0_input, hidden)
+        || !write_vector(argv[3], layer1_input, hidden)
+        || !write_vector(argv[4], logits, static_cast<size_t>(vocab_size))) {
+        std::cerr << "failed to write captured layer/logit vectors\n";
+        llama_free(context);
+        llama_model_free(model);
+        llama_backend_free();
+        return 7;
+    }
+    {
+        std::ofstream token_file(argv[5]);
+        if (!token_file || !(token_file << token << "\\n")) {
+            std::cerr << "failed to write oracle token id\n";
+            llama_free(context);
+            llama_model_free(model);
+            llama_backend_free();
+            return 8;
+        }
+    }
 
     std::cout << "oracle_token_id=" << token << "\n";
     std::cout << "oracle_hidden_size=" << hidden << "\n";
+    std::cout << "oracle_vocab_size=" << vocab_size << "\n";
     std::cout << "oracle_layer_capture=PASS\n";
 
     llama_free(context);
