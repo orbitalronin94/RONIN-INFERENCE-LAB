@@ -11,6 +11,7 @@
 extern int32_t ronin_q8_0_quantize_ffi(const float *, uint8_t *);
 extern float ronin_q8_0_dot_ffi(const uint8_t *, const uint8_t *);
 extern float ronin_q8_0_row_dot_ffi(const uint8_t *, const uint8_t *, size_t);
+extern uint8_t ronin_q8_0_simd_kind_ffi(void);
 
 _Static_assert(sizeof(block_q8_0) == 34, "Q8_0 block layout mismatch");
 
