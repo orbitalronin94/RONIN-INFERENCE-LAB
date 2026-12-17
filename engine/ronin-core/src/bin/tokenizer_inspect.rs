@@ -1,6 +1,7 @@
 use ronin_core::gguf::{MappedFile, ReadOptions};
 use ronin_core::tokenizer::{Qwen35Tokenizer, TokenizerMetadata};
 use ronin_core::chat_template::{ChatMessage, ChatRole, ChatTemplateOptions, Qwen35ChatTemplate};
+use ronin_core::qwen35_config::Qwen35Config;
 use std::env;
 use std::process::ExitCode;
 
@@ -8,6 +9,7 @@ fn inspect(path: &str) -> Result<(), String> {
     let mapping = MappedFile::open(path).map_err(|e| e.to_string())?;
     let gguf = ronin_core::gguf::parse(mapping.as_bytes(), ReadOptions::default())
         .map_err(|e| e.to_string())?;
+    let model_config = Qwen35Config::from_gguf(&gguf)?;
     let tokenizer = TokenizerMetadata::from_gguf(&gguf)?;
     let executable = Qwen35Tokenizer::from_metadata(tokenizer.clone())?;
     let smoke_text = "Ronin Qwen35 tokenizer smoke test. 123\n";
@@ -28,6 +30,14 @@ fn inspect(path: &str) -> Result<(), String> {
         return Err("rendered chat prompt failed tokenizer round-trip".into());
     }
 
+    println!("architecture=qwen35");
+    println!("block_count={}", model_config.block_count);
+    println!("embedding_length={}", model_config.embedding_length);
+    println!("feed_forward_length={}", model_config.feed_forward_length);
+    println!("attention_head_count={}", model_config.attention_head_count);
+    println!("attention_head_count_kv={}", model_config.attention_head_count_kv);
+    println!("recurrent_layer_count={}", model_config.recurrent_layers.iter().filter(|value| **value).count());
+    println!("full_attention_layers={:?}", model_config.full_attention_layer_indices());
     println!("tokenizer_model={}", tokenizer.model);
     println!("tokenizer_pre={}", tokenizer.pre);
     println!("vocab_size={}", tokenizer.vocab_size());
