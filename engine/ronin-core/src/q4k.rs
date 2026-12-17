@@ -2,6 +2,7 @@
 use crate::formats::{BlockQ4K, BlockQ8K};
 
 #[inline]
+#[inline(always)]
 pub fn fp16_to_f32(h: u16) -> f32 {
     let sign = u32::from(h & 0x8000) << 16;
     let exponent = u32::from((h >> 10) & 0x1f);
