@@ -32,6 +32,37 @@ pub fn unpack_scale_min(scales: &[u8; 12], group: usize) -> (u8, u8) {
     }
 }
 
+/// Quantizes one 256-float activation block using the pinned GGML Q8_K
+/// reference rule (nearest-even, signed scale -127/max, canonical 16-value bsums).
+pub fn quantize_q8k_block(input: &[f32; 256]) -> BlockQ8K {
+    let mut max_value = 0.0f32;
+    let mut signed_max = 0.0f32;
+    for &value in input {
+        let abs = value.abs();
+        if abs > max_value {
+            max_value = abs;
+            signed_max = value;
+        }
+    }
+
+    let mut block = BlockQ8K { d: 0.0, qs: [0; 256], bsums: [0; 16] };
+    if max_value == 0.0 {
+        return block;
+    }
+    let inverse_scale = -127.0 / signed_max;
+    for (q, &value) in block.qs.iter_mut().zip(input.iter()) {
+        let quantized = (inverse_scale * value).round_ties_even() as i32;
+        *q = quantized.min(127) as i8;
+    }
+    for group in 0..16 {
+        let sum: i32 = block.qs[group * 16..group * 16 + 16]
+            .iter().map(|&v| i32::from(v)).sum();
+        block.bsums[group] = sum as i16;
+    }
+    block.d = 1.0 / inverse_scale;
+    block
+}
+
 /// Independent scalar reference following the pinned GGML generic Q4_K × Q8_K
 /// accumulation order (ggml/src/ggml-cpu/quants.c at 756aea708a097e27c1aa437c4f1a2059c592ab8a).
 pub fn dot_q4k_q8k_ggml_reference(x: &BlockQ4K, y: &BlockQ8K) -> f32 {
