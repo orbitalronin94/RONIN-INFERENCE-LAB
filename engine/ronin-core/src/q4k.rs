@@ -501,21 +501,23 @@ mod tests {
     #[test]
     fn q4k_gemv_matches_pinned_ggml_order_for_two_rows() {
         let mut state = 0x7733_5511_2299_bbaau64;
+        let blocks_per_row = 10usize;
         let mut tensor = Vec::new();
         for _row in 0..2 {
-            let mut block = BlockQ4K { d: 0x2c00, dmin: 0x2800, scales: [0; 12], qs: [0; 128] };
-            block.d = 0x2c00;
-            block.dmin = 0x2800;
-            for value in &mut block.scales { *value = next(&mut state) as u8; }
-            for value in &mut block.qs { *value = next(&mut state) as u8; }
-            tensor.extend_from_slice(&block.d.to_le_bytes());
-            tensor.extend_from_slice(&block.dmin.to_le_bytes());
-            tensor.extend_from_slice(&block.scales);
-            tensor.extend_from_slice(&block.qs);
+            for _block in 0..blocks_per_row {
+                let mut block = BlockQ4K { d: 0x2c00, dmin: 0x2800, scales: [0; 12], qs: [0; 128] };
+                for value in &mut block.scales { *value = next(&mut state) as u8; }
+                for value in &mut block.qs { *value = next(&mut state) as u8; }
+                tensor.extend_from_slice(&block.d.to_le_bytes());
+                tensor.extend_from_slice(&block.dmin.to_le_bytes());
+                tensor.extend_from_slice(&block.scales);
+                tensor.extend_from_slice(&block.qs);
+            }
         }
-        let input: Vec<f32> = (0..256).map(|i| ((i as f32 * 0.071).sin() * 1.7) + (i as f32 * 0.0003)).collect();
-        let actual = q4k_gemv_f32(&tensor, &[256, 2], &input).unwrap();
-        let expected = q4k_gemv_ggml_reference(&tensor, &[256, 2], &input).unwrap();
+        let k = blocks_per_row * 256;
+        let input: Vec<f32> = (0..k).map(|i| ((i as f32 * 0.071).sin() * 1.7) + (i as f32 * 0.0003)).collect();
+        let actual = q4k_gemv_f32(&tensor, &[k as u64, 2], &input).unwrap();
+        let expected = q4k_gemv_ggml_reference(&tensor, &[k as u64, 2], &input).unwrap();
         assert_eq!(actual.len(), 2);
         for row in 0..2 {
             let tolerance = 3.0e-5 * expected[row].abs().max(1.0);
