@@ -63,7 +63,7 @@ pub fn quantize_q8_0(input: &[f32; QK8_0]) -> BlockQ8_0 {
     let d = 1.0 / inverse_scale;
     let mut qs = [0i8; QK8_0];
     for (out, &value) in qs.iter_mut().zip(input) {
-        let q = (inverse_scale * value).round() as i32;
+        let q = (inverse_scale * value).round_ties_even() as i32;
         *out = q.clamp(-127, 127) as i8;
     }
     BlockQ8_0 { d: f32_to_fp16(d), qs }
