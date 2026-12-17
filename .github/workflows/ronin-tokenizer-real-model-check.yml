@@ -97,6 +97,8 @@ jobs:
           grep -Fxq 'sequence_state_bytes=53215232' artifacts/ronin-tokenizer-smoke.txt
           grep -Fxq 'sequence_state_recurrent_layers=24' artifacts/ronin-tokenizer-smoke.txt
           grep -Fxq 'sequence_state_attention_layers=8' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'recurrent_layer0=PASS' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'recurrent_layer0_output_length=2560' artifacts/ronin-tokenizer-smoke.txt
           grep -Fxq 'status=PASS' artifacts/ronin-tokenizer-smoke.txt
 
       - name: Emit Ronin token IDs for fixed multilingual corpus
