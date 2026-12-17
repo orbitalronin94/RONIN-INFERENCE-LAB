@@ -252,7 +252,7 @@ unsafe fn q4k_block_dot_avx2(w: *const u8, a: *const u8) -> f32 {
     // values; the four packed 32-byte chunks carry low/high groups in pairs.
     let mut scales = [0i16; 8];
     let mut min_sum = 0i32;
-    for group in 0..8 {
+    for (group, scale_slot) in scales.iter_mut().enumerate() {
         let (scale, min) = if group < 4 {
             (unsafe { *w.add(4 + group) } & 0x3f,
              unsafe { *w.add(8 + group) } & 0x3f)
@@ -261,7 +261,7 @@ unsafe fn q4k_block_dot_avx2(w: *const u8, a: *const u8) -> f32 {
             (unsafe { *w.add(12 + hi) } & 0x0f | ((unsafe { *w.add(4 + hi) } >> 6) << 4),
              unsafe { *w.add(12 + hi) } >> 4 | ((unsafe { *w.add(8 + hi) } >> 6) << 4))
         };
-        scales[group] = i16::from(scale);
+        *scale_slot = i16::from(scale);
         let bsum_offset = 260 + group * 4;
         let b0 = unsafe { i16::from_le_bytes([*a.add(bsum_offset), *a.add(bsum_offset + 1)]) };
         let b1 = unsafe { i16::from_le_bytes([*a.add(bsum_offset + 2), *a.add(bsum_offset + 3)]) };
