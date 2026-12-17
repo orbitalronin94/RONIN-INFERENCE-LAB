@@ -3,6 +3,7 @@ use ronin_core::tokenizer::{Qwen35Tokenizer, TokenizerMetadata};
 use ronin_core::chat_template::{ChatMessage, ChatRole, ChatTemplateOptions, Qwen35ChatTemplate};
 use ronin_core::qwen35_config::Qwen35Config;
 use ronin_core::qwen35_manifest::Qwen35Manifest;
+use ronin_core::qwen35_tensors::Qwen35TensorStore;
 use std::env;
 use std::process::ExitCode;
 
@@ -12,6 +13,15 @@ fn inspect(path: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let model_config = Qwen35Config::from_gguf(&gguf)?;
     let manifest = Qwen35Manifest::from_gguf(&gguf)?;
+    let tensors = Qwen35TensorStore::new(&gguf, &mapping)?;
+    let embedding = tensors.tensor("token_embd.weight")?;
+    let recurrent_qkv = tensors.layer_tensor(0, "attn_qkv.weight")?;
+    let attention_q = tensors.layer_tensor(3, "attn_q.weight")?;
+    for tensor in [&embedding, &recurrent_qkv, &attention_q] {
+        if tensor.byte_len() == 0 {
+            return Err(format!("mapped tensor has empty payload: {}", tensor.name()));
+        }
+    }
     let tokenizer = TokenizerMetadata::from_gguf(&gguf)?;
     let executable = Qwen35Tokenizer::from_metadata(tokenizer.clone())?;
     let smoke_text = "Ronin Qwen35 tokenizer smoke test. 123\n";
@@ -43,6 +53,11 @@ fn inspect(path: &str) -> Result<(), String> {
     println!("manifest_tensor_count={}", manifest.tensor_count);
     println!("manifest_recurrent_layer_count={}", manifest.recurrent_layer_count);
     println!("manifest_full_attention_layer_count={}", manifest.full_attention_layer_count);
+    println!("zero_copy_tensor_store=PASS");
+    println!("tensor_store_count={}", tensors.tensor_count());
+    println!("token_embedding_payload_bytes={}", embedding.byte_len());
+    println!("recurrent_qkv_payload_bytes={}", recurrent_qkv.byte_len());
+    println!("full_attention_q_payload_bytes={}", attention_q.byte_len());
     println!("tokenizer_model={}", tokenizer.model);
     println!("tokenizer_pre={}", tokenizer.pre);
     println!("vocab_size={}", tokenizer.vocab_size());
