@@ -254,7 +254,7 @@ mod tests {
     fn validates_recurrent_and_full_attention_tensor_sets() {
         let gguf = fixture();
         let manifest = Qwen35Manifest::from_gguf(&gguf).unwrap();
-        assert_eq!(manifest.tensor_count, 52);
+        assert_eq!(manifest.tensor_count, 55);
         assert_eq!(manifest.recurrent_layer_count, 3);
         assert_eq!(manifest.full_attention_layer_count, 1);
     }
