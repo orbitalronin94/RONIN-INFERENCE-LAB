@@ -54,6 +54,7 @@ impl Default for ChatTemplateOptions {
 }
 
 #[derive(Debug)]
+#[derive(Debug)]
 pub struct Qwen35ChatTemplate;
 
 impl Qwen35ChatTemplate {
@@ -115,7 +116,7 @@ impl Qwen35ChatTemplate {
                         output.push_str("<|im_start|>assistant\n<think>\n");
                         output.push_str(reasoning.trim());
                         output.push_str("\n</think>\n\n");
-                        output.push_str(visible_content);
+                        output.push_str(&visible_content);
                     } else {
                         output.push_str("<|im_start|>assistant\n");
                         output.push_str(visible_content);
