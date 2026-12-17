@@ -37,6 +37,8 @@ int main(int argc, char ** argv) {
     context_params.n_threads = 4;
     context_params.n_threads_batch = 4;
     context_params.embeddings = false;
+    context_params.type_k = GGML_TYPE_F16;
+    context_params.type_v = GGML_TYPE_F16;
     context_params.no_perf = true;
     auto * context = llama_init_from_model(model, context_params);
     if (!context) {
