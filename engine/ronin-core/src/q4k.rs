@@ -358,14 +358,14 @@ unsafe fn q4k_row_dot_avx512vnni(q4: *const u8, q8: *const u8, blocks: usize) ->
                     acc = inout(ymm_reg) dotl,
                     lhs = in(ymm_reg) q4l,
                     rhs = in(ymm_reg) q8l,
-                    options(nomem, nostack)
+                    options(pure, nomem, nostack)
                 );
                 core::arch::asm!(
                     "vpdpbusd {acc}, {lhs}, {rhs}",
                     acc = inout(ymm_reg) doth,
                     lhs = in(ymm_reg) q4h,
                     rhs = in(ymm_reg) q8h,
-                    options(nomem, nostack)
+                    options(pure, nomem, nostack)
                 );
             }
             let pl = _mm256_mullo_epi32(_mm256_set1_epi32(i32::from(scales[chunk*2])), dotl);
