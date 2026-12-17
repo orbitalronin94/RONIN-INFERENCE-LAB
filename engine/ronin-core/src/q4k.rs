@@ -269,6 +269,63 @@ mod tests {
     }
 
     #[test]
+    fn q8k_quantizer_matches_pinned_ggml_nearest_even_rule() {
+        let mut state = 0x9182_72a1_0f44_aa31u64;
+        for _ in 0..256 {
+            let mut input = [0.0f32; 256];
+            for value in &mut input {
+                *value = ((next(&mut state) as i32 as f32) / 2147483648.0) * 3.0;
+            }
+            let actual = quantize_q8k_block(&input);
+            let max = input.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            if max == 0.0 {
+                assert_eq!(actual.d, 0.0);
+                assert!(actual.qs.iter().all(|&q| q == 0));
+                continue;
+            }
+            let signed_max = input.iter().copied().max_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap();
+            let inverse_scale = -127.0 / signed_max;
+            for i in 0..256 {
+                let expected = (inverse_scale * input[i]).round_ties_even() as i32;
+                assert_eq!(i32::from(actual.qs[i]), expected.min(127));
+            }
+            for group in 0..16 {
+                let expected: i32 = actual.qs[group * 16..group * 16 + 16]
+                    .iter().map(|&q| i32::from(q)).sum();
+                assert_eq!(i32::from(actual.bsums[group]), expected);
+            }
+            assert_eq!(actual.d, 1.0 / inverse_scale);
+        }
+    }
+
+    #[test]
+    fn q4k_gemv_matches_pinned_ggml_order_for_two_rows() {
+        let mut state = 0x7733_5511_2299_bbaau64;
+        let mut tensor = Vec::new();
+        for _row in 0..2 {
+            let mut block = BlockQ4K { d: 0x2c00, dmin: 0x2800, scales: [0; 12], qs: [0; 128] };
+            block.d = 0x2c00;
+            block.dmin = 0x2800;
+            for value in &mut block.scales { *value = next(&mut state) as u8; }
+            for value in &mut block.qs { *value = next(&mut state) as u8; }
+            tensor.extend_from_slice(&block.d.to_le_bytes());
+            tensor.extend_from_slice(&block.dmin.to_le_bytes());
+            tensor.extend_from_slice(&block.scales);
+            tensor.extend_from_slice(&block.qs);
+        }
+        let input: Vec<f32> = (0..256).map(|i| ((i as f32 * 0.071).sin() * 1.7) + (i as f32 * 0.0003)).collect();
+        let actual = q4k_gemv_f32(&tensor, &[256, 2], &input).unwrap();
+        let expected = q4k_gemv_ggml_reference(&tensor, &[256, 2], &input).unwrap();
+        assert_eq!(actual.len(), 2);
+        for row in 0..2 {
+            let tolerance = 3.0e-5 * expected[row].abs().max(1.0);
+            assert!((actual[row] - expected[row]).abs() <= tolerance,
+                "row {row}: expected={} actual={}", expected[row], actual[row]);
+        }
+        assert!(q4k_gemv_f32(&tensor, &[255, 2], &input).is_err());
+    }
+
+    #[test]
     fn scalar_matches_independent_reference_on_10000_random_blocks() {
         let mut state = 0x51a7_e202_612du64;
         for case in 0..10_000 {
