@@ -100,6 +100,7 @@ jobs:
           set -euo pipefail
           c++ -O2 -std=c++17 \
             -I "$RUNNER_TEMP/llama-upstream/include" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
             engine/bench/llama_tokenizer_corpus.cpp \
             -L "$RUNNER_TEMP/llama-upstream/build/bin" \
             -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" \
