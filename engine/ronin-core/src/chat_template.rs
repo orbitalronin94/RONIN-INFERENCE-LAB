@@ -136,9 +136,9 @@ impl Qwen35ChatTemplate {
     }
 }
 
-fn split_reasoning(message: &ChatMessage) -> (&str, String) {
+fn split_reasoning(message: &ChatMessage) -> (String, String) {
     if let Some(reasoning) = message.reasoning_content.as_deref() {
-        return (reasoning, message.content.trim().to_owned());
+        return (reasoning.to_owned(), message.content.trim().to_owned());
     }
     if let Some(end) = message.content.find("</think>") {
         let before = &message.content[..end];
@@ -151,7 +151,7 @@ fn split_reasoning(message: &ChatMessage) -> (&str, String) {
         let after = &message.content[end + "</think>".len()..];
         return (Box::leak(reasoning.to_owned().into_boxed_str()), after.trim_start_matches(['\r', '\n']).to_owned());
     }
-    ("", message.content.trim().to_owned())
+    (String::new(), message.content.trim().to_owned())
 }
 
 #[cfg(test)]
