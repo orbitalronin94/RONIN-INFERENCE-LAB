@@ -216,3 +216,46 @@ mod tests {
         assert!(q8_0_gemv_f32(&tensor, &[63, 2], &input).is_err());
     }
 }
+
+
+/// C ABI for differential testing against the pinned compiled GGML Q8_0 path.
+///
+/// # Safety
+/// `input` must reference 32 readable f32 values and `output` 34 writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ronin_q8_0_quantize_ffi(input: *const f32, output: *mut u8) -> i32 {
+    if input.is_null() || output.is_null() {
+        return -1;
+    }
+    let values = unsafe { std::slice::from_raw_parts(input, QK8_0) };
+    let block_values: &[f32; QK8_0] = match values.try_into() {
+        Ok(values) => values,
+        Err(_) => return -2,
+    };
+    let block = quantize_q8_0(block_values);
+    let output = unsafe { std::slice::from_raw_parts_mut(output, Q8_0_BLOCK_BYTES) };
+    match block.write_bytes(output) {
+        Ok(()) => 0,
+        Err(_) => -3,
+    }
+}
+
+/// # Safety
+/// Both pointers must reference one complete canonical 34-byte Q8_0 block.
+#[no_mangle]
+pub unsafe extern "C" fn ronin_q8_0_dot_ffi(x: *const u8, y: *const u8) -> f32 {
+    if x.is_null() || y.is_null() {
+        return f32::NAN;
+    }
+    let x_bytes = unsafe { std::slice::from_raw_parts(x, Q8_0_BLOCK_BYTES) };
+    let y_bytes = unsafe { std::slice::from_raw_parts(y, Q8_0_BLOCK_BYTES) };
+    let x = match BlockQ8_0::from_bytes(x_bytes) {
+        Ok(block) => block,
+        Err(_) => return f32::NAN,
+    };
+    let y = match BlockQ8_0::from_bytes(y_bytes) {
+        Ok(block) => block,
+        Err(_) => return f32::NAN,
+    };
+    dot_q8_0(&x, &y)
+}
