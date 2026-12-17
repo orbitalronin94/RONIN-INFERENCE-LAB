@@ -6,7 +6,7 @@
 //! multi-token RoPE/KV reads are a later extension.
 
 use crate::ops::{residual_add, rms_norm, sigmoid, swiglu};
-use crate::q4k::q4k_gemv_f32;
+use crate::q4k::{f32_to_fp16, fp16_to_f32, q4k_gemv_f32};
 use crate::q8_0::q8_0_gemv_f32;
 use crate::qwen35_config::Qwen35Config;
 use crate::qwen35_state::Qwen35SequenceState;
@@ -84,9 +84,15 @@ pub fn forward_full_attention_layer_token(
         key[start..end].copy_from_slice(&rms_norm(&key_raw[start..end], &k_norm_weight, epsilon)?);
     }
 
+    // The pinned llama.cpp CPU context uses F16 K/V cache by default. Keep
+    // the sequence-state backing buffers as F32, but round-trip through IEEE
+    // binary16 before storing and consuming this token's cache entries.
+    let key_cache: Vec<f32> = key.iter().map(|&value| fp16_to_f32(f32_to_fp16(value))).collect();
+    let value_cache: Vec<f32> = value.iter().map(|&value| fp16_to_f32(f32_to_fp16(value))).collect();
+
     // At position zero MRoPE has zero phase, so the normalized Q/K vectors
     // are already the rotated vectors used by the one-token attention graph.
-    state.append_attention_kv(layer_index, &key, &value, config)?;
+    state.append_attention_kv(layer_index, &key_cache, &value_cache, config)?;
 
     let mut context = vec![0.0f32; q_width];
     let scale = 1.0f32 / (head_dim as f32).sqrt();
@@ -96,7 +102,7 @@ pub fn forward_full_attention_layer_token(
         let kv_start = kv_head * head_dim;
         let mut score = 0.0f32;
         for dimension in 0..head_dim {
-            score += query[q_start + dimension] * key[kv_start + dimension];
+            score += query[q_start + dimension] * key_cache[kv_start + dimension];
         }
         score *= scale;
         if !score.is_finite() {
@@ -106,7 +112,7 @@ pub fn forward_full_attention_layer_token(
         let gate_start = q_start;
         for dimension in 0..head_dim {
             context[q_start + dimension] =
-                value[kv_start + dimension] * sigmoid(gate[gate_start + dimension]);
+                value_cache[kv_start + dimension] * sigmoid(gate[gate_start + dimension]);
         }
     }
 
