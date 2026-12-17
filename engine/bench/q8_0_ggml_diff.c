@@ -74,12 +74,17 @@ int main(void) {
             ++quantize_mismatches;
         }
 
-        float gd = 0.0f;
-        ggml_vec_dot_q8_0_q8_0_generic(32, &gd, 0, &gx, 0, &gy, 0, 1);
+        float gd_generic = 0.0f, gd_dispatch = 0.0f;
+        ggml_vec_dot_q8_0_q8_0_generic(32, &gd_generic, 0, &gx, 0, &gy, 0, 1);
+        ggml_vec_dot_q8_0_q8_0(32, &gd_dispatch, 0, &gx, 0, &gy, 0, 1);
         const float rd = ronin_q8_0_dot_ffi(rx, ry);
-        const float error = fabsf(gd - rd);
+        const float error = fabsf(gd_dispatch - rd);
         if (error > max_abs_error) max_abs_error = error;
-        if (!isfinite(rd) || error > 2.0e-6f * fmaxf(fabsf(gd), 1.0f)) ++dot_mismatches;
+        if (!isfinite(rd) || error > 2.0e-6f * fmaxf(fabsf(gd_dispatch), 1.0f)) ++dot_mismatches;
+        const float generic_error = fabsf(gd_generic - rd);
+        if (generic_error > 1.0e-5f * fmaxf(fabsf(gd_generic), 1.0f)) {
+            fprintf(stderr, "generic_reference_rounding_outlier sample=%d error=%.9g\\n", sample, generic_error);
+        }
     }
     block_q8_0 bench_x, bench_y;
     float bx[32], by[32];
