@@ -221,6 +221,8 @@ mod tests {
             attention_key_length: 256,
             attention_value_length: 256,
             context_length: 262144,
+            rope_freq_base: 10_000_000.0,
+            rms_norm_epsilon: 1.0e-6,
             rope_dimension_count: 64,
             rope_dimension_sections: vec![11, 11, 10, 0],
             ssm_inner_size: 4096,
