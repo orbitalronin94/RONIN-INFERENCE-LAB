@@ -118,6 +118,8 @@ int main(int argc, char ** argv) {
         }
     }
 
+    std::cout << "oracle_all_layer_inputs_capture=PASS\\n";
+
     const int32_t vocab_size = llama_vocab_n_tokens(vocab);
     const float * logits = llama_get_logits_ith(context, 0);
     if (!logits || vocab_size <= 0) {
