@@ -171,3 +171,16 @@ The tokenizer now exposes llama.cpp-compatible special-token partition modes: US
 Added a fixed 12-case multilingual corpus (Spanish, English, CJK, combining marks, emoji, contractions, whitespace/newlines, digits and embedded special tokens), plus a C++ oracle harness calling the pinned llama.cpp `llama_tokenize` API with `add_special=false, parse_special=true`. A dedicated correctness-only workflow loads the real pinned Qwen3.5 GGUF in vocab-only mode and diffs exact token IDs. This is a functional parity check, not a speed test. Its first dispatch exposed and fixed a GitHub Actions expression-escaping error; the corrected run is in progress. Do not claim tokenizer parity until the diff step passes.
 
 The real-GGUF smoke binary now also renders a system/user prompt, encodes it with special-token parsing enabled, and verifies an exact encode/decode round trip. Full text-only prompt-render parity against llama.cpp remains to be established, as does full model graph and generation.
+
+
+### E11 — metadata-driven Qwen3.5 config and exact tensor manifest (2026-12-17)
+
+Added a validated `Qwen35Config` extracted from the real GGUF: hybrid layer mask, hidden/FFN sizes, full-attention head counts, RoPE/MRoPE sections, SSM dimensions, and vocabulary size. Validation checks positive dimensions, the 3:1 recurrent/full-attention schedule shape, divisibility constraints and the paired MRoPE section total.
+
+Added an exact tensor manifest derived from that config and the GGUF's key/value head dimensions. It checks every tensor name, GGUF dimension order and quantization type across the 32 layers plus global tensors. The pinned Qwen3.5-4B file must match **426/426 descriptors**: 24 recurrent layers with 14 tensors each, 8 full-attention layers with 11 each, and 2 global tensors. It rejects missing, extra, duplicate, wrong-shape and wrong-type tensors. Synthetic tests cover those failure modes; Rust CI passed 59 tests before the last zero-copy integration and the follow-up Clippy correction.
+
+### E12 — zero-copy named tensor store
+
+Added `Qwen35TensorStore`, which binds validated tensor names to the existing read-only mmap and returns borrowed byte slices with dimensions and GGML type metadata. It does not copy payloads, cast raw bytes into typed structures, or silently resolve unknown names. The real-GGUF smoke audit now opens the token embedding, a recurrent QKV projection and a full-attention Q projection through this store and asserts that all 426 names are addressable. This establishes tensor discovery and byte-view binding, not tensor decoding, graph execution or logits.
+
+The correctness-only real-model workflow now also asserts the full tensor inventory and zero-copy store checks. The fixed 12-case tokenizer-ID diff against pinned llama.cpp is still running; until it passes, exact tokenizer parity remains unproven. No full model inference or full-model speedup is claimed.
