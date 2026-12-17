@@ -67,6 +67,19 @@ jobs:
           cargo run --manifest-path engine/ronin-core/Cargo.toml --release --bin gguf_inspect -- "models/$MODEL_FILE" | tee artifacts/gguf-audit.txt
           grep -q '^status=PASS$' artifacts/gguf-audit.txt
 
+      - name: Differential-test real Q4_K blocks against pinned GGML reference
+        run: |
+          set -euo pipefail
+          cargo run --manifest-path engine/ronin-core/Cargo.toml --release --bin q4k_diff -- "models/$MODEL_FILE" | tee artifacts/q4k-differential.txt
+          grep -q '^status=PASS        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-qwen35-real-gguf-audit-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
+ artifacts/q4k-differential.txt
+
       - name: Upload real-model audit evidence
         if: always()
         uses: actions/upload-artifact@v4
