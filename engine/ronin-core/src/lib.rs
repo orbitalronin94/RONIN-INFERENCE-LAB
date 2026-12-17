@@ -25,3 +25,5 @@ pub mod qwen35_tensors;
 pub mod qwen35_state;
 
 pub mod qwen35_recurrent;
+
+pub mod qwen35_output;
