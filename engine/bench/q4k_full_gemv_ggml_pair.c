@@ -67,7 +67,7 @@ int main(int argc,char **argv) {
         if(which==0)gt[rep]=ns;else rt[rep]=ns;
     }
     double gm=median(gt,reps),rm=median(rt,reps);
-    printf("ggml_full_projection_median_ns=%.3f\\nronin_full_projection_median_ns=%.3f\\n",gm,rm);
-    printf("speedup_ronin_over_ggml_full_projection=%.6f\\ntiming_sink=%.9g\\n",gm/rm,(float)sink);
+    printf("ggml_full_projection_median_ns=%.3f\nronin_full_projection_median_ns=%.3f\n",gm,rm);
+    printf("speedup_ronin_over_ggml_full_projection=%.6f\ntiming_sink=%.9g\n",gm/rm,(float)sink);
     ggml_free(ctx);free(matrix);free(input);free(ronin);free(reference);return 0;
 }
