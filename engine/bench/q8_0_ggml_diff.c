@@ -67,7 +67,7 @@ int main(void) {
                     if (first_x < 0 && gx.qs[j] != (int8_t)rx[j+2]) first_x = j;
                     if (first_y < 0 && gy.qs[j] != (int8_t)ry[j+2]) first_y = j;
                 }
-                fprintf(stderr, "Q8_DEBUG sample=%d gx_d=%04x rx_d=%02x%02x first_x=%d x=%.9g gx_q=%d rx_q=%d gy_d=%04x ry_d=%02x%02x first_y=%d y=%.9g gy_q=%d ry_q=%d\\n",
+                fprintf(stderr, "Q8_DEBUG sample=%d gx_d=%04x rx_d=%02x%02x first_x=%d x=%.9g gx_q=%d rx_q=%d gy_d=%04x ry_d=%02x%02x first_y=%d y=%.9g gy_q=%d ry_q=%d\n",
                     sample, (unsigned)gx.d, rx[1], rx[0], first_x,
                     first_x >= 0 ? x[first_x] : 0.0, first_x >= 0 ? gx.qs[first_x] : 0, first_x >= 0 ? (int8_t)rx[first_x+2] : 0,
                     (unsigned)gy.d, ry[1], ry[0], first_y,
@@ -85,7 +85,7 @@ int main(void) {
         if (!isfinite(rd) || error > 2.0e-6f * fmaxf(fabsf(gd_dispatch), 1.0f)) ++dot_mismatches;
         const float generic_error = fabsf(gd_generic - rd);
         if (generic_error > 1.0e-5f * fmaxf(fabsf(gd_generic), 1.0f)) {
-            fprintf(stderr, "generic_reference_rounding_outlier sample=%d error=%.9g\\n", sample, generic_error);
+            fprintf(stderr, "generic_reference_rounding_outlier sample=%d error=%.9g\n", sample, generic_error);
         }
     }
     const int bench_k=2560, bench_blocks=bench_k/32;
@@ -108,7 +108,7 @@ int main(void) {
         (const uint8_t*)bench_x,(const uint8_t*)bench_y,(size_t)bench_blocks);
     const float row_error=fabsf(ggml_row-ronin_row);
     if(!isfinite(ronin_row)||row_error>2.0e-6f*fmaxf(fabsf(ggml_row),1.0f)) {
-        fprintf(stderr,"row parity failed ggml=%.9g ronin=%.9g error=%.9g\\n",ggml_row,ronin_row,row_error);
+        fprintf(stderr,"row parity failed ggml=%.9g ronin=%.9g error=%.9g\n",ggml_row,ronin_row,row_error);
         return 3;
     }
     double ggml_times[21], ronin_times[21]; volatile float sink=0.0f;
@@ -126,7 +126,7 @@ int main(void) {
     }
     double gm=median(ggml_times,21), rm=median(ronin_times,21);
     printf("benchmark=q8_0_row_2560_compiled_ggml_differential_and_paired_kernel\n");
-    printf("ronin_simd_kind=%u\\n",(unsigned)ronin_q8_0_simd_kind_ffi());
+    printf("ronin_simd_kind=%u\n",(unsigned)ronin_q8_0_simd_kind_ffi());
     printf("ggml_dispatch_median_ns=%.3f\nronin_simd_median_ns=%.3f\n",gm,rm);
     printf("speedup_ronin_over_ggml_dispatch=%.6f\nrow_absolute_error=%.9g\ntiming_sink=%.9g\n",gm/rm,row_error,(float)sink);
     printf("benchmark=q8_0_compiled_ggml_differential_only\n");
