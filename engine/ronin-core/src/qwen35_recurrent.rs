@@ -32,7 +32,7 @@ pub fn forward_recurrent_layer_token(
         return Err("Qwen3.5 recurrent layer input contains non-finite values".into());
     }
 
-    let epsilon = 1.0e-6f32;
+    let epsilon = config.rms_norm_epsilon;
     let attn_norm_weight = read_f32_vector(store, &format!("blk.{layer_index}.attn_norm.weight"))?;
     let normalized_input = rms_norm(hidden, &attn_norm_weight, epsilon)?;
 
