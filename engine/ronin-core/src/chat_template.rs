@@ -150,7 +150,7 @@ fn split_reasoning(message: &ChatMessage) -> (String, String) {
             .trim_matches(['\r', '\n'])
             .trim();
         let after = &message.content[end + "</think>".len()..];
-        return (Box::leak(reasoning.to_owned().into_boxed_str()), after.trim_start_matches(['\r', '\n']).to_owned());
+        return (reasoning.to_owned(), after.trim_start_matches(['\r', '\n']).to_owned());
     }
     (String::new(), message.content.trim().to_owned())
 }
