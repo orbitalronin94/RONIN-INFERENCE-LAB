@@ -33,11 +33,11 @@ This branch starts the long-term Ronin-owned inference engine as an isolated Rus
 ### E0 — Rust core and format contracts
 Create a dependency-light crate, establish exact GGUF quantized block layouts, compile/test in CI. No unsafe SIMD yet.
 
-### E1 — GGUF reader and mmap
-Port bounded metadata/tensor parsing and zero-copy read-only views. Validate file bounds, alignment, dimensions, tensor byte sizes and model SHA.
+### E1 — GGUF reader and mmap — implemented, CI green
+Ported bounded GGUF v2/v3 metadata and tensor descriptor parsing, read-only POSIX mmap ownership and borrowed zero-copy tensor byte views. Validates file bounds, alignment, dimensions, tensor byte sizes, duplicate keys/names, overlapping ranges and unsupported tensor types. The parser never casts arbitrary mapped bytes to typed structs.
 
-### E2 — scalar quantized kernels
-Port the Q4_K × Q8_K scalar oracle independently. Differential-test randomized blocks and edge cases against the canonical GGML reference.
+### E2 — scalar quantized kernels — initial oracle implemented, CI green
+Added binary16-to-f32 conversion, Q4_K scale/min unpacking and scalar Q4_K × Q8_K dot product. A separate bitfield reconstruction and expanded-nibble reference checks 10,000 deterministic randomized blocks, with FP16 edge-case tests. This is a block-kernel correctness gate, not a model throughput result.
 
 ### E3 — prepared full-row GEMV
 Implement direct mmap preparation and scalar full-row execution. Measure preparation break-even, extra memory and real Qwen3.5 tensors.
@@ -56,4 +56,4 @@ Accumulate only individually validated compatible improvements, then benchmark t
 
 ## First acceptance gate
 
-cargo test --manifest-path engine/ronin-core/Cargo.toml must pass. Subsequent gates add format differential tests, sanitizers where applicable, exact model/tokenizer pins, 50 prompts, repeated A/B measurements and explicit memory accounting.
+Current Rust core gate passes on GitHub Actions: formatting, unit tests and Clippy. The GGUF and scalar-kernel tests are synthetic fixtures/randomized block tests; they do not yet prove compatibility with the pinned Qwen3.5-4B file. Next gates must parse the real model, compare sampled block outputs against pinned GGML, add direct-mmap full-row GEMV, and only then wire the same-job paired full-model A/B against llama.cpp.
