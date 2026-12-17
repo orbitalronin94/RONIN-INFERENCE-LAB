@@ -355,3 +355,40 @@ mod tests {
         }
     }
 }
+
+
+/// C ABI for the paired GGML kernel harness. The pointers must each reference
+/// one complete canonical Q4_K (144-byte) and Q8_K (292-byte) block.
+///
+/// # Safety
+/// Both pointers must be non-null and readable for the documented block size.
+#[no_mangle]
+pub unsafe extern "C" fn ronin_q4k_dot_q8k_ffi(q4: *const u8, q8: *const u8) -> f32 {
+    if q4.is_null() || q8.is_null() {
+        return f32::NAN;
+    }
+    let q4_bytes = unsafe { std::slice::from_raw_parts(q4, 144) };
+    let q8_bytes = unsafe { std::slice::from_raw_parts(q8, 292) };
+    let mut scales = [0u8; 12];
+    scales.copy_from_slice(&q4_bytes[4..16]);
+    let mut qs = [0u8; 128];
+    qs.copy_from_slice(&q4_bytes[16..144]);
+    let x = BlockQ4K {
+        d: u16::from_le_bytes([q4_bytes[0], q4_bytes[1]]),
+        dmin: u16::from_le_bytes([q4_bytes[2], q4_bytes[3]]),
+        scales,
+        qs,
+    };
+    let d = f32::from_le_bytes(q8_bytes[0..4].try_into().unwrap());
+    let mut q8_values = [0i8; 256];
+    for (out, &byte) in q8_values.iter_mut().zip(&q8_bytes[4..260]) {
+        *out = byte as i8;
+    }
+    let mut bsums = [0i16; 16];
+    for (i, out) in bsums.iter_mut().enumerate() {
+        let start = 260 + i * 2;
+        *out = i16::from_le_bytes([q8_bytes[start], q8_bytes[start + 1]]);
+    }
+    let y = BlockQ8K { d, qs: q8_values, bsums };
+    dot_q4k_q8k_scalar(&x, &y)
+}
