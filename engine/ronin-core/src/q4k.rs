@@ -1,0 +1,156 @@
+//! Scalar Q4_K x Q8_K block dot product and correctness oracle.
+use crate::formats::{BlockQ4K, BlockQ8K};
+
+#[inline]
+pub fn fp16_to_f32(h: u16) -> f32 {
+    let sign = u32::from(h & 0x8000) << 16;
+    let exponent = u32::from((h >> 10) & 0x1f);
+    let mantissa = u32::from(h & 0x03ff);
+    let bits = match exponent {
+        0 if mantissa == 0 => sign,
+        0 => {
+            let mut m = mantissa;
+            let mut e: i32 = -14;
+            while (m & 0x400) == 0 { m <<= 1; e -= 1; }
+            m &= 0x3ff;
+            sign | (((e + 127) as u32) << 23) | (m << 13)
+        }
+        31 => sign | 0x7f80_0000 | (mantissa << 13),
+        _ => sign | ((exponent + 112) << 23) | (mantissa << 13),
+    };
+    f32::from_bits(bits)
+}
+
+#[inline]
+pub fn unpack_scale_min(scales: &[u8; 12], group: usize) -> (u8, u8) {
+    assert!(group < 8);
+    if group < 4 {
+        (scales[group] & 0x3f, scales[group + 4] & 0x3f)
+    } else {
+        ((scales[group + 4] & 0x0f) | ((scales[group - 4] >> 6) << 4),
+         (scales[group + 4] >> 4) | ((scales[group] >> 6) << 4))
+    }
+}
+
+/// Computes one 256-element quantized block dot product. Q8_K bsums must be
+/// the canonical sums of each consecutive 16-value group.
+pub fn dot_q4k_q8k_scalar(x: &BlockQ4K, y: &BlockQ8K) -> f32 {
+    let mut sum_scaled = 0i64;
+    let mut sum_min = 0i64;
+    for group in 0..8 {
+        let (scale, min) = unpack_scale_min(&x.scales, group);
+        let packed_group = (group / 2) * 32;
+        let activation_group = group * 32;
+        let mut dot = 0i64;
+        for i in 0..32 {
+            let packed = x.qs[packed_group + i];
+            let q4 = if group & 1 == 0 { packed & 0x0f } else { packed >> 4 };
+            dot += i64::from(q4) * i64::from(y.qs[activation_group + i]);
+        }
+        let q8_sum = i64::from(y.bsums[group * 2]) + i64::from(y.bsums[group * 2 + 1]);
+        sum_scaled += i64::from(scale) * dot;
+        sum_min += i64::from(min) * q8_sum;
+    }
+    let d = y.d * fp16_to_f32(x.d);
+    let dmin = -y.d * fp16_to_f32(x.dmin);
+    d * sum_scaled as f32 + dmin * sum_min as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Independent reconstruction of GGML's packed u32 scale/min bitfields.
+    fn reference_unpack(q: &[u8; 12]) -> ([u8; 8], [u8; 8]) {
+        let mut w = [0u32; 3];
+        for i in 0..12 { w[i / 4] |= u32::from(q[i]) << ((i % 4) * 8); }
+        const M6: u32 = 0x3f3f_3f3f;
+        const M4: u32 = 0x0f0f_0f0f;
+        const M2: u32 = 0x0303_0303;
+        let s0 = w[0] & M6;
+        let s1 = (w[2] & M4) | (((w[0] >> 6) & M2) << 4);
+        let m0 = w[1] & M6;
+        let m1 = ((w[2] >> 4) & M4) | (((w[1] >> 6) & M2) << 4);
+        let mut scales = [0u8; 8];
+        let mut mins = [0u8; 8];
+        for j in 0..4 {
+            scales[j] = (s0 >> (j * 8)) as u8;
+            scales[j + 4] = (s1 >> (j * 8)) as u8;
+            mins[j] = (m0 >> (j * 8)) as u8;
+            mins[j + 4] = (m1 >> (j * 8)) as u8;
+        }
+        (scales, mins)
+    }
+
+    fn reference_dot(x: &BlockQ4K, y: &BlockQ8K) -> f32 {
+        let (scales, mins) = reference_unpack(&x.scales);
+        let mut unpacked = [0u8; 256];
+        for chunk in 0..4 {
+            for i in 0..32 {
+                let b = x.qs[chunk * 32 + i];
+                unpacked[chunk * 64 + i] = b & 0x0f;
+                unpacked[chunk * 64 + i + 32] = b >> 4;
+            }
+        }
+        let mut min_sum = 0i64;
+        for i in 0..16 { min_sum += i64::from(y.bsums[i]) * i64::from(mins[i / 2]); }
+        let mut scaled_sum = 0i64;
+        for group in 0..8 {
+            let mut dot = 0i64;
+            for i in 0..32 {
+                dot += i64::from(y.qs[group * 32 + i]) * i64::from(unpacked[group * 32 + i]);
+            }
+            scaled_sum += i64::from(scales[group]) * dot;
+        }
+        fp16_to_f32(x.d) * y.d * scaled_sum as f32
+            - fp16_to_f32(x.dmin) * y.d * min_sum as f32
+    }
+
+    fn next(state: &mut u64) -> u32 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        (*state >> 16) as u32
+    }
+
+    #[test]
+    fn fp16_conversion_covers_zero_subnormal_normal_and_special_values() {
+        assert_eq!(fp16_to_f32(0x0000), 0.0);
+        assert_eq!(fp16_to_f32(0x8000), -0.0);
+        assert_eq!(fp16_to_f32(0x3c00), 1.0);
+        assert_eq!(fp16_to_f32(0xbc00), -1.0);
+        assert_eq!(fp16_to_f32(0x7c00), f32::INFINITY);
+        assert!(fp16_to_f32(0x7e00).is_nan());
+        assert_eq!(fp16_to_f32(0x0001), 2f32.powi(-24));
+    }
+
+    #[test]
+    fn scalar_matches_independent_reference_on_10000_random_blocks() {
+        let mut state = 0x51a7_e202_612du64;
+        for case in 0..10_000 {
+            let mut x = BlockQ4K { d: 0x2c00, dmin: 0x2800, scales: [0; 12], qs: [0; 128] };
+            let mut y = BlockQ8K { d: 0.015625, qs: [0; 256], bsums: [0; 16] };
+            x.d = (next(&mut state) & 0x7bff) as u16;
+            x.dmin = (next(&mut state) & 0x7bff) as u16;
+            for v in &mut x.scales { *v = next(&mut state) as u8; }
+            for v in &mut x.qs { *v = next(&mut state) as u8; }
+            for v in &mut y.qs { *v = (next(&mut state) % 255) as i8 - 127; }
+            for group in 0..16 {
+                let sum: i32 = y.qs[group * 16..group * 16 + 16]
+                    .iter().map(|&v| i32::from(v)).sum();
+                y.bsums[group] = sum as i16;
+            }
+            if case == 0 {
+                x.d = 0;
+                x.dmin = 0x7bff;
+                x.scales = [0; 12];
+                x.qs = [0; 128];
+            }
+            let expected = reference_dot(&x, &y);
+            let actual = dot_q4k_q8k_scalar(&x, &y);
+            let tolerance = 2.0e-5 * expected.abs().max(1.0);
+            assert!(expected.is_finite() && actual.is_finite() && (expected - actual).abs() <= tolerance,
+                "case {case}: expected={expected} actual={actual} diff={}", (expected - actual).abs());
+        }
+    }
+}
