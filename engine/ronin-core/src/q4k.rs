@@ -548,7 +548,7 @@ mod tests {
             for value in y.bsums { q8_bytes.extend_from_slice(&value.to_le_bytes()); }
 
             let expected = dot_q4k_q8k_scalar(&x, &y);
-            let actual = unsafe { q4k_block_dot_avx2(q4_bytes.as_ptr(), q8_bytes.as_ptr()) };
+            let actual = unsafe { q4k_row_dot_avx2(q4_bytes.as_ptr(), q8_bytes.as_ptr(), 1) };
             let tolerance = 3.0e-5 * expected.abs().max(1.0);
             assert!((actual - expected).abs() <= tolerance,
                 "case {case}: expected={expected} actual={actual} diff={}", (actual - expected).abs());
