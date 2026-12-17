@@ -24,6 +24,8 @@ int main(void) {
     const int samples = 4096;
     int quantize_mismatches = 0;
     int dot_mismatches = 0;
+    int scale_mismatches = 0;
+    int value_mismatches = 0;
     float max_abs_error = 0.0f;
 
     for (int sample = 0; sample < samples; ++sample) {
@@ -46,6 +48,14 @@ int main(void) {
         const int y_diff = memcmp(&ggml_y, ronin_y, sizeof(ggml_y)) != 0;
         if (x_diff || y_diff) {
             ++quantize_mismatches;
+            if (ggml_x.d != (uint16_t)((uint16_t)ronin_x[0] | ((uint16_t)ronin_x[1] << 8)) ||
+                ggml_y.d != (uint16_t)((uint16_t)ronin_y[0] | ((uint16_t)ronin_y[1] << 8))) ++scale_mismatches;
+            int local_value_diffs = 0;
+            for (int j = 0; j < 32; ++j) {
+                if (ggml_x.qs[j] != (int8_t)ronin_x[j+2] ||
+                    ggml_y.qs[j] != (int8_t)ronin_y[j+2]) ++local_value_diffs;
+            }
+            value_mismatches += local_value_diffs;
             if (quantize_mismatches <= 3) {
                 fprintf(stderr, "Q8_DIFF sample=%d x=%d y=%d ggml_x_d=%u ronin_x_d=%u ggml_y_d=%u ronin_y_d=%u\\n",
                     sample, x_diff, y_diff, (unsigned)ggml_x.d, (unsigned)((uint16_t)ronin_x[0] | ((uint16_t)ronin_x[1] << 8)),
