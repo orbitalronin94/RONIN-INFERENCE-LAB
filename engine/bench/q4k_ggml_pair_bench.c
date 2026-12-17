@@ -9,6 +9,7 @@
 #include <time.h>
 
 extern float ronin_q4k_row_dot_q8k_ffi(const uint8_t *, const uint8_t *, size_t);
+extern uint8_t ronin_q4k_simd_kind_ffi(void);
 _Static_assert(sizeof(block_q4_K) == 144, "Q4_K layout mismatch");
 _Static_assert(sizeof(block_q8_K) == 292, "Q8_K layout mismatch");
 
