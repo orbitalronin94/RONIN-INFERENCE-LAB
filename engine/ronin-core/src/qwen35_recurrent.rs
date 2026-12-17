@@ -189,7 +189,7 @@ fn read_f32_vector(store: &Qwen35TensorStore<'_>, name: &str) -> Result<Vec<f32>
     if tensor.byte_len() != expected_bytes {
         return Err(format!("tensor {name} F32 byte length mismatch"));
     }
-    Ok(tensor.bytes().chunks_exact(4)
-        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+    Ok(tensor.bytes().as_chunks::<4>().0.iter()
+        .map(|chunk| f32::from_le_bytes(*chunk))
         .collect())
 }
