@@ -211,3 +211,10 @@ Implemented the Qwen3.5 full-attention block for position zero, including the jo
 Added the first-token model orchestrator: token embedding → all 32 hybrid blocks (24 recurrent + 8 full-attention) → final RMSNorm → tied vocabulary projection → greedy token. The pinned llama.cpp oracle now captures the same first token's full logits as well as layer activations, and a differential runner checks the full 248,320-logit vector and greedy token. The full-model comparison is running in GitHub Actions; no parity result is claimed until it passes. Rust CI passes **72 tests**, including a regression test for the per-head interleaved Q/G layout.
 
 This is a full 32-layer forward pass for a single token at position zero, not yet multi-token prefill or autoregressive generation. No throughput benchmark has been run and there is still no measured speedup over llama.cpp.
+
+
+### E16 — First full-model logits comparison: mismatch isolated for diagnosis (2026-12-17)
+
+The first 32-layer, first-token comparison against pinned llama.cpp ran end to end, but **did not pass logits parity**. For token ID 9419, Ronin and llama.cpp selected the same greedy token (11), yet the 248,320 logits differed by max absolute error 5.215054750e-1 and RMSE 9.350512665e-2. This is not an accepted model-parity result and is not a performance result.
+
+The same run confirmed exact token-embedding row parity (max abs 0), and recurrent layer 0 parity (max abs 5.960464478e-8; RMSE 1.136746030e-8). The likely remaining discrepancy is downstream of that block. A new correctness-only oracle now captures the first full-attention layer's input/output boundary and runs an isolated layer-3 differential before repeating the complete first-token comparison. The first-position full-model path remains experimental until those checks pass.
