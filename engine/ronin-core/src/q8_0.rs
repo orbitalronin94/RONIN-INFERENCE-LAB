@@ -160,8 +160,6 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
         let block = base;
         let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
         let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
-        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
-        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
         let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
         let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
         let ax = _mm256_sign_epi8(qx, qx);
@@ -253,8 +251,6 @@ unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32
         let block = base;
         let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
         let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
-        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
-        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
         let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
         let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
         let ax = _mm256_sign_epi8(qx, qx);
@@ -346,8 +342,6 @@ unsafe fn dot_q8_0_row_avx2(x: *const u8, y: *const u8, blocks: usize) -> f32 {
         let block = base;
         let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
         let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
-        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
-        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
         let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
         let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
         let ax = _mm256_sign_epi8(qx, qx);
