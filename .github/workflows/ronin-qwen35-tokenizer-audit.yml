@@ -1,0 +1,36 @@
+name: Ronin Qwen3.5 real-GGUF tokenizer and template audit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tokenizer-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Download exact source snapshot
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_REF: ${{ github.sha }}
+        run: |
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Download pinned Qwen3.5-4B GGUF
+        env:
+          MODEL_URL: https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/8d43d97/Qwen3.5-4B-Q4_K_M.gguf?download=true
+          MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+        run: |
+          mkdir -p "$RUNNER_TEMP/models"
+          curl --fail --location --retry 5 --retry-all-errors --continue-at - "$MODEL_URL" --output "$RUNNER_TEMP/models/Qwen3.5-4B-Q4_K_M.gguf"
+          echo "$MODEL_SHA256  $RUNNER_TEMP/models/Qwen3.5-4B-Q4_K_M.gguf" | sha256sum --check
+
+      - name: Run real-GGUF tokenizer and chat-template smoke audit
+        run: cargo run --release --locked --manifest-path engine/ronin-core/Cargo.toml --bin tokenizer_inspect -- "$RUNNER_TEMP/models/Qwen3.5-4B-Q4_K_M.gguf"
