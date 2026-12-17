@@ -103,6 +103,7 @@ jobs:
             artifacts/llama-logits.f32 \
             artifacts/oracle-token-id.txt | tee artifacts/llama-layer0-oracle.txt
           grep -Fxq 'oracle_layer_capture=PASS' artifacts/llama-layer0-oracle.txt
+          grep -Fxq 'oracle_logits_capture=PASS' artifacts/llama-layer0-oracle.txt
           TOKEN_ID="$(sed -n 's/^oracle_token_id=//p' artifacts/llama-layer0-oracle.txt)"
           test -n "$TOKEN_ID"
           test "$(cat artifacts/oracle-token-id.txt)" = "$TOKEN_ID"
@@ -124,6 +125,14 @@ jobs:
             "models/$MODEL_FILE" artifacts/llama-logits.f32 artifacts/oracle-token-id.txt \
             | tee artifacts/ronin-full-model-differential.txt
           grep -Fxq 'full_model_logits_parity=PASS' artifacts/ronin-full-model-differential.txt
+
+      - name: Compare complete first-token Qwen3.5 logits against pinned llama.cpp
+        run: |
+          set -euo pipefail
+          cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin model_step_diff -- \
+            "models/$MODEL_FILE" artifacts/llama-logits.f32 artifacts/oracle-token-id.txt \
+            | tee artifacts/ronin-full-model-first-token-differential.txt
+          grep -Fxq 'full_model_logits_parity=PASS' artifacts/ronin-full-model-first-token-differential.txt
 
       - name: Run Ronin tokenizer and embedded chat-template smoke check
         run: |
