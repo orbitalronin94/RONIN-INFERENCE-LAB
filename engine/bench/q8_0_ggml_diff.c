@@ -110,7 +110,7 @@ int main(void) {
     printf("benchmark=q8_0_compiled_ggml_differential_only\n");
     printf("samples=%d\nquantize_mismatches=%d\nscale_mismatches=%d\nvalue_mismatches=%d\n",
         samples, quantize_mismatches, scale_mismatches, value_mismatches);
-    printf("dot_mismatches=%d\nmax_absolute_dot_error=%.9g\n", dot_mismatches, max_abs_error);
+    printf("dot_mismatches_vs_dispatch=%d\nmax_absolute_dot_error_vs_dispatch=%.9g\n", dot_mismatches, max_abs_error);
     if (quantize_mismatches || dot_mismatches) { puts("parity=FAIL"); return 1; }
     puts("parity=PASS");
     return 0;
