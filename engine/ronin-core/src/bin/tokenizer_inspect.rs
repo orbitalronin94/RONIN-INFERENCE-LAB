@@ -21,13 +21,10 @@ fn inspect(path: &str) -> Result<(), String> {
     let recurrent_qkv = tensors.layer_tensor(0, "attn_qkv.weight")?;
     let attention_q = tensors.layer_tensor(3, "attn_q.weight")?;
     let mut sequence_state = Qwen35SequenceState::new(&model_config, 8)?;
-    let layer_input: Vec<f32> = (0..model_config.embedding_length)
-        .map(|index| ((index as f32) * 0.017).sin() * 0.1)
-        .collect();
-    let layer_output = forward_recurrent_layer_token(
-        &tensors, &mut sequence_state, &model_config, 0, &layer_input,
-    )?;
     let embedding_smoke = token_embedding(&tensors, &model_config, 42)?;
+    let layer_output = forward_recurrent_layer_token(
+        &tensors, &mut sequence_state, &model_config, 0, &embedding_smoke,
+    )?;
     if embedding_smoke.len() != model_config.embedding_length
         || embedding_smoke.iter().any(|value| !value.is_finite()) {
         return Err("real Qwen3.5 token embedding lookup produced invalid values".into());
