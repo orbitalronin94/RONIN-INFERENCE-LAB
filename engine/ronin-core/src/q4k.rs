@@ -296,7 +296,7 @@ pub unsafe extern "C" fn ronin_q4k_dot_q8k_ffi(q4: *const u8, q8: *const u8) -> 
 
 
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx512f,avx512vl,avx512vnni,fma")]
+#[target_feature(enable = "avx512f,avx512vl,avx512vnni,fma,f16c")]
 unsafe fn q4k_row_dot_avx512vnni(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
     use std::arch::x86_64::*;
     let mask = _mm256_set1_epi8(0x0f);
@@ -305,11 +305,13 @@ unsafe fn q4k_row_dot_avx512vnni(q4: *const u8, q8: *const u8, blocks: usize) ->
     for block in 0..blocks {
         let w = unsafe { q4.add(block * 144) };
         let a = unsafe { q8.add(block * 292) };
-        let d_bits = unsafe { u16::from_le_bytes([*w, *w.add(1)]) };
-        let dmin_bits = unsafe { u16::from_le_bytes([*w.add(2), *w.add(3)]) };
-        let activation_scale = unsafe {
-            f32::from_le_bytes([*a, *a.add(1), *a.add(2), *a.add(3)])
-        };
+        let packed_scales = u32::from_le_bytes(unsafe { [*w, *w.add(1), *w.add(2), *w.add(3)] });
+            let half_scales = _mm_cvtph_ps(_mm_cvtsi32_si128(packed_scales as i32));
+            let d_scale = _mm_cvtss_f32(half_scales);
+            let dmin_scale = _mm_cvtss_f32(_mm_shuffle_ps(half_scales, half_scales, 0x55));
+            let activation_scale = unsafe {
+                f32::from_le_bytes([*a, *a.add(1), *a.add(2), *a.add(3)])
+            };
         // Unpack all eight scale/min fields in the same packed-u32 order as
         // GGML, then compute the min correction with one vector reduction.
         let mut packed = [0u32; 4];
@@ -339,7 +341,7 @@ unsafe fn q4k_row_dot_avx512vnni(q4: *const u8, q8: *const u8, blocks: usize) ->
             _mm256_castsi256_si128(q8_sums),
             _mm256_extracti128_si256(q8_sums, 1));
         let min_products = _mm_madd_epi16(mins, paired_sums);
-        let dmin = -activation_scale * fp16_to_f32(dmin_bits);
+        let dmin = -activation_scale * dmin_scale;
         acc_m = _mm_fmadd_ps(
             _mm_set1_ps(dmin), _mm_cvtepi32_ps(min_products), acc_m);
 
@@ -356,7 +358,7 @@ unsafe fn q4k_row_dot_avx512vnni(q4: *const u8, q8: *const u8, blocks: usize) ->
             let ph = _mm256_mullo_epi32(_mm256_set1_epi32(i32::from(scales[chunk*2+1])), doth);
             sumi = _mm256_add_epi32(sumi, _mm256_add_epi32(pl, ph));
         }
-        let d = activation_scale * fp16_to_f32(d_bits);
+        let d = activation_scale * d_scale;
         acc = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(sumi), acc);
     }
     let low = _mm256_castps256_ps128(acc);
@@ -377,7 +379,7 @@ pub extern "C" fn ronin_q4k_simd_kind_ffi() -> u8 {
 fn q4k_simd_kind() -> u8 {
     #[cfg(target_arch = "x86_64")]
     {
-        if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") { 1 } else { 0 }
+        if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c") { 1 } else { 0 }
     }
     #[cfg(not(target_arch = "x86_64"))]
     { 0 }
@@ -385,7 +387,7 @@ fn q4k_simd_kind() -> u8 {
 
 
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma")]
+#[target_feature(enable = "avx2,fma,f16c")]
 unsafe fn q4k_row_dot_avx2(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
     use std::arch::x86_64::*;
     let mask = _mm256_set1_epi8(0x0f);
@@ -402,8 +404,10 @@ unsafe fn q4k_row_dot_avx2(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
         ($index:expr, $acc:ident, $min_acc:ident) => {{
             let w = unsafe { q4.add($index * 144) };
             let a = unsafe { q8.add($index * 292) };
-            let d_bits = unsafe { u16::from_le_bytes([*w, *w.add(1)]) };
-            let dmin_bits = unsafe { u16::from_le_bytes([*w.add(2), *w.add(3)]) };
+            let packed_scales = u32::from_le_bytes(unsafe { [*w, *w.add(1), *w.add(2), *w.add(3)] });
+            let half_scales = _mm_cvtph_ps(_mm_cvtsi32_si128(packed_scales as i32));
+            let d_scale = _mm_cvtss_f32(half_scales);
+            let dmin_scale = _mm_cvtss_f32(_mm_shuffle_ps(half_scales, half_scales, 0x55));
             let activation_scale = unsafe {
                 f32::from_le_bytes([*a, *a.add(1), *a.add(2), *a.add(3)])
             };
@@ -434,7 +438,7 @@ unsafe fn q4k_row_dot_avx2(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
                 _mm256_castsi256_si128(q8_sums),
                 _mm256_extracti128_si256(q8_sums, 1));
             let min_products = _mm_madd_epi16(mins, paired_sums);
-            let dmin = -activation_scale * fp16_to_f32(dmin_bits);
+            let dmin = -activation_scale * dmin_scale;
             $min_acc = _mm_fmadd_ps(
                 _mm_set1_ps(dmin), _mm_cvtepi32_ps(min_products), $min_acc);
 
@@ -451,7 +455,7 @@ unsafe fn q4k_row_dot_avx2(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
                 let ph = _mm256_madd_epi16(_mm256_set1_epi16(scales[chunk*2+1]), p16h);
                 sumi = _mm256_add_epi32(sumi, _mm256_add_epi32(pl, ph));
             }
-            let d = activation_scale * fp16_to_f32(d_bits);
+            let d = activation_scale * d_scale;
             $acc = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(sumi), $acc);
         }};
     }
