@@ -172,6 +172,7 @@ mod tests {
             ("qwen35.attention.head_count_kv".into(), Value::Unsigned(4)),
             ("qwen35.attention.key_length".into(), Value::Unsigned(256)),
             ("qwen35.attention.value_length".into(), Value::Unsigned(256)),
+            ("qwen35.context_length".into(), Value::Unsigned(262144)),
             ("qwen35.rope.dimension_count".into(), Value::Unsigned(64)),
             ("qwen35.rope.dimension_sections".into(), Value::Array(vec![
                 Scalar::Unsigned(11), Scalar::Unsigned(11), Scalar::Unsigned(10), Scalar::Unsigned(0),
