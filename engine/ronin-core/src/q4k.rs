@@ -32,6 +32,70 @@ pub fn unpack_scale_min(scales: &[u8; 12], group: usize) -> (u8, u8) {
     }
 }
 
+fn read_q4k_block(bytes: &[u8]) -> Result<BlockQ4K, String> {
+    if bytes.len() != 144 { return Err("invalid Q4_K block byte length".into()); }
+    let mut scales = [0u8; 12];
+    scales.copy_from_slice(&bytes[4..16]);
+    let mut qs = [0u8; 128];
+    qs.copy_from_slice(&bytes[16..144]);
+    Ok(BlockQ4K {
+        d: u16::from_le_bytes([bytes[0], bytes[1]]),
+        dmin: u16::from_le_bytes([bytes[2], bytes[3]]),
+        scales,
+        qs,
+    })
+}
+
+fn q4k_gemv_impl(
+    tensor: &[u8],
+    dimensions: &[u64],
+    input: &[f32],
+    reference: bool,
+) -> Result<Vec<f32>, String> {
+    if dimensions.len() != 2 { return Err("Q4_K GEMV requires a 2D tensor".into()); }
+    let k = usize::try_from(dimensions[0]).map_err(|_| "input dimension exceeds address space")?;
+    let rows = usize::try_from(dimensions[1]).map_err(|_| "output dimension exceeds address space")?;
+    if k == 0 || !k.is_multiple_of(256) { return Err("Q4_K GEMV input dimension must be a positive multiple of 256".into()); }
+    if input.len() != k { return Err("Q4_K GEMV input length does not match tensor".into()); }
+    let blocks_per_row = k / 256;
+    let expected = rows.checked_mul(blocks_per_row).and_then(|v| v.checked_mul(144))
+        .ok_or_else(|| "Q4_K GEMV tensor byte count overflow".to_string())?;
+    if tensor.len() != expected { return Err("Q4_K GEMV tensor byte length mismatch".into()); }
+
+    let mut activations = Vec::with_capacity(blocks_per_row);
+    for chunk in input.chunks_exact(256) {
+        let values: &[f32; 256] = chunk.try_into().map_err(|_| "invalid activation block")?;
+        activations.push(quantize_q8k_block(values));
+    }
+
+    let mut output = vec![0.0f32; rows];
+    for (row, result) in output.iter_mut().enumerate() {
+        let row_start = row * blocks_per_row * 144;
+        for (block_index, activation) in activations.iter().enumerate() {
+            let start = row_start + block_index * 144;
+            let weight = read_q4k_block(&tensor[start..start + 144])?;
+            let dot = if reference {
+                dot_q4k_q8k_ggml_reference(&weight, activation)
+            } else {
+                dot_q4k_q8k_scalar(&weight, activation)
+            };
+            *result += dot;
+        }
+    }
+    Ok(output)
+}
+
+/// Row-major Q4_K matrix-vector projection using Ronin's scalar block kernel.
+/// GGUF dimensions are [input_features, output_features].
+pub fn q4k_gemv_f32(tensor: &[u8], dimensions: &[u64], input: &[f32]) -> Result<Vec<f32>, String> {
+    q4k_gemv_impl(tensor, dimensions, input, false)
+}
+
+/// Same projection using the pinned GGML generic scalar accumulation order.
+pub fn q4k_gemv_ggml_reference(tensor: &[u8], dimensions: &[u64], input: &[f32]) -> Result<Vec<f32>, String> {
+    q4k_gemv_impl(tensor, dimensions, input, true)
+}
+
 /// Quantizes one 256-float activation block using the pinned GGML Q8_K
 /// reference rule (nearest-even, signed scale -127/max, canonical 16-value bsums).
 pub fn quantize_q8k_block(input: &[f32; 256]) -> BlockQ8K {
