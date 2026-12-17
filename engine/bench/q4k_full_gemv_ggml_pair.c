@@ -36,7 +36,7 @@ int main(int argc,char **argv) {
     int rc=ronin_q4k_gemv_ffi(matrix,k,rows,input,ronin);
     if(rc){fprintf(stderr,"Ronin GEMV status=%d\n",rc);return 2;}
 
-    struct ggml_init_params params={.mem_size=128*1024*1024,.mem_buffer=NULL,.no_alloc=false};
+    struct ggml_init_params params={.mem_size=(size_t)1024*1024*1024,.mem_buffer=NULL,.no_alloc=false};
     struct ggml_context *ctx=ggml_init(params);
     struct ggml_tensor *w=ggml_new_tensor_2d(ctx,GGML_TYPE_Q4_K,(int64_t)k,(int64_t)rows);
     struct ggml_tensor *x=ggml_new_tensor_2d(ctx,GGML_TYPE_F32,(int64_t)k,1);
