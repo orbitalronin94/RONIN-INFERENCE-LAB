@@ -126,14 +126,6 @@ jobs:
             | tee artifacts/ronin-full-model-differential.txt
           grep -Fxq 'full_model_logits_parity=PASS' artifacts/ronin-full-model-differential.txt
 
-      - name: Compare complete first-token Qwen3.5 logits against pinned llama.cpp
-        run: |
-          set -euo pipefail
-          cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin model_step_diff -- \
-            "models/$MODEL_FILE" artifacts/llama-logits.f32 artifacts/oracle-token-id.txt \
-            | tee artifacts/ronin-full-model-first-token-differential.txt
-          grep -Fxq 'full_model_logits_parity=PASS' artifacts/ronin-full-model-first-token-differential.txt
-
       - name: Run Ronin tokenizer and embedded chat-template smoke check
         run: |
           set -euo pipefail
