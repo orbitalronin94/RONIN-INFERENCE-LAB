@@ -42,9 +42,21 @@ int main(void) {
             fprintf(stderr, "Ronin Q8_0 quantizer FFI failed at sample %d\n", sample);
             return 2;
         }
-        if (memcmp(&ggml_x, ronin_x, sizeof(ggml_x)) != 0 ||
-            memcmp(&ggml_y, ronin_y, sizeof(ggml_y)) != 0) {
+        const int x_diff = memcmp(&ggml_x, ronin_x, sizeof(ggml_x)) != 0;
+        const int y_diff = memcmp(&ggml_y, ronin_y, sizeof(ggml_y)) != 0;
+        if (x_diff || y_diff) {
             ++quantize_mismatches;
+            if (quantize_mismatches <= 3) {
+                fprintf(stderr, "Q8_DIFF sample=%d x=%d y=%d ggml_x_d=%u ronin_x_d=%u ggml_y_d=%u ronin_y_d=%u\\n",
+                    sample, x_diff, y_diff, (unsigned)ggml_x.d, (unsigned)((uint16_t)ronin_x[0] | ((uint16_t)ronin_x[1] << 8)),
+                    (unsigned)ggml_y.d, (unsigned)((uint16_t)ronin_y[0] | ((uint16_t)ronin_y[1] << 8)));
+                for (int j = 0; j < 32; ++j) {
+                    if (ggml_x.qs[j] != (int8_t)ronin_x[j+2]) {
+                        fprintf(stderr, "Q8_X_Q_DIFF j=%d ggml=%d ronin=%d\\n", j, ggml_x.qs[j], (int8_t)ronin_x[j+2]);
+                        break;
+                    }
+                }
+            }
         }
 
         float ggml_dot = 0.0f;
