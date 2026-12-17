@@ -55,7 +55,7 @@ int main(int argc,char **argv) {
     if(!isfinite(err)||err>tolerance){puts("parity=FAIL");return 4;}
     puts("parity=PASS");
 
-    const int reps=9, iterations=2; double gt[9],rt[9]; volatile float sink=0.0f;
+    const int reps=15, iterations=8; double gt[15],rt[15]; volatile float sink=0.0f;
     for(int warm=0;warm<1;warm++){if(ggml_graph_compute_with_ctx(ctx,graph,1)!=GGML_STATUS_SUCCESS)return 5;rc=ronin_q4k_gemv_ffi(matrix,k,rows,input,ronin);if(rc)return 6;}
     for(int rep=0;rep<reps;rep++)for(int arm=0;arm<2;arm++){
         int which=(rep+arm)%2; double start=now_ns();
