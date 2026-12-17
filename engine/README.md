@@ -11,7 +11,7 @@ This branch starts the long-term Ronin-owned inference engine as an isolated Rus
 - Keep scalar reference, AVX2/FMA and any future ISA paths separate; runtime dispatch must never execute unsupported instructions.
 - Every fast path has a scalar/reference fallback and differential tests.
 - Measure cold preparation, steady-state decode, prefill, TTFT, wall time and peak RSS. No kernel-only result is described as model throughput.
-- No minimum percentage threshold: any positive, repeatable net model-level gain can qualify if correctness holds and regressions are disclosed.
+- Acceptance target: at least 1.10x llama.cpp end-to-end generation throughput on the pinned full model, with identical runner, model bytes, tokenizer, prompts, thread settings and sampling; no quality regression on the fixed holdout. Smaller repeatable gains are useful engineering progress, but do not pass the user's 10% acceptance gate.
 
 ## What is and is not carried forward
 
@@ -49,11 +49,11 @@ Add SIMD only after scalar parity. Test 1/4/16/64 rows and multiple working sets
 Load GGUF, embed/tokenize using verified tokenizer metadata, execute one complete projection/normalization path, then progressively add Qwen3.5 blocks. Compare intermediate tensors/logits with llama.cpp.
 
 ### E6 — full Qwen3.5-4B inference
-Implement prefill, recurrent state, GQA/KV cache, output head, greedy decode and a minimal CLI. Run the fixed 50-prompt holdout.
+Implement the exact Qwen3.5 architecture from the pinned GGUF metadata and upstream graph: tokenizer/chat template, embeddings, every attention and recurrent/DeltaNet path, normalization, RoPE, KV/recurrent state, output head and greedy decode. Validate intermediate tensors and logits against pinned llama.cpp before timing. Then run the fixed 50-prompt holdout.
 
 ### E7 — optimization tournament
 Accumulate only individually validated compatible improvements, then benchmark the combined engine against pinned llama.cpp on identical hosts and inputs.
 
 ## First acceptance gate
 
-Current Rust core CI passes formatting, tests and Clippy. The parser has passed against the pinned real Qwen3.5-4B file, and 1,164 real Q4_K blocks pass differential comparison with the pinned GGML generic implementation. The scalar GEMV is implemented, unit-tested and has passed a full real 2D model-tensor comparison against the source-derived GGML-order reference. A direct compiled-GGML comparison now passes on the real Qwen3.5 token-embedding row: GGML optimized and generic both returned 0.191643894, while Ronin returned 0.191643775 (absolute error 1.19e-7). The first 21-pair same-runner kernel-only benchmark measured 290.984 ns for pinned GGML generic and 862.095 ns for the initial Ronin FFI path (0.337531x; Ronin is 2.96x slower). This is an honest scalar baseline, not a win. The next experiment removes per-block temporary-array reconstruction from the FFI hot path and remeasures with the same model row, activation, runner, and alternating 21-pair protocol. The decisive full-model paired A/B against llama.cpp remains blocked until the native engine can execute the same model end to end.
+Current Rust core CI passes formatting, tests and Clippy. The parser has passed against the pinned real Qwen3.5-4B file, and 1,164 real Q4_K blocks pass differential comparison with the pinned GGML generic implementation. The scalar GEMV is implemented, unit-tested and has passed a full real 2D model-tensor comparison against the source-derived GGML-order reference. A direct compiled-GGML comparison now passes on the real Qwen3.5 token-embedding row: GGML optimized and generic both returned 0.191643894, while Ronin returned 0.191643775 (absolute error 1.19e-7). The first 21-pair same-runner kernel-only benchmark measured 290.984 ns for pinned GGML generic and 862.095 ns for the initial Ronin FFI path (0.337531x; Ronin is 2.96x slower). This is an honest scalar baseline, not a win. The next experiment removes per-block temporary-array reconstruction from the FFI hot path and remeasures with the same model row, activation, runner, and alternating 21-pair protocol. The decisive full-model paired A/B against llama.cpp remains blocked: this branch currently has no tokenizer, transformer/model graph, attention or recurrent-state implementation, output head, sampler or generation CLI. No full-model speedup is claimed. The required acceptance target is >=1.10x llama.cpp end-to-end throughput with parity on the fixed holdout.
