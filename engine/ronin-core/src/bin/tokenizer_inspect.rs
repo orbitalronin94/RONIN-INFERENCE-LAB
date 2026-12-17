@@ -10,7 +10,7 @@ fn inspect(path: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let tokenizer = TokenizerMetadata::from_gguf(&gguf)?;
     let executable = Qwen35Tokenizer::from_metadata(tokenizer.clone())?;
-    let smoke_text = "Ronin Qwen35 tokenizer smoke test. 123\\n";
+    let smoke_text = "Ronin Qwen35 tokenizer smoke test. 123\n";
     let smoke_ids = executable.encode(smoke_text, false)?;
     if smoke_ids.is_empty() { return Err("executable tokenizer returned no tokens for non-empty input".into()); }
     if executable.decode(&smoke_ids, false)? != smoke_text {
