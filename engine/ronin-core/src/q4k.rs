@@ -21,6 +21,49 @@ pub fn fp16_to_f32(h: u16) -> f32 {
     f32::from_bits(bits)
 }
 
+/// Convert F32 to IEEE-754 binary16 using round-to-nearest, ties-to-even.
+pub fn f32_to_fp16(value: f32) -> u16 {
+    let bits = value.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exponent = ((bits >> 23) & 0xff) as i32;
+    let mantissa = bits & 0x7f_ff_ff;
+
+    if exponent == 0xff {
+        if mantissa == 0 {
+            return sign | 0x7c00;
+        }
+        let payload = ((mantissa >> 13) as u16).max(1);
+        return sign | 0x7c00 | payload;
+    }
+
+    let half_exponent = exponent - 127 + 15;
+    if half_exponent >= 31 {
+        return sign | 0x7c00;
+    }
+    if half_exponent <= 0 {
+        if half_exponent < -10 {
+            return sign;
+        }
+        let significand = mantissa | 0x80_00_00;
+        let shift = (14 - half_exponent) as u32;
+        let round_bit = 1u32 << (shift - 1);
+        let rounded = significand + round_bit - 1 + ((significand >> shift) & 1);
+        return sign | (rounded >> shift) as u16;
+    }
+
+    let rounded = mantissa + 0x0fff + ((mantissa >> 13) & 1);
+    let mut exponent = half_exponent;
+    let mut rounded_mantissa = rounded;
+    if rounded_mantissa & 0x80_00_00 != 0 {
+        exponent += 1;
+        rounded_mantissa = 0;
+        if exponent >= 31 {
+            return sign | 0x7c00;
+        }
+    }
+    sign | ((exponent as u16) << 10) | ((rounded_mantissa >> 13) as u16 & 0x03ff)
+}
+
 #[inline]
 pub fn unpack_scale_min(scales: &[u8; 12], group: usize) -> (u8, u8) {
     assert!(group < 8);
@@ -190,6 +233,23 @@ mod row_dequantization_tests {
         bytes[12..16].fill(0x21); // scale=1, min=2 for groups 4..7
         bytes[16..144].fill(0x43); // low nibble 3, high nibble 4
         bytes
+    }
+
+    #[test]
+    fn f32_fp16_round_trip_matches_ieee_binary16() {
+        for (input, expected) in [
+            (0.0f32, 0x0000u16),
+            (-0.0f32, 0x8000u16),
+            (1.0f32, 0x3c00u16),
+            (-2.0f32, 0xc000u16),
+            (0.5f32, 0x3800u16),
+        ] {
+            assert_eq!(f32_to_fp16(input), expected);
+            assert_eq!(fp16_to_f32(expected), input);
+        }
+        let subnormal = f32_to_fp16(5.960_464_5e-8);
+        assert_eq!(subnormal, 1);
+        assert_eq!(fp16_to_f32(subnormal), 5.960_464_5e-8);
     }
 
     #[test]
