@@ -1,0 +1,165 @@
+//! Single-token Qwen3.5 full-attention decoder block.
+//!
+//! The initial implementation is deliberately scoped to position zero, where
+//! MRoPE is the identity and the causal attention window contains one token.
+//! This is enough to validate the full block against a real llama.cpp decode;
+//! multi-token RoPE/KV reads are a later extension.
+
+use crate::ops::{residual_add, rms_norm, sigmoid, swiglu};
+use crate::q4k::q4k_gemv_f32;
+use crate::q8_0::q8_0_gemv_f32;
+use crate::qwen35_config::Qwen35Config;
+use crate::qwen35_state::Qwen35SequenceState;
+use crate::qwen35_tensors::Qwen35TensorStore;
+
+pub fn forward_full_attention_layer_token(
+    store: &Qwen35TensorStore<'_>,
+    state: &mut Qwen35SequenceState,
+    config: &Qwen35Config,
+    layer_index: usize,
+    hidden: &[f32],
+) -> Result<Vec<f32>, String> {
+    if layer_index >= config.block_count || config.recurrent_layers[layer_index] {
+        return Err(format!("Qwen3.5 layer {layer_index} is not a full-attention layer"));
+    }
+    if state.position != 0 {
+        return Err("Qwen3.5 full-attention block currently supports position zero only".into());
+    }
+    if hidden.len() != config.embedding_length {
+        return Err(format!(
+            "Qwen3.5 hidden length {} does not match embedding length {}",
+            hidden.len(), config.embedding_length
+        ));
+    }
+    if config.attention_key_length != config.attention_value_length {
+        return Err("Qwen3.5 full-attention Q/K and V head dimensions must match".into());
+    }
+    if !config.attention_head_count.is_multiple_of(config.attention_head_count_kv) {
+        return Err("Qwen3.5 query-head count must be divisible by KV-head count".into());
+    }
+    if hidden.iter().any(|value| !value.is_finite()) {
+        return Err("Qwen3.5 full-attention input contains non-finite values".into());
+    }
+
+    let epsilon = config.rms_norm_epsilon;
+    let heads = config.attention_head_count;
+    let kv_heads = config.attention_head_count_kv;
+    let head_dim = config.attention_key_length;
+    let group_size = heads / kv_heads;
+    let q_width = heads.checked_mul(head_dim)
+        .ok_or_else(|| "Qwen3.5 query width overflow".to_string())?;
+    let kv_width = kv_heads.checked_mul(head_dim)
+        .ok_or_else(|| "Qwen3.5 KV width overflow".to_string())?;
+
+    let attn_norm_weight = read_f32_vector(store, &format!("blk.{layer_index}.attn_norm.weight"))?;
+    let normalized_input = rms_norm(hidden, &attn_norm_weight, epsilon)?;
+    let qg = project(store, &format!("blk.{layer_index}.attn_q.weight"), &normalized_input)?;
+    let key_raw = project(store, &format!("blk.{layer_index}.attn_k.weight"), &normalized_input)?;
+    let value = project(store, &format!("blk.{layer_index}.attn_v.weight"), &normalized_input)?;
+    if qg.len() != q_width * 2 || key_raw.len() != kv_width || value.len() != kv_width {
+        return Err(format!(
+            "Qwen3.5 full-attention projection shape mismatch: QG {}, K {}, V {}, expected {}, {}, {}",
+            qg.len(), key_raw.len(), value.len(), q_width * 2, kv_width, kv_width
+        ));
+    }
+
+    let q_norm_weight = read_f32_vector(store, &format!("blk.{layer_index}.attn_q_norm.weight"))?;
+    let k_norm_weight = read_f32_vector(store, &format!("blk.{layer_index}.attn_k_norm.weight"))?;
+    if q_norm_weight.len() != head_dim || k_norm_weight.len() != head_dim {
+        return Err("Qwen3.5 full-attention Q/K norm shape mismatch".into());
+    }
+    let mut query = vec![0.0f32; q_width];
+    let mut gate = vec![0.0f32; q_width];
+    for head in 0..heads {
+        let start = head * head_dim;
+        let end = start + head_dim;
+        query[start..end].copy_from_slice(&rms_norm(&qg[start..end], &q_norm_weight, epsilon)?);
+        gate[start..end].copy_from_slice(&qg[q_width + start..q_width + end]);
+    }
+    let mut key = vec![0.0f32; kv_width];
+    for head in 0..kv_heads {
+        let start = head * head_dim;
+        let end = start + head_dim;
+        key[start..end].copy_from_slice(&rms_norm(&key_raw[start..end], &k_norm_weight, epsilon)?);
+    }
+
+    // At position zero MRoPE has zero phase, so the normalized Q/K vectors
+    // are already the rotated vectors used by the one-token attention graph.
+    state.append_attention_kv(layer_index, &key, &value, config)?;
+
+    let mut context = vec![0.0f32; q_width];
+    let scale = 1.0f32 / (head_dim as f32).sqrt();
+    for head in 0..heads {
+        let kv_head = head / group_size;
+        let q_start = head * head_dim;
+        let kv_start = kv_head * head_dim;
+        let mut score = 0.0f32;
+        for dimension in 0..head_dim {
+            score += query[q_start + dimension] * key[kv_start + dimension];
+        }
+        score *= scale;
+        if !score.is_finite() {
+            return Err(format!("Qwen3.5 attention score is non-finite at head {head}"));
+        }
+        // There is exactly one causal key at position zero, so softmax(score)=1.
+        let gate_start = q_start;
+        for dimension in 0..head_dim {
+            context[q_start + dimension] =
+                value[kv_start + dimension] * sigmoid(gate[gate_start + dimension]);
+        }
+    }
+
+    let attention_output = project(store, &format!("blk.{layer_index}.attn_output.weight"), &context)?;
+    if attention_output.len() != config.embedding_length {
+        return Err("Qwen3.5 full-attention output projection shape mismatch".into());
+    }
+    let attention_residual = residual_add(hidden, &attention_output)?;
+
+    let post_norm_weight = read_f32_vector(store, &format!("blk.{layer_index}.post_attention_norm.weight"))?;
+    let post_norm = rms_norm(&attention_residual, &post_norm_weight, epsilon)?;
+    let ffn_gate = project(store, &format!("blk.{layer_index}.ffn_gate.weight"), &post_norm)?;
+    let ffn_up = project(store, &format!("blk.{layer_index}.ffn_up.weight"), &post_norm)?;
+    let ffn_hidden = swiglu(&ffn_gate, &ffn_up)?;
+    let ffn_output = project(store, &format!("blk.{layer_index}.ffn_down.weight"), &ffn_hidden)?;
+    let output = residual_add(&attention_residual, &ffn_output)?;
+    if output.iter().any(|value| !value.is_finite()) {
+        return Err(format!("Qwen3.5 full-attention layer {layer_index} produced non-finite output"));
+    }
+    Ok(output)
+}
+
+fn project(
+    store: &Qwen35TensorStore<'_>,
+    name: &str,
+    input: &[f32],
+) -> Result<Vec<f32>, String> {
+    let tensor = store.tensor(name)?;
+    match tensor.ggml_type() {
+        8 => q8_0_gemv_f32(tensor.bytes(), tensor.dimensions(), input)
+            .map_err(|error| format!("Q8_0 projection {name} failed: {error}")),
+        12 => q4k_gemv_f32(tensor.bytes(), tensor.dimensions(), input)
+            .map_err(|error| format!("Q4_K projection {name} failed: {error}")),
+        kind => Err(format!("unsupported projection type {kind} for {name}")),
+    }
+}
+
+fn read_f32_vector(store: &Qwen35TensorStore<'_>, name: &str) -> Result<Vec<f32>, String> {
+    let tensor = store.tensor(name)?;
+    if tensor.ggml_type() != 0 {
+        return Err(format!("tensor {name} must be F32, got GGML type {}", tensor.ggml_type()));
+    }
+    let element_count = tensor.dimensions().iter().try_fold(1usize, |product, &dimension| {
+        let dimension = usize::try_from(dimension)
+            .map_err(|_| format!("tensor {name} dimension exceeds usize"))?;
+        product.checked_mul(dimension)
+            .ok_or_else(|| format!("tensor {name} element count overflow"))
+    })?;
+    let expected_bytes = element_count.checked_mul(4)
+        .ok_or_else(|| format!("tensor {name} byte count overflow"))?;
+    if tensor.byte_len() != expected_bytes {
+        return Err(format!("tensor {name} F32 byte length mismatch"));
+    }
+    Ok(tensor.bytes().as_chunks::<4>().0.iter()
+        .map(|chunk| f32::from_le_bytes(*chunk))
+        .collect())
+}
