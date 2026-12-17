@@ -64,6 +64,16 @@ pub fn gated_delta_net_step(
     Ok(output)
 }
 
+/// Tensor dimensions for grouped, multi-token Gated DeltaNet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GatedDeltaNetShape {
+    pub tokens: usize,
+    pub key_heads: usize,
+    pub value_heads: usize,
+    pub dim: usize,
+    pub gate_width: usize,
+}
+
 /// Applies Gated DeltaNet sequentially across tokens and grouped heads.
 /// Q/K use [tokens, key_heads, dim], V uses [tokens, value_heads, dim],
 /// gates use [tokens, value_heads, gate_width] (gate_width is 1 or dim),
@@ -71,11 +81,11 @@ pub fn gated_delta_net_step(
 /// Value head h is paired with key/query head h % key_heads.
 pub fn gated_delta_net_sequence(
     query: &[f32], key: &[f32], value: &[f32], gate: &[f32], beta: &[f32],
-    state: &mut [f32], tokens: usize, key_heads: usize, value_heads: usize,
-    dim: usize, gate_width: usize,
+    state: &mut [f32], shape: GatedDeltaNetShape,
 ) -> Result<Vec<f32>, String> {
+    let GatedDeltaNetShape { tokens, key_heads, value_heads, dim, gate_width } = shape;
     if tokens == 0 || key_heads == 0 || value_heads == 0 || dim == 0
-        || value_heads % key_heads != 0 || (gate_width != 1 && gate_width != dim) {
+        || !value_heads.is_multiple_of(key_heads) || (gate_width != 1 && gate_width != dim) {
         return Err("Gated DeltaNet sequence dimensions are invalid".into());
     }
     let qk = tokens.checked_mul(key_heads).and_then(|n| n.checked_mul(dim)).ok_or("Q/K size overflow")?;
@@ -168,7 +178,7 @@ mod tests {
         let gate = vec![0.0; 4];
         let beta = vec![1.0; 4];
         let mut state = vec![0.0; 8];
-        let out = gated_delta_net_sequence(&query,&key,&value,&gate,&beta,&mut state,2,1,2,2,1).unwrap();
+        let out = gated_delta_net_sequence(&query,&key,&value,&gate,&beta,&mut state,GatedDeltaNetShape { tokens: 2, key_heads: 1, value_heads: 2, dim: 2, gate_width: 1 }).unwrap();
         assert_eq!(out.len(), 8);
         assert!(state.iter().any(|x| *x != 0.0));
     }
