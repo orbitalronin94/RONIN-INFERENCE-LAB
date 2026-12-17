@@ -186,3 +186,10 @@ Resultados recientes:
 - **Experimento de ruta tiled Q4_K:** se observaron deltas de tiempo prometedores, pero la igualdad exacta de respuestas generadas fue solo de 27/50 prompts. No es una aceleración validada que preserve calidad y no debe presentarse como tal.
 
 El README y los informes separan las victorias de kernel/capa de las victorias de modelo completo. Un resultado integral positivo puede ser válido aunque sea inferior al 1%; el criterio de aceptación es la reproducibilidad y la corrección, no un porcentaje arbitrario. Todas las comparaciones deben publicar los deltas pareados reales y su variabilidad.
+
+
+### 17 December 2026 — Ronin native Q4_K AVX2 diagnostic
+
+The separate Rust engine branch now has a validated AVX2 Q4_K block candidate. On a real Qwen3.5-4B Q4_K_M token-embedding row, a same-runner alternating harness (21 paired repetitions; 2,000 iterations per arm/repetition) measured Ronin at **113.095 ns**, pinned GGML generic at **293.555 ns**, and pinned GGML optimized dispatch at **65.656 ns**. Output absolute error was **8.94e-8** and parity passed. That is **2.596× faster than the generic diagnostic**, but only **0.581× the optimized GGML dispatch**—Ronin remains about 1.72× slower than the production optimized kernel.
+
+This is a **kernel-only, real-weight result**, not full-model throughput and not a win over llama.cpp. The Rust branch CI passed 12 tests and Clippy with warnings denied, including 4,096 randomized AVX2/scalar differential blocks. The independent Ronin engine still lacks the complete Qwen3.5 tokenizer, hybrid attention/Gated DeltaNet graph, recurrent state, output head and generation loop. No end-to-end speedup is claimed. [Paired real-model audit](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/50026638987) · [Rust CI](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/50026639103) · [Engine implementation notes](engine/README.md).
