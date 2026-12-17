@@ -76,7 +76,7 @@ pub fn dot_q8_0(x: &BlockQ8_0, y: &BlockQ8_0) -> f32 {
 }
 
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma")]
+#[target_feature(enable = "avx2")]
 unsafe fn dot_q8_0_avx2(x: &BlockQ8_0, y: &BlockQ8_0) -> f32 {
     use std::arch::x86_64::*;
     let qx = unsafe { _mm256_loadu_si256(x.qs.as_ptr().cast()) };
@@ -98,7 +98,7 @@ unsafe fn dot_q8_0_avx2(x: &BlockQ8_0, y: &BlockQ8_0) -> f32 {
 }
 
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma")]
+#[target_feature(enable = "avx2")]
 unsafe fn dot_q8_0_bytes_avx2(x: *const u8, y: *const u8) -> f32 {
     use std::arch::x86_64::*;
     let xd = u16::from_le_bytes(unsafe { [*x, *x.add(1)] });
