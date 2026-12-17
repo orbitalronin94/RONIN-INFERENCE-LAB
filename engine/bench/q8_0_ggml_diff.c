@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 extern int32_t ronin_q8_0_quantize_ffi(const float *, uint8_t *);
 extern float ronin_q8_0_dot_ffi(const uint8_t *, const uint8_t *);
@@ -17,6 +18,15 @@ static uint32_t next_u32(void) {
     rng ^= rng >> 17;
     rng ^= rng << 5;
     return rng;
+}
+
+static double now_ns(void) {
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec*1.0e9+(double)ts.tv_nsec;
+}
+static double median(double *v,int n) {
+    for(int i=0;i<n;i++) for(int j=i+1;j<n;j++) if(v[j]<v[i]) {double t=v[i];v[i]=v[j];v[j]=t;}
+    return v[n/2];
 }
 
 int main(void) {
@@ -71,6 +81,27 @@ int main(void) {
         if (error > max_abs_error) max_abs_error = error;
         if (!isfinite(rd) || error > 2.0e-6f * fmaxf(fabsf(gd), 1.0f)) ++dot_mismatches;
     }
+    block_q8_0 bench_x, bench_y;
+    float bx[32], by[32];
+    for(int i=0;i<32;i++){bx[i]=sinf(i*0.17f)*2.0f;by[i]=cosf(i*0.11f)*1.5f;}
+    quantize_row_q8_0_generic(bx,&bench_x,32);
+    quantize_row_q8_0_generic(by,&bench_y,32);
+    double ggml_times[21], ronin_times[21]; volatile float sink=0.0f;
+    for(int rep=0;rep<21;rep++) for(int arm=0;arm<2;arm++) {
+        int which=(arm+rep)%2; double start=now_ns();
+        for(int it=0;it<20000;it++) {
+            float value;
+            if(which==0) ggml_vec_dot_q8_0_q8_0(32,&value,0,&bench_x,0,&bench_y,0,1);
+            else value=ronin_q8_0_dot_ffi((const uint8_t*)&bench_x,(const uint8_t*)&bench_y);
+            sink+=value;
+        }
+        double ns=(now_ns()-start)/20000.0;
+        if(which==0) ggml_times[rep]=ns; else ronin_times[rep]=ns;
+    }
+    double gm=median(ggml_times,21), rm=median(ronin_times,21);
+    printf("benchmark=q8_0_compiled_ggml_differential_and_paired_kernel\n");
+    printf("ggml_dispatch_median_ns=%.3f\nronin_avx2_median_ns=%.3f\n",gm,rm);
+    printf("speedup_ronin_over_ggml_dispatch=%.6f\ntiming_sink=%.9g\n",gm/rm,(float)sink);
     printf("benchmark=q8_0_compiled_ggml_differential_only\n");
     printf("samples=%d\nquantize_mismatches=%d\nscale_mismatches=%d\nvalue_mismatches=%d\n",
         samples, quantize_mismatches, scale_mismatches, value_mismatches);
