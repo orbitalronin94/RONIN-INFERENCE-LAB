@@ -80,11 +80,11 @@ fn q4k_gemv_impl(
             // SAFETY: tensor length was checked against rows*blocks*144 and
             // activations contains exactly blocks_per_row repr(C) Q8_K blocks.
             *result = unsafe {
-                q4k_row_dot_avx2(
-                    tensor.as_ptr().add(row_start),
-                    activation_bytes,
-                    blocks_per_row,
-                )
+                if q4k_has_avx512_vnni() {
+                    q4k_row_dot_avx512vnni(tensor.as_ptr().add(row_start), activation_bytes, blocks_per_row)
+                } else {
+                    q4k_row_dot_avx2(tensor.as_ptr().add(row_start), activation_bytes, blocks_per_row)
+                }
             };
         }
         return Ok(output);
@@ -258,6 +258,104 @@ pub unsafe extern "C" fn ronin_q4k_dot_q8k_ffi(q4: *const u8, q8: *const u8) -> 
 
 
 #[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx512vl,avx512vnni,fma")]
+unsafe fn q4k_row_dot_avx512vnni(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
+    use std::arch::x86_64::*;
+    let mask = _mm256_set1_epi8(0x0f);
+    let mut acc = _mm256_setzero_ps();
+    let mut acc_m = _mm_setzero_ps();
+    for block in 0..blocks {
+        let w = unsafe { q4.add(block * 144) };
+        let a = unsafe { q8.add(block * 292) };
+        let d_bits = unsafe { u16::from_le_bytes([*w, *w.add(1)]) };
+        let dmin_bits = unsafe { u16::from_le_bytes([*w.add(2), *w.add(3)]) };
+        let activation_scale = unsafe {
+            f32::from_le_bytes([*a, *a.add(1), *a.add(2), *a.add(3)])
+        };
+        // Unpack all eight scale/min fields in the same packed-u32 order as
+        // GGML, then compute the min correction with one vector reduction.
+        let mut packed = [0u32; 4];
+        for (i, slot) in packed.iter_mut().take(3).enumerate() {
+            let offset = 4 + i * 4;
+            *slot = u32::from_le_bytes(unsafe {
+                [*w.add(offset), *w.add(offset+1), *w.add(offset+2), *w.add(offset+3)]
+            });
+        }
+        packed[3] = ((packed[2] >> 4) & 0x0f0f_0f0f)
+            | (((packed[1] >> 6) & 0x0303_0303) << 4);
+        let aux = packed[1] & 0x3f3f_3f3f;
+        packed[1] = (packed[2] & 0x0f0f_0f0f)
+            | (((packed[0] >> 6) & 0x0303_0303) << 4);
+        packed[2] = aux;
+        packed[0] &= 0x3f3f_3f3f;
+
+        let mut scales = [0i16; 8];
+        for (group, slot) in scales.iter_mut().enumerate() {
+            *slot = ((packed[group / 4] >> ((group % 4) * 8)) & 0xff) as i16;
+        }
+        let all_fields = _mm256_cvtepu8_epi16(_mm_set_epi32(
+            packed[3] as i32, packed[2] as i32, packed[1] as i32, packed[0] as i32));
+        let mins = _mm256_extracti128_si256(all_fields, 1);
+        let q8_sums = unsafe { _mm256_loadu_si256(a.add(260).cast()) };
+        let paired_sums = _mm_hadd_epi16(
+            _mm256_castsi256_si128(q8_sums),
+            _mm256_extracti128_si256(q8_sums, 1));
+        let min_products = _mm_madd_epi16(mins, paired_sums);
+        let dmin = -activation_scale * fp16_to_f32(dmin_bits);
+        acc_m = _mm_fmadd_ps(
+            _mm_set1_ps(dmin), _mm_cvtepi32_ps(min_products), acc_m);
+
+        let mut sumi = _mm256_setzero_si256();
+        for chunk in 0..4 {
+            let packed = unsafe { _mm256_loadu_si256(w.add(16 + chunk*32).cast()) };
+            let q4l = _mm256_and_si256(packed, mask);
+            let q4h = _mm256_and_si256(_mm256_srli_epi16(packed, 4), mask);
+            let q8l = unsafe { _mm256_loadu_si256(a.add(4 + chunk*64).cast()) };
+            let q8h = unsafe { _mm256_loadu_si256(a.add(36 + chunk*64).cast()) };
+            let mut dotl = _mm256_setzero_si256();
+            let mut doth = _mm256_setzero_si256();
+            unsafe {
+                core::arch::asm!(
+                    "vpdpbusd {acc}, {lhs}, {rhs}",
+                    acc = inout(ymm_reg) dotl,
+                    lhs = in(ymm_reg) q4l,
+                    rhs = in(ymm_reg) q8l,
+                    options(nomem, nostack)
+                );
+                core::arch::asm!(
+                    "vpdpbusd {acc}, {lhs}, {rhs}",
+                    acc = inout(ymm_reg) doth,
+                    lhs = in(ymm_reg) q4h,
+                    rhs = in(ymm_reg) q8h,
+                    options(nomem, nostack)
+                );
+            }
+            let pl = _mm256_mullo_epi32(_mm256_set1_epi32(i32::from(scales[chunk*2])), dotl);
+            let ph = _mm256_mullo_epi32(_mm256_set1_epi32(i32::from(scales[chunk*2+1])), doth);
+            sumi = _mm256_add_epi32(sumi, _mm256_add_epi32(pl, ph));
+        }
+        let d = activation_scale * fp16_to_f32(d_bits);
+        acc = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(sumi), acc);
+    }
+    let low = _mm256_castps256_ps128(acc);
+    let high = _mm256_extractf128_ps(acc, 1);
+    let pair = _mm_add_ps(low, high);
+    let quad = _mm_add_ps(pair, _mm_movehl_ps(pair, pair));
+    let total = _mm_add_ss(quad, _mm_shuffle_ps(quad, quad, 0x55));
+    let min_pair = _mm_add_ps(acc_m, _mm_movehl_ps(acc_m, acc_m));
+    let min_total = _mm_add_ss(min_pair, _mm_movehdup_ps(min_pair));
+    _mm_cvtss_f32(total) + _mm_cvtss_f32(min_total)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn q4k_has_avx512_vnni() -> bool {
+    if !std::is_x86_feature_detected!("avx512f") || !std::is_x86_feature_detected!("avx512vl") {
+        return false;
+    }
+    std::arch::x86_64::__cpuid_count(7, 0).ecx & (1 << 11) != 0
+}
+
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn q4k_row_dot_avx2(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
     use std::arch::x86_64::*;
@@ -356,6 +454,9 @@ pub unsafe extern "C" fn ronin_q4k_row_dot_q8k_ffi(
     // target-feature function calls for every Q4_K block.
     #[cfg(target_arch = "x86_64")]
     if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") {
+        if q4k_has_avx512_vnni() {
+            return unsafe { q4k_row_dot_avx512vnni(q4_bytes.as_ptr(), q8_bytes.as_ptr(), block_count) };
+        }
         // Match GGML's row-level accumulation: retain eight independent i32
         // lanes across blocks, convert/accumulate in f32, and horizontally
         // reduce once after the complete row instead of once per block.
