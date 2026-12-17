@@ -124,9 +124,9 @@ int main(void) {
         if(which==0) ggml_times[rep]=ns; else ronin_times[rep]=ns;
     }
     double gm=median(ggml_times,21), rm=median(ronin_times,21);
-    printf("benchmark=q8_0_compiled_ggml_differential_and_paired_kernel\n");
+    printf("benchmark=q8_0_row_2560_compiled_ggml_differential_and_paired_kernel\n");
     printf("ggml_dispatch_median_ns=%.3f\nronin_avx2_median_ns=%.3f\n",gm,rm);
-    printf("speedup_ronin_over_ggml_dispatch=%.6f\ntiming_sink=%.9g\n",gm/rm,(float)sink);
+    printf("speedup_ronin_over_ggml_dispatch=%.6f\nrow_absolute_error=%.9g\ntiming_sink=%.9g\n",gm/rm,row_error,(float)sink);
     printf("benchmark=q8_0_compiled_ggml_differential_only\n");
     printf("samples=%d\nquantize_mismatches=%d\nscale_mismatches=%d\nvalue_mismatches=%d\n",
         samples, quantize_mismatches, scale_mismatches, value_mismatches);
