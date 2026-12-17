@@ -64,6 +64,47 @@ pub fn gated_delta_net_step(
     Ok(output)
 }
 
+/// Applies Gated DeltaNet sequentially across tokens and grouped heads.
+/// Q/K use [tokens, key_heads, dim], V uses [tokens, value_heads, dim],
+/// gates use [tokens, value_heads, gate_width] (gate_width is 1 or dim),
+/// beta uses [tokens, value_heads], and state uses [value_heads, dim, dim].
+/// Value head h is paired with key/query head h % key_heads.
+pub fn gated_delta_net_sequence(
+    query: &[f32], key: &[f32], value: &[f32], gate: &[f32], beta: &[f32],
+    state: &mut [f32], tokens: usize, key_heads: usize, value_heads: usize,
+    dim: usize, gate_width: usize,
+) -> Result<Vec<f32>, String> {
+    if tokens == 0 || key_heads == 0 || value_heads == 0 || dim == 0
+        || value_heads % key_heads != 0 || (gate_width != 1 && gate_width != dim) {
+        return Err("Gated DeltaNet sequence dimensions are invalid".into());
+    }
+    let qk = tokens.checked_mul(key_heads).and_then(|n| n.checked_mul(dim)).ok_or("Q/K size overflow")?;
+    let vv = tokens.checked_mul(value_heads).and_then(|n| n.checked_mul(dim)).ok_or("V size overflow")?;
+    let gg = tokens.checked_mul(value_heads).and_then(|n| n.checked_mul(gate_width)).ok_or("gate size overflow")?;
+    let ss = value_heads.checked_mul(dim).and_then(|n| n.checked_mul(dim)).ok_or("state size overflow")?;
+    if query.len() != qk || key.len() != qk || value.len() != vv || gate.len() != gg
+        || beta.len() != tokens * value_heads || state.len() != ss {
+        return Err("Gated DeltaNet sequence tensor shape mismatch".into());
+    }
+    let mut output = vec![0.0f32; vv];
+    for t in 0..tokens {
+        for h in 0..value_heads {
+            let kh = h % key_heads;
+            let q0 = (t * key_heads + kh) * dim;
+            let v0 = (t * value_heads + h) * dim;
+            let g0 = (t * value_heads + h) * gate_width;
+            let s0 = h * dim * dim;
+            let out = gated_delta_net_step(
+                &query[q0..q0+dim], &key[q0..q0+dim], &value[v0..v0+dim],
+                &gate[g0..g0+gate_width], beta[t*value_heads+h],
+                &mut state[s0..s0+dim*dim],
+            )?;
+            output[v0..v0+dim].copy_from_slice(&out);
+        }
+    }
+    Ok(output)
+}
+
 /// # Safety
 /// All vector pointers must reference the indicated readable/writable f32 ranges.
 #[no_mangle]
@@ -117,6 +158,19 @@ mod tests {
         assert!((state[1]-(-0.2f32).exp()).abs() < 1e-7);
         assert!((state[2]-(-0.1f32).exp()).abs() < 1e-7);
         assert!((state[3]-(-0.2f32).exp()).abs() < 1e-7);
+    }
+
+    #[test]
+    fn grouped_heads_process_tokens_in_order_with_shared_qk_heads() {
+        let query = vec![1.0,0.0, 0.0,1.0];
+        let key = vec![1.0,0.0, 0.0,1.0];
+        let value = vec![1.0,0.0, 0.0,1.0, 2.0,0.0, 0.0,2.0];
+        let gate = vec![0.0; 4];
+        let beta = vec![1.0; 4];
+        let mut state = vec![0.0; 8];
+        let out = gated_delta_net_sequence(&query,&key,&value,&gate,&beta,&mut state,2,1,2,2,1).unwrap();
+        assert_eq!(out.len(), 8);
+        assert!(state.iter().any(|x| *x != 0.0));
     }
 
     #[test]
