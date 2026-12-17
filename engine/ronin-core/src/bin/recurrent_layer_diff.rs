@@ -1,6 +1,7 @@
 use ronin_core::gguf::{MappedFile, ReadOptions};
 use ronin_core::qwen35_config::Qwen35Config;
 use ronin_core::qwen35_recurrent::forward_recurrent_layer_token;
+use ronin_core::qwen35_output::token_embedding;
 use ronin_core::qwen35_state::Qwen35SequenceState;
 use ronin_core::qwen35_tensors::Qwen35TensorStore;
 use std::env;
@@ -16,7 +17,7 @@ fn read_vector(path: &str, expected: usize) -> Result<Vec<f32>, String> {
     Ok(bytes.as_chunks::<4>().0.iter().map(|chunk| f32::from_le_bytes(*chunk)).collect())
 }
 
-fn run(model_path: &str, input_path: &str, expected_path: &str) -> Result<(), String> {
+fn run(model_path: &str, input_path: &str, expected_path: &str, token_id: u32) -> Result<(), String> {
     let mapping = MappedFile::open(model_path).map_err(|error| error.to_string())?;
     let gguf = ronin_core::gguf::parse(mapping.as_bytes(), ReadOptions::default())
         .map_err(|error| error.to_string())?;
@@ -24,6 +25,16 @@ fn run(model_path: &str, input_path: &str, expected_path: &str) -> Result<(), St
     let store = Qwen35TensorStore::new(&gguf, &mapping)?;
     let input = read_vector(input_path, config.embedding_length)?;
     let expected = read_vector(expected_path, config.embedding_length)?;
+    let embedding = token_embedding(&store, &config, token_id)?;
+    let mut embedding_max_abs = 0.0f32;
+    for (&actual, &expected) in embedding.iter().zip(&input) {
+        embedding_max_abs = embedding_max_abs.max((actual - expected).abs());
+    }
+    println!("token_embedding_max_abs_error={embedding_max_abs:.9e}");
+    if embedding_max_abs > 1.0e-5 {
+        return Err(format!("Q4_K token embedding row differs from llama.cpp layer-0 input: max_abs={embedding_max_abs}"));
+    }
+    println!("token_embedding_parity=PASS");
     let mut state = Qwen35SequenceState::new(&config, 8)?;
     let actual = forward_recurrent_layer_token(&store, &mut state, &config, 0, &input)?;
 
@@ -52,11 +63,15 @@ fn run(model_path: &str, input_path: &str, expected_path: &str) -> Result<(), St
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
-    if args.len() != 4 {
-        eprintln!("usage: recurrent_layer_diff MODEL.gguf LAYER0_INPUT.f32 LAYER1_INPUT.f32");
+    if args.len() != 5 {
+        eprintln!("usage: recurrent_layer_diff MODEL.gguf LAYER0_INPUT.f32 LAYER1_INPUT.f32 TOKEN_ID");
         return ExitCode::from(64);
     }
-    match run(&args[1], &args[2], &args[3]) {
+    let token_id = match args[4].parse::<u32>() {
+        Ok(value) => value,
+        Err(error) => { eprintln!("invalid token ID: {error}"); return ExitCode::from(64); }
+    };
+    match run(&args[1], &args[2], &args[3], token_id) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("recurrent layer differential failed: {error}");
