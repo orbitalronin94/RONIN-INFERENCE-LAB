@@ -124,11 +124,435 @@ unsafe fn dot_q8_0_bytes_avx2(x: *const u8, y: *const u8) -> f32 {
 #[inline]
 pub fn dot_q8_0_dispatch(x: &BlockQ8_0, y: &BlockQ8_0) -> f32 {
     #[cfg(target_arch = "x86_64")]
-    match q8_0_simd_kind() {
-        3 => return unsafe { dot_q8_0_row_avx512vnni(weights, activations, block_count) },
-        2 => return unsafe { dot_q8_0_row_avxvnni(weights, activations, block_count) },
-        1 => return unsafe { dot_q8_0_row_avx2(weights, activations, block_count) },
-        _ => {}
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: runtime feature detection gates the AVX2 implementation.
+        return unsafe { dot_q8_0_avx2(x, y) };
+    }
+    dot_q8_0(x, y)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn has_avx512_vnni() -> bool {
+    if !std::is_x86_feature_detected!("avx512f")
+        || !std::is_x86_feature_detected!("avx512vl") {
+        return false;
+    }
+    // CPUID.(EAX=7, ECX=0):ECX[11] advertises AVX-512 VNNI.
+    std::arch::x86_64::__cpuid_count(7, 0).ecx & (1 << 11) != 0
+}
+
+#[cfg(target_arch = "x86_64")]
+fn has_avx_vnni() -> bool {
+    if !std::is_x86_feature_detected!("avx2") {
+        return false;
+    }
+    // CPUID.(EAX=7, ECX=1):EAX[4] advertises AVX-VNNI.
+    std::arch::x86_64::__cpuid_count(7, 1).eax & (1 << 4) != 0
+}
+
+#[inline]
+fn q8_0_simd_kind() -> u8 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        static KIND: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        *KIND.get_or_init(|| {
+            if !std::is_x86_feature_detected!("avx2") || !std::is_x86_feature_detected!("fma") {
+                0
+            } else if has_avx512_vnni() {
+                3
+            } else if has_avx_vnni() {
+                2
+            } else {
+                1
+            }
+        })
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    { 0 }
+}
+
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx512vl,avx512vnni,fma")]
+unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> f32 {
+    use std::arch::x86_64::*;
+    let mut acc0 = _mm256_setzero_ps();
+    let mut acc1 = _mm256_setzero_ps();
+    let mut acc2 = _mm256_setzero_ps();
+    let mut acc3 = _mm256_setzero_ps();
+    let mut base = 0usize;
+    while base + 4 <= blocks {
+
+        let block = base;
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let mut sums = _mm256_setzero_si256();
+        unsafe {
+            core::arch::asm!(
+                "vpdpbusd {acc}, {lhs}, {rhs}",
+                acc = inout(ymm_reg) sums,
+                lhs = in(ymm_reg) ax,
+                rhs = in(ymm_reg) sy,
+                options(nomem, nostack)
+            );
+        }
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc0 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc0);
+
+        let block = base + 1;
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let mut sums = _mm256_setzero_si256();
+        unsafe {
+            core::arch::asm!(
+                "vpdpbusd {acc}, {lhs}, {rhs}",
+                acc = inout(ymm_reg) sums,
+                lhs = in(ymm_reg) ax,
+                rhs = in(ymm_reg) sy,
+                options(nomem, nostack)
+            );
+        }
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc1 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc1);
+
+        let block = base + 2;
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let mut sums = _mm256_setzero_si256();
+        unsafe {
+            core::arch::asm!(
+                "vpdpbusd {acc}, {lhs}, {rhs}",
+                acc = inout(ymm_reg) sums,
+                lhs = in(ymm_reg) ax,
+                rhs = in(ymm_reg) sy,
+                options(nomem, nostack)
+            );
+        }
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc2 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc2);
+
+        let block = base + 3;
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let mut sums = _mm256_setzero_si256();
+        unsafe {
+            core::arch::asm!(
+                "vpdpbusd {acc}, {lhs}, {rhs}",
+                acc = inout(ymm_reg) sums,
+                lhs = in(ymm_reg) ax,
+                rhs = in(ymm_reg) sy,
+                options(nomem, nostack)
+            );
+        }
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc3 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc3);
+        base += 4;
+    }
+    while base < blocks {
+
+        let block = base;
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let mut sums = _mm256_setzero_si256();
+        unsafe {
+            core::arch::asm!(
+                "vpdpbusd {acc}, {lhs}, {rhs}",
+                acc = inout(ymm_reg) sums,
+                lhs = in(ymm_reg) ax,
+                rhs = in(ymm_reg) sy,
+                options(nomem, nostack)
+            );
+        }
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc0 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc0);
+        base += 1;
+    }
+    let acc = _mm256_add_ps(_mm256_add_ps(acc0, acc1), _mm256_add_ps(acc2, acc3));
+    let low = _mm256_castps256_ps128(acc);
+    let high = _mm256_extractf128_ps(acc, 1);
+    let pair = _mm_add_ps(low, high);
+    let quad = _mm_add_ps(pair, _mm_movehl_ps(pair, pair));
+    let total = _mm_add_ss(quad, _mm_movehdup_ps(quad));
+    _mm_cvtss_f32(total)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32 {
+    use std::arch::x86_64::*;
+    let mut acc0 = _mm256_setzero_ps();
+    let mut acc1 = _mm256_setzero_ps();
+    let mut acc2 = _mm256_setzero_ps();
+    let mut acc3 = _mm256_setzero_ps();
+    let mut base = 0usize;
+    while base + 4 <= blocks {
+
+        let block = base;
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let mut sums = _mm256_setzero_si256();
+        unsafe {
+            core::arch::asm!(
+                "vpdpbusd {acc}, {lhs}, {rhs}",
+                acc = inout(ymm_reg) sums,
+                lhs = in(ymm_reg) ax,
+                rhs = in(ymm_reg) sy,
+                options(nomem, nostack)
+            );
+        }
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc0 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc0);
+
+        let block = base + 1;
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let mut sums = _mm256_setzero_si256();
+        unsafe {
+            core::arch::asm!(
+                "vpdpbusd {acc}, {lhs}, {rhs}",
+                acc = inout(ymm_reg) sums,
+                lhs = in(ymm_reg) ax,
+                rhs = in(ymm_reg) sy,
+                options(nomem, nostack)
+            );
+        }
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc1 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc1);
+
+        let block = base + 2;
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let mut sums = _mm256_setzero_si256();
+        unsafe {
+            core::arch::asm!(
+                "vpdpbusd {acc}, {lhs}, {rhs}",
+                acc = inout(ymm_reg) sums,
+                lhs = in(ymm_reg) ax,
+                rhs = in(ymm_reg) sy,
+                options(nomem, nostack)
+            );
+        }
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc2 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc2);
+
+        let block = base + 3;
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let mut sums = _mm256_setzero_si256();
+        unsafe {
+            core::arch::asm!(
+                "vpdpbusd {acc}, {lhs}, {rhs}",
+                acc = inout(ymm_reg) sums,
+                lhs = in(ymm_reg) ax,
+                rhs = in(ymm_reg) sy,
+                options(nomem, nostack)
+            );
+        }
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc3 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc3);
+        base += 4;
+    }
+    while base < blocks {
+
+        let block = base;
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let mut sums = _mm256_setzero_si256();
+        unsafe {
+            core::arch::asm!(
+                "vpdpbusd {acc}, {lhs}, {rhs}",
+                acc = inout(ymm_reg) sums,
+                lhs = in(ymm_reg) ax,
+                rhs = in(ymm_reg) sy,
+                options(nomem, nostack)
+            );
+        }
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc0 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc0);
+        base += 1;
+    }
+    let acc = _mm256_add_ps(_mm256_add_ps(acc0, acc1), _mm256_add_ps(acc2, acc3));
+    let low = _mm256_castps256_ps128(acc);
+    let high = _mm256_extractf128_ps(acc, 1);
+    let pair = _mm_add_ps(low, high);
+    let quad = _mm_add_ps(pair, _mm_movehl_ps(pair, pair));
+    let total = _mm_add_ss(quad, _mm_movehdup_ps(quad));
+    _mm_cvtss_f32(total)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn dot_q8_0_row_avx2(x: *const u8, y: *const u8, blocks: usize) -> f32 {
+    use std::arch::x86_64::*;
+    let mut acc0 = _mm256_setzero_ps();
+    let mut acc1 = _mm256_setzero_ps();
+    let mut acc2 = _mm256_setzero_ps();
+    let mut acc3 = _mm256_setzero_ps();
+    let mut base = 0usize;
+    while base + 4 <= blocks {
+
+        let block = base;
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let products = _mm256_maddubs_epi16(ax, sy);
+        let sums = _mm256_madd_epi16(_mm256_set1_epi16(1), products);
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc0 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc0);
+
+        let block = base + 1;
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let products = _mm256_maddubs_epi16(ax, sy);
+        let sums = _mm256_madd_epi16(_mm256_set1_epi16(1), products);
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc1 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc1);
+
+        let block = base + 2;
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let products = _mm256_maddubs_epi16(ax, sy);
+        let sums = _mm256_madd_epi16(_mm256_set1_epi16(1), products);
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc2 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc2);
+
+        let block = base + 3;
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let products = _mm256_maddubs_epi16(ax, sy);
+        let sums = _mm256_madd_epi16(_mm256_set1_epi16(1), products);
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc3 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc3);
+        base += 4;
+    }
+    while base < blocks {
+
+        let block = base;
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let products = _mm256_maddubs_epi16(ax, sy);
+        let sums = _mm256_madd_epi16(_mm256_set1_epi16(1), products);
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc0 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc0);
+        base += 1;
+    }
+    let acc = _mm256_add_ps(_mm256_add_ps(acc0, acc1), _mm256_add_ps(acc2, acc3));
+    let low = _mm256_castps256_ps128(acc);
+    let high = _mm256_extractf128_ps(acc, 1);
+    let pair = _mm_add_ps(low, high);
+    let quad = _mm_add_ps(pair, _mm_movehl_ps(pair, pair));
+    let total = _mm_add_ss(quad, _mm_movehdup_ps(quad));
+    _mm_cvtss_f32(total)
+}
+
+fn dot_q8_0_row_bytes_with_kind(
+    weights: &[u8],
+    activations: &[[u8; Q8_0_BLOCK_BYTES]],
+    simd_kind: u8,
+) -> f32 {
+    let Some(expected) = activations.len().checked_mul(Q8_0_BLOCK_BYTES) else { return f32::NAN; };
+    if weights.len() != expected || activations.is_empty() { return f32::NAN; }
+    #[cfg(target_arch = "x86_64")]
+    if simd_kind != 0 {
+        // SAFETY: exact block-aligned slices and cached CPUID/OS-state dispatch.
+        let x = weights.as_ptr();
+        let y = activations.as_ptr().cast();
+        return unsafe {
+            match simd_kind {
+                3 => dot_q8_0_row_avx512vnni(x, y, activations.len()),
+                2 => dot_q8_0_row_avxvnni(x, y, activations.len()),
+                _ => dot_q8_0_row_avx2(x, y, activations.len()),
+            }
+        };
     }
     let mut result = 0.0f32;
     for (block, activation) in activations.iter().enumerate() {
@@ -138,6 +562,36 @@ pub fn dot_q8_0_dispatch(x: &BlockQ8_0, y: &BlockQ8_0) -> f32 {
     result
 }
 
+fn dot_q8_0_row_bytes(weights: &[u8], activations: &[[u8; Q8_0_BLOCK_BYTES]]) -> f32 {
+    dot_q8_0_row_bytes_with_kind(weights, activations, q8_0_simd_kind())
+}
+
+/// # Safety
+/// Both pointers must reference at least block_count * 34 readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ronin_q8_0_row_dot_ffi(
+    weights: *const u8, activations: *const u8, block_count: usize,
+) -> f32 {
+    if weights.is_null() || activations.is_null() || block_count == 0
+        || block_count.checked_mul(Q8_0_BLOCK_BYTES).is_none() {
+        return f32::NAN;
+    }
+    #[cfg(target_arch = "x86_64")]
+    match q8_0_simd_kind() {
+        3 => return unsafe { dot_q8_0_row_avx512vnni(weights, activations, block_count) },
+        2 => return unsafe { dot_q8_0_row_avxvnni(weights, activations, block_count) },
+        1 => return unsafe { dot_q8_0_row_avx2(weights, activations, block_count) },
+        _ => {}
+    }
+    let mut result = 0.0f32;
+    for block in 0..block_count {
+        let offset = block * Q8_0_BLOCK_BYTES;
+        let x = unsafe { std::slice::from_raw_parts(weights.add(offset), Q8_0_BLOCK_BYTES) };
+        let y = unsafe { std::slice::from_raw_parts(activations.add(offset), Q8_0_BLOCK_BYTES) };
+        result += dot_q8_0_bytes(x, y);
+    }
+    result
+}
 
 /// Row-major Q8_0 matrix-vector projection over GGUF tensor bytes.
 /// GGUF dimensions are [input_features, output_features].
@@ -181,7 +635,7 @@ pub fn q8_0_gemv_f32(
 
     let row_bytes = blocks_per_row * Q8_0_BLOCK_BYTES;
     let mut output = vec![0.0f32; rows];
-    // Resolve CPUID once per GEMV; never pay feature detection per output row.
+    // Resolve CPUID once per GEMV rather than once per output row.
     let simd_kind = q8_0_simd_kind();
     for (row, result) in output.iter_mut().enumerate() {
         let row_start = row * row_bytes;
