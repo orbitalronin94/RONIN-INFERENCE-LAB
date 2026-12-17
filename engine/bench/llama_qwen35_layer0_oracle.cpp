@@ -105,7 +105,7 @@ int main(int argc, char ** argv) {
     }
     {
         std::ofstream token_file(argv[5]);
-        if (!token_file || !(token_file << token << "\\n")) {
+        if (!token_file || !(token_file << token << "\n")) {
             std::cerr << "failed to write oracle token id\n";
             llama_free(context);
             llama_model_free(model);
