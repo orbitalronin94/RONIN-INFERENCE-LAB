@@ -20,9 +20,12 @@ pub struct Qwen35Manifest {
 impl Qwen35Manifest {
     pub fn from_gguf(gguf: &GgufFile) -> Result<Self, String> {
         let config = Qwen35Config::from_gguf(gguf)?;
-        let key_length = positive_usize(gguf, "qwen35.attention.key_length")?;
-        let value_length = positive_usize(gguf, "qwen35.attention.value_length")?;
-        Self::validate(gguf, &config, key_length, value_length)
+        Self::validate(
+            gguf,
+            &config,
+            config.attention_key_length,
+            config.attention_value_length,
+        )
     }
 
     pub fn validate(
@@ -152,20 +155,6 @@ fn add(
         return Err(format!("internal manifest generated duplicate tensor: {name}"));
     }
     Ok(())
-}
-
-fn positive_usize(gguf: &GgufFile, key: &str) -> Result<usize, String> {
-    let value = gguf.metadata.iter().find(|(candidate, _)| candidate == key)
-        .map(|(_, value)| value)
-        .ok_or_else(|| format!("missing required GGUF metadata key: {key}"))?;
-    let raw = match value {
-        crate::gguf::Value::Unsigned(value) => *value,
-        crate::gguf::Value::Signed(value) if *value > 0 => *value as u64,
-        _ => return Err(format!("GGUF metadata {key} must be a positive integer")),
-    };
-    let value = usize::try_from(raw).map_err(|_| format!("GGUF metadata {key} exceeds usize"))?;
-    if value == 0 { return Err(format!("GGUF metadata {key} must be positive")); }
-    Ok(value)
 }
 
 #[cfg(test)]
