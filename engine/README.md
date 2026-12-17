@@ -122,3 +122,16 @@ The separate real-row Q4_K kernel-only check measured **89.036 ns Ronin vs 87.14
 The Q8_0 row-dot SIMD diagnostic measured **243.310 ns Ronin vs 107.141 ns optimized GGML dispatch** (**0.440345×**), despite exact quantizer and dot parity across 4,096 deterministic blocks. Q8_0 SIMD is therefore a performance regression candidate, not an optimization win; it must be improved or bypassed before it is promoted into model execution.
 
 The same audit passed the scalar transformer-operator graph differential, single-token and grouped multi-token Gated DeltaNet differentials, and streaming multi-token SSM convolution differential. These establish operator-level numerical contracts only. The tokenizer implementation, complete hybrid Qwen3.5 graph, full-attention layers, KV/recurrent cache integration, output head, sampler, generation CLI and 50-prompt full-model paired A/B are still outstanding. **Measured full-model speedup remains 0%; the ≥1.10× acceptance gate is not met.**
+
+
+### E4g — repeat paired audit: preliminary projection gain did not reproduce (2026-12-17)
+
+The next same-runner audit [run 50147150378](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/50147150378) repeated the exact pinned model and GGML comparison. Numerical checks passed, but the prior **1.019421×** Q4_K full-projection result did **not** reproduce:
+
+- Full real Q4_K projection (K=2,560, N=248,320): GGML **43.5464985 ms**, Ronin **47.4569245 ms**, **0.917601×** (Ronin about 8.2% slower); maximum absolute output error **4.76837158e-7**, parity PASS.
+- Real Q4_K row kernel: GGML optimized dispatch **69.763 ns**, Ronin **75.338 ns**, **0.925987×**; output error **1.1920929e-7**, parity PASS.
+- Q8_0 row kernel after the F16C AVX2 rewrite: GGML dispatch **82.276 ns**, Ronin **142.039 ns**, **0.579249×**; exact row output and 4,096-block quantizer/dot differential, parity PASS. This improved on the previous 0.440345× measurement but remains substantially slower than GGML.
+
+The run also passed grouped multi-token Gated DeltaNet (output max error **1.49011612e-8**, state max error **2.23517418e-8**) and streaming SSM convolution (window, sequence and final-state errors all **0**). This is valuable numerical coverage, not throughput.
+
+**Conclusion:** the single 1.9% full-projection advantage was noise/host variation and is not accepted as a repeatable gain. The current measured Q4_K projection is slower than GGML; Q8_0 is also slower. Full-model speedup remains unmeasured (acceptance gate not met). Next optimization work must target the actual Q4_K row/GEMV bottleneck and eliminate or replace the slower Q8_0 path before adding them to the model graph.
