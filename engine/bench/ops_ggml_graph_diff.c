@@ -33,6 +33,7 @@ int main(void) {
     struct ggml_tensor *swiglu=ggml_mul(ctx,silu,u);
     struct ggml_tensor *resid=ggml_add(ctx,swiglu,r);
     struct ggml_cgraph *graph=ggml_new_graph(ctx);
+    ggml_build_forward_expand(graph,norm); // norm is an independent branch; explicitly schedule it for evaluation.
     ggml_build_forward_expand(graph,resid);
     enum ggml_status st=ggml_graph_compute_with_ctx(ctx,graph,4);
     if(st!=GGML_STATUS_SUCCESS){fprintf(stderr,"GGML graph status=%d\\n",(int)st);ggml_free(ctx);return 3;}
