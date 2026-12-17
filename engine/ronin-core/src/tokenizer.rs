@@ -272,7 +272,7 @@ impl Qwen35Tokenizer {
         // Match llama.cpp: only UNKNOWN, CONTROL and USER_DEFINED attributes
         // are split as special tokens. Text shape alone is not authoritative.
         let mut special_tokens: Vec<(String, u32)> = metadata.tokens.iter().enumerate()
-            .filter(|(id, _)| matches!(metadata.token_types[*id], 2 | 3 | 4))
+            .filter(|(id, _)| matches!(metadata.token_types[*id], 2..=4))
             .map(|(id, token)| (token.clone(), id as u32)).collect();
         special_tokens.sort_by_key(|token| std::cmp::Reverse(token.0.len()));
         Ok(Self { metadata, token_to_id, merge_ranks, pretokenizer, special_tokens })
