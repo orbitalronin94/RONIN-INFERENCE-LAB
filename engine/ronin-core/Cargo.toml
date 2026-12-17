@@ -10,5 +10,6 @@ crate-type = ["rlib", "staticlib"]
 path = "src/lib.rs"
 
 [dependencies]
+fancy-regex = "0.14"
 
 [dev-dependencies]
