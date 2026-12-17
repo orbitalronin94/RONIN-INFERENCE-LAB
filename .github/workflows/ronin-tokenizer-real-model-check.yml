@@ -130,6 +130,35 @@ jobs:
           echo 'tokenizer_parity=PASS' | tee artifacts/tokenizer-parity.txt
           echo 'corpus_cases=12' | tee -a artifacts/tokenizer-parity.txt
 
+      - name: Compile pinned llama.cpp full-model layer oracle
+        run: |
+          set -euo pipefail
+          c++ -O2 -std=c++17 -Wno-deprecated-declarations \
+            -I "$RUNNER_TEMP/llama-upstream/include" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            engine/bench/llama_qwen35_layer0_oracle.cpp \
+            -L "$RUNNER_TEMP/llama-upstream/build/bin" \
+            -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" \
+            -lllama -o artifacts/llama-qwen35-layer0-oracle
+
+      - name: Capture real layer-0 input and layer-1 input with llama.cpp
+        run: |
+          set -euo pipefail
+          artifacts/llama-qwen35-layer0-oracle \
+            "models/$MODEL_FILE" \
+            artifacts/llama-layer0-input.f32 \
+            artifacts/llama-layer1-input.f32 | tee artifacts/llama-layer0-oracle.txt
+          grep -Fxq 'oracle_layer_capture=PASS' artifacts/llama-layer0-oracle.txt
+
+      - name: Compare Ronin recurrent layer 0 against full-model llama.cpp
+        run: |
+          set -euo pipefail
+          cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin recurrent_layer_diff -- \
+            "models/$MODEL_FILE" \
+            artifacts/llama-layer0-input.f32 \
+            artifacts/llama-layer1-input.f32 | tee artifacts/recurrent-layer-diff.txt
+          grep -Fxq 'recurrent_layer0_parity=PASS' artifacts/recurrent-layer-diff.txt
+
       - name: Upload tokenizer correctness evidence
         if: always()
         uses: actions/upload-artifact@v4
