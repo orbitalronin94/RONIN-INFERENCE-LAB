@@ -119,7 +119,7 @@ impl Qwen35ChatTemplate {
                         output.push_str(&visible_content);
                     } else {
                         output.push_str("<|im_start|>assistant\n");
-                        output.push_str(visible_content);
+                        output.push_str(&visible_content);
                     }
                     output.push_str("<|im_end|>\n");
                 }
