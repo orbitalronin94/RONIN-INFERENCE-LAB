@@ -71,7 +71,137 @@ jobs:
         run: |
           set -euo pipefail
           cargo run --manifest-path engine/ronin-core/Cargo.toml --release --bin gguf_inspect -- "models/$MODEL_FILE" | tee artifacts/gguf-audit.txt
-          grep -q '^status=PASS$' artifacts/gguf-audit.txt
+          grep -q '^status=PASS
+      - name: Differential-test real Q4_K blocks and matrix-vector projection
+        run: |
+          set -euo pipefail
+          cargo run --manifest-path engine/ronin-core/Cargo.toml --release --bin q4k_diff -- "models/$MODEL_FILE" | tee artifacts/q4k-differential.txt
+          grep -q '^status=PASS$' artifacts/q4k-differential.txt
+          test -s artifacts/q4k-row0.bin
+          test -s artifacts/q4k-input.f32
+
+      - name: Fetch and verify pinned llama.cpp
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-upstream"
+          git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/llama-upstream" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+
+      - name: Build pinned GGML CPU library
+        run: |
+          set -euo pipefail
+          cmake -S "$RUNNER_TEMP/llama-upstream" -B "$RUNNER_TEMP/llama-upstream/build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build "$RUNNER_TEMP/llama-upstream/build" --target ggml-cpu -j4
+          test -f "$RUNNER_TEMP/llama-upstream/build/bin/libggml-cpu.so"
+          test -f "$RUNNER_TEMP/llama-upstream/build/bin/libggml-base.so"
+
+      - name: Build Ronin Rust static library
+        run: cargo build --manifest-path engine/ronin-core/Cargo.toml --release --lib
+
+      - name: Compile pinned generic GGML oracle from source with internal diagnostics
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          src_path = Path(os.environ["RUNNER_TEMP"]) / "llama-upstream/ggml/src/ggml-cpu/quants.c"
+          src = src_path.read_text()
+          signature = "void ggml_vec_dot_q4_K_q8_K_generic("
+          start = src.index(signature)
+          brace = src.index("{", start)
+          depth = 0
+          end = None
+          for pos in range(brace, len(src)):
+              if src[pos] == "{":
+                  depth += 1
+              elif src[pos] == "}":
+                  depth -= 1
+                  if depth == 0:
+                      end = pos
+                      break
+          if end is None:
+              raise SystemExit("could not locate generic dot function end")
+          body = src[brace:end]
+          needle = "        sumf -= dmin * sumi;"
+          if body.count(needle) != 1:
+              raise SystemExit(f"expected one Q4K block accumulation point, found {body.count(needle)}")
+          diagnostic = """        static int ronin_debug_calls = 0;
+                  if (ronin_debug_calls++ < 2) {
+                      fprintf(stderr, "GGML_INTERNAL n=%d nb=%d d_bits=%u dmin_bits=%u d=%.9g dmin=%.9g q8d=%.9g sumi=%d scale0=%u min0=%u aux32_0=%d partial=%.9g\\n",
+                          n, nb, (unsigned)x[i].d, (unsigned)x[i].dmin,
+                          (double)GGML_CPU_FP16_TO_FP32(x[i].d),
+                          (double)GGML_CPU_FP16_TO_FP32(x[i].dmin),
+                          (double)y[i].d, sumi, (unsigned)scales[0],
+                          (unsigned)mins[0], aux32[0], (double)sumf);
+                  }
+          """
+          body = body.replace(needle, diagnostic + needle, 1)
+          src = src[:brace] + body + src[end:]
+          Path("artifacts/quants-diagnostic.c").write_text(src)
+          PY
+          cc -O3 -march=native -ffunction-sections -fdata-sections -I "$RUNNER_TEMP/llama-upstream/ggml/include" -I "$RUNNER_TEMP/llama-upstream/ggml/src" -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu" -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu/arch/x86" -c artifacts/quants-diagnostic.c -o artifacts/ggml-quants-reference.o
+
+      - name: Compile paired native GGML and Ronin kernel harness
+        run: |
+          set -euo pipefail
+          cc -O3 -march=native -Wl,--gc-sections \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/src" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu" \
+            engine/bench/q4k_ggml_pair_bench.c artifacts/ggml-quants-reference.o \
+            -L "$RUNNER_TEMP/llama-upstream/build/bin" \
+            -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" \
+            -lggml-cpu -lggml-base \
+            engine/ronin-core/target/release/libronin_core.a \
+            -lm -ldl -pthread -lrt -lutil -lstdc++ \
+            -o artifacts/q4k_ggml_pair_bench
+
+      - name: Run alternating same-runner GGML versus Ronin Q4K kernel pairs
+        run: |
+          set -euo pipefail
+          artifacts/q4k_ggml_pair_bench artifacts/q4k-row0.bin artifacts/q4k-input.f32 2560 | tee artifacts/q4k-ggml-paired-bench.txt
+          grep -q '^parity=PASS$' artifacts/q4k-ggml-paired-bench.txt
+
+      - name: Differential-test Q8_0 quantizer and dot against pinned GGML
+        run: |
+          set -euo pipefail
+          cc -O3 -march=native -Wl,--gc-sections \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/src" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu" \
+            engine/bench/q8_0_ggml_diff.c artifacts/ggml-quants-reference.o \
+            -L "$RUNNER_TEMP/llama-upstream/build/bin" \
+            -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" \
+            -lggml-cpu -lggml-base \
+            engine/ronin-core/target/release/libronin_core.a \
+            -lm -ldl -pthread -lrt -lutil -lstdc++ \
+            -o artifacts/q8_0_ggml_diff
+          artifacts/q8_0_ggml_diff | tee artifacts/q8_0-ggml-differential.txt
+          grep -Fq 'parity=PASS' artifacts/q8_0-ggml-differential.txt
+
+      - name: Upload real-model and paired-kernel evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-qwen35-real-gguf-audit-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30 artifacts/gguf-audit.txt
+
+      - name: Validate exact Qwen3.5 tokenizer and chat-template metadata
+        run: |
+          set -euo pipefail
+          cargo run --manifest-path engine/ronin-core/Cargo.toml --release --bin tokenizer_inspect -- "models/$MODEL_FILE" | tee artifacts/tokenizer-audit.txt
+          grep -Fxq 'tokenizer_model=gpt2' artifacts/tokenizer-audit.txt
+          grep -Fxq 'tokenizer_pre=qwen35' artifacts/tokenizer-audit.txt
+          grep -Fxq 'vocab_size=248320' artifacts/tokenizer-audit.txt
+          grep -Fxq 'eos_token_id=248046' artifacts/tokenizer-audit.txt
+          grep -Fxq 'padding_token_id=Some(248044)' artifacts/tokenizer-audit.txt
+          grep -Fxq 'add_bos_token=false' artifacts/tokenizer-audit.txt
+          grep -Fxq 'add_eos_token=false' artifacts/tokenizer-audit.txt
+          grep -Fxq 'status=PASS' artifacts/tokenizer-audit.txt
 
       - name: Differential-test real Q4_K blocks and matrix-vector projection
         run: |
