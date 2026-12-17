@@ -5,6 +5,7 @@ use ronin_core::qwen35_config::Qwen35Config;
 use ronin_core::qwen35_manifest::Qwen35Manifest;
 use ronin_core::qwen35_tensors::Qwen35TensorStore;
 use ronin_core::qwen35_state::Qwen35SequenceState;
+use ronin_core::qwen35_recurrent::forward_recurrent_layer_token;
 use std::env;
 use std::process::ExitCode;
 
@@ -18,7 +19,16 @@ fn inspect(path: &str) -> Result<(), String> {
     let embedding = tensors.tensor("token_embd.weight")?;
     let recurrent_qkv = tensors.layer_tensor(0, "attn_qkv.weight")?;
     let attention_q = tensors.layer_tensor(3, "attn_q.weight")?;
-    let sequence_state = Qwen35SequenceState::new(&model_config, 8)?;
+    let mut sequence_state = Qwen35SequenceState::new(&model_config, 8)?;
+    let layer_input: Vec<f32> = (0..model_config.embedding_length)
+        .map(|index| ((index as f32) * 0.017).sin() * 0.1)
+        .collect();
+    let layer_output = forward_recurrent_layer_token(
+        &tensors, &mut sequence_state, &model_config, 0, &layer_input,
+    )?;
+    if layer_output.len() != model_config.embedding_length || layer_output.iter().any(|value| !value.is_finite()) {
+        return Err("real Qwen3.5 recurrent layer smoke produced invalid hidden state".into());
+    }
     for tensor in [&embedding, &recurrent_qkv, &attention_q] {
         if tensor.byte_len() == 0 {
             return Err(format!("mapped tensor has empty payload: {}", tensor.name()));
@@ -64,6 +74,8 @@ fn inspect(path: &str) -> Result<(), String> {
     println!("sequence_state_bytes={}", sequence_state.estimated_bytes());
     println!("sequence_state_recurrent_layers={}", sequence_state.recurrent_layers.len());
     println!("sequence_state_attention_layers={}", sequence_state.attention_layers.len());
+    println!("recurrent_layer0=PASS");
+    println!("recurrent_layer0_output_length={}", layer_output.len());
     println!("tokenizer_model={}", tokenizer.model);
     println!("tokenizer_pre={}", tokenizer.pre);
     println!("vocab_size={}", tokenizer.vocab_size());
