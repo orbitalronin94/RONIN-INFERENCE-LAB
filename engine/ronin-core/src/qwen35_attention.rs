@@ -68,18 +68,14 @@ pub fn forward_full_attention_layer_token(
     if q_norm_weight.len() != head_dim || k_norm_weight.len() != head_dim {
         return Err("Qwen3.5 full-attention Q/K norm shape mismatch".into());
     }
+    let (query_raw, gate) = split_qg_projection(&qg, heads, head_dim)?;
     let mut query = vec![0.0f32; q_width];
-    let mut gate = vec![0.0f32; q_width];
     for head in 0..heads {
         let start = head * head_dim;
         let end = start + head_dim;
-        // GGML's QG tensor is [2 * head_dim, heads]: Q and gate are
-        // interleaved per head, not stored as two contiguous global halves.
-        let qg_start = head * head_dim * 2;
-        let qg_mid = qg_start + head_dim;
-        let qg_end = qg_mid + head_dim;
-        query[start..end].copy_from_slice(&rms_norm(&qg[qg_start..qg_mid], &q_norm_weight, epsilon)?);
-        gate[start..end].copy_from_slice(&qg[qg_mid..qg_end]);
+        query[start..end].copy_from_slice(&rms_norm(
+            &query_raw[start..end], &q_norm_weight, epsilon,
+        )?);
     }
     let mut key = vec![0.0f32; kv_width];
     for head in 0..kv_heads {
@@ -167,4 +163,42 @@ fn read_f32_vector(store: &Qwen35TensorStore<'_>, name: &str) -> Result<Vec<f32>
     Ok(tensor.bytes().as_chunks::<4>().0.iter()
         .map(|chunk| f32::from_le_bytes(*chunk))
         .collect())
+}
+
+fn split_qg_projection(
+    qg: &[f32],
+    heads: usize,
+    head_dim: usize,
+) -> Result<(Vec<f32>, Vec<f32>), String> {
+    let width = heads.checked_mul(head_dim)
+        .ok_or_else(|| "Qwen3.5 QG width overflow".to_string())?;
+    if qg.len() != width.checked_mul(2).ok_or("Qwen3.5 QG projection size overflow")? {
+        return Err("Qwen3.5 joint QG projection length mismatch".into());
+    }
+    let mut query = Vec::with_capacity(width);
+    let mut gate = Vec::with_capacity(width);
+    for head in 0..heads {
+        let start = head * head_dim * 2;
+        query.extend_from_slice(&qg[start..start + head_dim]);
+        gate.extend_from_slice(&qg[start + head_dim..start + head_dim * 2]);
+    }
+    Ok((query, gate))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_joint_qg_projection_per_head_not_as_global_halves() {
+        let qg = [1.0, 2.0, 10.0, 20.0, 3.0, 4.0, 30.0, 40.0];
+        let (query, gate) = split_qg_projection(&qg, 2, 2).unwrap();
+        assert_eq!(query, vec![1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(gate, vec![10.0, 20.0, 30.0, 40.0]);
+    }
+
+    #[test]
+    fn rejects_invalid_joint_qg_projection_length() {
+        assert!(split_qg_projection(&[1.0, 2.0], 2, 2).unwrap_err().contains("length"));
+    }
 }
