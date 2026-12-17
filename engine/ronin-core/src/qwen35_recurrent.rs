@@ -79,22 +79,17 @@ pub fn forward_recurrent_layer_token(
 
     let conv_weights = read_f32_vector(store, &format!("blk.{layer_index}.ssm_conv1d.weight"))?;
     let conv_channels = expected_qkv;
-    let mut conv_history = {
+    let conv_raw = {
         let layer_state = state.recurrent_layer_mut(layer_index)?;
-        layer_state.conv_history.clone()
+        crate::ssm_conv::ssm_conv_sequence(
+            &mut layer_state.conv_history,
+            &qkv,
+            &conv_weights,
+            conv_channels,
+            config.ssm_conv_kernel,
+            1,
+        )?
     };
-    let conv_raw = crate::ssm_conv::ssm_conv_sequence(
-        &mut conv_history,
-        &qkv,
-        &conv_weights,
-        conv_channels,
-        config.ssm_conv_kernel,
-        1,
-    )?;
-    {
-        let layer_state = state.recurrent_layer_mut(layer_index)?;
-        layer_state.conv_history.copy_from_slice(&conv_history);
-    }
     let conv_output: Vec<f32> = conv_raw.iter().map(|&value| silu(value)).collect();
 
     let q_raw = &conv_output[..key_width];
