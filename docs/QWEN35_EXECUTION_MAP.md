@@ -130,3 +130,8 @@ Kernel-only measurements remain diagnostic.
 - `Qwen35TensorStore` provides named, read-only mmap-backed tensor byte views after manifest validation. The real-model smoke audit accesses the embedding matrix, layer-0 recurrent QKV projection and layer-3 full-attention Q projection without copying payload bytes.
 - The text-only chat-template renderer and executable GPT-2/Qwen35 BPE tokenizer are implemented, but exact token-ID parity against pinned llama.cpp is not yet established. A 12-case multilingual differential workflow is in progress.
 - No layer graph, complete prefill/decode, logits parity, generation CLI or full-model performance result exists yet. The next graph milestone must bind and execute one full recurrent or full-attention block with intermediate tensor comparisons before attempting all 32 layers.
+
+
+## Tokenizer differential result (2026-12-17)
+
+Pinned real-model workflow [50162181540](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/50162181540) passed exact token-ID comparison against the pinned llama.cpp C API for all 12 multilingual cases (`add_special=false, parse_special=true`). The same run passed the real-GGUF config/manifest, mmap tensor-view and text prompt encode/decode smoke checks. This establishes exact token IDs on the declared corpus, not exhaustive tokenizer correctness or chat-template Jinja parity.
