@@ -1,4 +1,5 @@
 #include "ggml-common.h"
+#include "ggml-cpu.h"
 #include "ggml-quants.h"
 #include "ggml-cpu/quants.h"
 #include <math.h>
@@ -29,6 +30,9 @@ static double median(double *v, int n) {
     return v[n/2];
 }
 int main(int argc, char **argv) {
+    // quants.c uses the CPU FP16 lookup table; initialize it exactly as the
+    // upstream runtime does before invoking the generic scalar dot oracle.
+    ggml_cpu_init();
     if (argc != 4) { fprintf(stderr,"usage: %s q4k-row.bin input.f32 input_features\n",argv[0]); return 64; }
     size_t k=(size_t)strtoull(argv[3],NULL,10);
     if (!k || k%256) return 65;
