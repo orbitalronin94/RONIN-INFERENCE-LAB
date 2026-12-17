@@ -52,7 +52,7 @@ jobs:
               -o "models/$MODEL_FILE"
           fi
           echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
-          stat --printf='model_bytes=%s\n' "models/$MODEL_FILE" | tee artifacts/model-size.txt
+          stat --printf='model_bytes=%s\\n' "models/$MODEL_FILE" | tee artifacts/model-size.txt
 
       - name: Save verified model cache
         if: steps.model-cache.outputs.cache-hit != 'true'
@@ -71,14 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo run --manifest-path engine/ronin-core/Cargo.toml --release --bin q4k_diff -- "models/$MODEL_FILE" | tee artifacts/q4k-differential.txt
-          grep -q '^status=PASS        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ronin-qwen35-real-gguf-audit-${{ github.run_id }}
-          path: artifacts/
-          if-no-files-found: warn
-          retention-days: 30
- artifacts/q4k-differential.txt
+          grep -q '^status=PASS$' artifacts/q4k-differential.txt
 
       - name: Upload real-model audit evidence
         if: always()
