@@ -343,11 +343,26 @@ impl Qwen35Tokenizer {
     }
 
     fn encode_plain(&self, text: &str, output: &mut Vec<u32>) -> Result<(), String> {
+        let mut covered_until = 0;
         for matched in self.pretokenizer.find_iter(text) {
             let matched = matched.map_err(|error| format!("Qwen35 pre-tokenization failed: {error}"))?;
-            let piece = &text[matched.start()..matched.end()];
-            if piece.is_empty() { return Err("Qwen35 pre-tokenizer produced an empty span".into()); }
-            self.encode_piece(piece, output)?;
+            if matched.start() != covered_until {
+                return Err(format!(
+                    "Qwen35 pre-tokenizer left an uncovered byte range: {}..{}",
+                    covered_until, matched.start()
+                ));
+            }
+            if matched.end() <= matched.start() {
+                return Err("Qwen35 pre-tokenizer produced an empty or reversed span".into());
+            }
+            self.encode_piece(&text[matched.start()..matched.end()], output)?;
+            covered_until = matched.end();
+        }
+        if covered_until != text.len() {
+            return Err(format!(
+                "Qwen35 pre-tokenizer did not consume the full input: stopped at {covered_until} of {} bytes",
+                text.len()
+            ));
         }
         Ok(())
     }
@@ -484,6 +499,23 @@ mod executable_tests {
         let tokenizer = Qwen35Tokenizer::from_metadata(metadata).unwrap();
         assert!(!tokenizer.special_tokens.iter().any(|(token, _)| token == "<|ordinary|>"));
         assert!(tokenizer.special_tokens.iter().any(|(token, _)| token == "<|unknown|>"));
+    }
+
+    #[test]
+    fn pretokenizer_consumes_every_byte_in_mixed_input() {
+        let tokenizer = tiny_tokenizer();
+        let samples = [
+            "plain ASCII",
+            "¿Qué tal? 123",
+            "line one\\nline two\\t",
+            "漢字かなカナ",
+            "emoji 🦊 and punctuation?!",
+            "   trailing spaces   ",
+        ];
+        for sample in samples {
+            let ids = tokenizer.encode(sample, false).unwrap();
+            assert_eq!(tokenizer.decode(&ids, false).unwrap(), sample, "{sample:?}");
+        }
     }
 
     #[test]
