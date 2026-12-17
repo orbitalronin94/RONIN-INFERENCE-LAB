@@ -77,3 +77,8 @@ This is a real-weight, kernel-only diagnostic—not a model-layer or full-model 
 ### Qwen3.5 execution contract
 
 The pinned upstream hybrid graph and tensor/state bring-up contract are documented in [`docs/QWEN35_EXECUTION_MAP.md`](docs/QWEN35_EXECUTION_MAP.md). This is a source audit, not an implemented model path. The exact recurrent-layer mask and GGUF tensor inventory must be extracted from the pinned file before graph execution is written.
+
+
+### E4 recheck — Q4_K AVX2 on latest pinned audit (2026-12-17)
+
+The latest real-model audit on the current branch revalidated GGUF v3 parsing (44 metadata entries, 426 tensors; type counts: 177 F32, 152 Q8_0, 97 Q4_K) and Q4_K differential checks. The alternating real-row kernel run measured Ronin **123.188 ns**, GGML generic **245.069 ns**, and optimized GGML dispatch **68.131 ns**. Ronin is **1.989× faster than the generic diagnostic**, but only **0.553× the optimized dispatch** (about 1.81× slower). Absolute output error was **8.94e-8**, parity PASS. This is kernel-only; no full-model result. [Latest audit run 50028554193](https://github.com/orbitalronin94/RONIN-INFERENCE-LAB/actions/runs/50028554193).
