@@ -336,67 +336,36 @@ unsafe fn dot_q8_0_row_avx2(x: *const u8, y: *const u8, blocks: usize) -> f32 {
     let mut acc1 = _mm256_setzero_ps();
     let mut acc2 = _mm256_setzero_ps();
     let mut acc3 = _mm256_setzero_ps();
+
+    macro_rules! process_block {
+        ($block:expr, $acc:ident) => {{
+            let xb = unsafe { x.add($block * Q8_0_BLOCK_BYTES) };
+            let yb = unsafe { y.add($block * Q8_0_BLOCK_BYTES) };
+            let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+            let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+            let ax = _mm256_sign_epi8(qx, qx);
+            let sy = _mm256_sign_epi8(qy, qx);
+            let products = _mm256_maddubs_epi16(ax, sy);
+            let sums = _mm256_madd_epi16(_mm256_set1_epi16(1), products);
+            let packed_scales = u32::from_le_bytes(unsafe { [*xb, *xb.add(1), *yb, *yb.add(1)] });
+            let half_scales = _mm_cvtph_ps(_mm_cvtsi32_si128(packed_scales as i32));
+            let scale_x = _mm_cvtss_f32(half_scales);
+            let scale_y = _mm_cvtss_f32(_mm_shuffle_ps(half_scales, half_scales, 0x55));
+            let scale = scale_x * scale_y;
+            $acc = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), $acc);
+        }};
+    }
+
     let mut base = 0usize;
     while base + 4 <= blocks {
-
-        let block = base;
-        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
-        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
-        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
-        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
-        let ax = _mm256_sign_epi8(qx, qx);
-        let sy = _mm256_sign_epi8(qy, qx);
-        let products = _mm256_maddubs_epi16(ax, sy);
-        let sums = _mm256_madd_epi16(_mm256_set1_epi16(1), products);
-        let packed_scales = u32::from_le_bytes(unsafe { [*xb, *xb.add(1), *yb, *yb.add(1)] });
-        let half_scales = _mm_cvtph_ps(_mm_cvtsi32_si128(packed_scales as i32));
-        let scale_x = _mm_cvtss_f32(half_scales);
-        let scale_y = _mm_cvtss_f32(_mm_shuffle_ps(half_scales, half_scales, 0x55));
-        let scale = scale_x * scale_y;
-        acc0 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc0);
-
-        let block = base + 1;
-        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
-        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
-        let packed_scales = u32::from_le_bytes(unsafe { [*xb, *xb.add(1), *yb, *yb.add(1)] });
-        let half_scales = _mm_cvtph_ps(_mm_cvtsi32_si128(packed_scales as i32));
-        let scale_x = _mm_cvtss_f32(half_scales);
-        let scale_y = _mm_cvtss_f32(_mm_shuffle_ps(half_scales, half_scales, 0x55));
-        let scale = scale_x * scale_y;
-        acc1 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc1);
-
-        let block = base + 2;
-        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
-        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
-        let packed_scales = u32::from_le_bytes(unsafe { [*xb, *xb.add(1), *yb, *yb.add(1)] });
-        let half_scales = _mm_cvtph_ps(_mm_cvtsi32_si128(packed_scales as i32));
-        let scale_x = _mm_cvtss_f32(half_scales);
-        let scale_y = _mm_cvtss_f32(_mm_shuffle_ps(half_scales, half_scales, 0x55));
-        let scale = scale_x * scale_y;
-        acc2 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc2);
-
-        let block = base + 3;
-        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
-        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
-        let packed_scales = u32::from_le_bytes(unsafe { [*xb, *xb.add(1), *yb, *yb.add(1)] });
-        let half_scales = _mm_cvtph_ps(_mm_cvtsi32_si128(packed_scales as i32));
-        let scale_x = _mm_cvtss_f32(half_scales);
-        let scale_y = _mm_cvtss_f32(_mm_shuffle_ps(half_scales, half_scales, 0x55));
-        let scale = scale_x * scale_y;
-        acc3 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc3);
+        process_block!(base, acc0);
+        process_block!(base + 1, acc1);
+        process_block!(base + 2, acc2);
+        process_block!(base + 3, acc3);
         base += 4;
     }
     while base < blocks {
-
-        let block = base;
-        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
-        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
-        let packed_scales = u32::from_le_bytes(unsafe { [*xb, *xb.add(1), *yb, *yb.add(1)] });
-        let half_scales = _mm_cvtph_ps(_mm_cvtsi32_si128(packed_scales as i32));
-        let scale_x = _mm_cvtss_f32(half_scales);
-        let scale_y = _mm_cvtss_f32(_mm_shuffle_ps(half_scales, half_scales, 0x55));
-        let scale = scale_x * scale_y;
-        acc0 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc0);
+        process_block!(base, acc0);
         base += 1;
     }
     let acc = _mm256_add_ps(_mm256_add_ps(acc0, acc1), _mm256_add_ps(acc2, acc3));
@@ -407,7 +376,6 @@ unsafe fn dot_q8_0_row_avx2(x: *const u8, y: *const u8, blocks: usize) -> f32 {
     let total = _mm_add_ss(quad, _mm_movehdup_ps(quad));
     _mm_cvtss_f32(total)
 }
-
 fn dot_q8_0_row_bytes_with_kind(
     weights: &[u8],
     activations: &[[u8; Q8_0_BLOCK_BYTES]],
