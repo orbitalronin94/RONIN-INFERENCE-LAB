@@ -163,7 +163,7 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
     let mut base = 0usize;
     while base + 4 <= blocks {
 
-        let block = base + 0;
+        let block = base;
         let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
         let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
         let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
@@ -254,7 +254,7 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
     }
     while base < blocks {
 
-        let block = base + 0;
+        let block = base;
         let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
         let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
         let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
@@ -286,8 +286,6 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
     _mm_cvtss_f32(total)
 }
 
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma")]
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32 {
@@ -299,7 +297,7 @@ unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32
     let mut base = 0usize;
     while base + 4 <= blocks {
 
-        let block = base + 0;
+        let block = base;
         let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
         let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
         let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
@@ -390,7 +388,7 @@ unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32
     }
     while base < blocks {
 
-        let block = base + 0;
+        let block = base;
         let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
         let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
         let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
@@ -424,8 +422,6 @@ unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma")]
 unsafe fn dot_q8_0_row_avx2(x: *const u8, y: *const u8, blocks: usize) -> f32 {
     use std::arch::x86_64::*;
     let mut acc0 = _mm256_setzero_ps();
@@ -435,7 +431,7 @@ unsafe fn dot_q8_0_row_avx2(x: *const u8, y: *const u8, blocks: usize) -> f32 {
     let mut base = 0usize;
     while base + 4 <= blocks {
 
-        let block = base + 0;
+        let block = base;
         let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
         let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
         let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
@@ -494,7 +490,7 @@ unsafe fn dot_q8_0_row_avx2(x: *const u8, y: *const u8, blocks: usize) -> f32 {
     }
     while base < blocks {
 
-        let block = base + 0;
+        let block = base;
         let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
         let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
         let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
