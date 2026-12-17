@@ -195,6 +195,22 @@ jobs:
           artifacts/q8_0_ggml_diff | tee artifacts/q8_0-ggml-differential.txt
           grep -Fq 'parity=PASS' artifacts/q8_0-ggml-differential.txt
 
+      - name: Differential-test transformer scalar ops against compiled GGML graph
+        run: |
+          set -euo pipefail
+          cc -O3 -march=native -Wl,--gc-sections \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/src" \
+            engine/bench/ops_ggml_graph_diff.c \
+            -L "$RUNNER_TEMP/llama-upstream/build/bin" \
+            -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" \
+            -lggml-cpu -lggml-base \
+            engine/ronin-core/target/release/libronin_core.a \
+            -lm -ldl -pthread -lrt -lutil -lstdc++ \
+            -o artifacts/ops_ggml_graph_diff
+          artifacts/ops_ggml_graph_diff | tee artifacts/ops-ggml-graph-differential.txt
+          grep -Fxq 'parity=PASS' artifacts/ops-ggml-graph-differential.txt
+
       - name: Upload real-model and paired-kernel evidence
         if: always()
         uses: actions/upload-artifact@v4
