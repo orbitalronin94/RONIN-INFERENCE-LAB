@@ -289,33 +289,45 @@ impl Qwen35Tokenizer {
     /// skip_special_tokens is true, matching the usual tokenizer API contract.
     pub fn decode(&self, ids: &[u32], skip_special_tokens: bool) -> Result<String, String> {
         let mut bytes = Vec::new();
-        let mut special_text = String::new();
+        let mut output = String::new();
         for &id in ids {
             let index = usize::try_from(id).map_err(|_| format!("token id {id} cannot fit usize"))?;
             let token = self.metadata.tokens.get(index)
                 .ok_or_else(|| format!("token id {id} is outside vocabulary size {}", self.vocab_size()))?;
-            if matches!(self.metadata.token_types[index], 2..=4) {
-                if !skip_special_tokens {
-                    flush_utf8(&mut bytes, &mut special_text)?;
-                    special_text.push_str(token);
+            match self.metadata.token_types[index] {
+                2..=4 => {
+                    if !skip_special_tokens {
+                        flush_utf8(&mut bytes, &mut output)?;
+                        output.push_str(token);
+                    }
                 }
-                continue;
-            }
-            for character in token.chars() {
-                let byte = unicode_to_byte(character)
-                    .ok_or_else(|| format!("token {id} contains a character outside the GPT-2 byte alphabet: {character:?}"))?;
-                bytes.push(byte);
+                6 => {
+                    let byte = parse_byte_token(token)
+                        .ok_or_else(|| format!("BYTE token {id} has invalid spelling: {token:?}"))?;
+                    bytes.push(byte);
+                }
+                1 => {
+                    for character in token.chars() {
+                        let byte = unicode_to_byte(character)
+                            .ok_or_else(|| format!("token {id} contains a character outside the GPT-2 byte alphabet: {character:?}"))?;
+                        bytes.push(byte);
+                    }
+                }
+                token_type => return Err(format!("cannot decode unsupported GGML token type {token_type} at id {id}")),
             }
         }
-        flush_utf8(&mut bytes, &mut special_text)?;
-        Ok(special_text)
+        flush_utf8(&mut bytes, &mut output)?;
+        Ok(output)
     }
 
-    pub fn encode(&self, text: &str, add_special_tokens: bool) -> Result<Vec<u32>, String> {
+    /// Encode with llama.cpp-compatible special-token partition semantics.
+    /// USER_DEFINED tokens are always split; CONTROL/UNKNOWN tokens are split
+    /// only when parse_special is true.
+    pub fn encode_with_options(&self, text: &str, add_special_tokens: bool, parse_special: bool) -> Result<Vec<u32>, String> {
         let mut output = Vec::new();
         let mut cursor = 0;
         while cursor < text.len() {
-            let next_special = self.find_next_special(text, cursor);
+            let next_special = self.find_next_special(text, cursor, parse_special);
             let (plain_end, special) = match next_special {
                 Some((start, end, id)) => (start, Some((end, id))),
                 None => (text.len(), None),
@@ -335,9 +347,18 @@ impl Qwen35Tokenizer {
         Ok(output)
     }
 
-    fn find_next_special(&self, text: &str, from: usize) -> Option<(usize, usize, u32)> {
+    /// Convenience for prompt rendering: parse embedded special-token strings.
+    pub fn encode(&self, text: &str, add_special_tokens: bool) -> Result<Vec<u32>, String> {
+        self.encode_with_options(text, add_special_tokens, true)
+    }
+
+    fn find_next_special(&self, text: &str, from: usize, parse_special: bool) -> Option<(usize, usize, u32)> {
         let tail = &text[from..];
         self.special_tokens.iter()
+            .filter(|(_, id)| {
+                let token_type = self.metadata.token_types[*id as usize];
+                parse_special || token_type == 4
+            })
             .filter_map(|(token, id)| tail.find(token).map(|offset| (from + offset, from + offset + token.len(), *id)))
             .min_by_key(|(start, end, _)| (*start, usize::MAX - (end - start)))
     }
@@ -386,6 +407,12 @@ impl Qwen35Tokenizer {
         }
         Ok(())
     }
+}
+
+fn parse_byte_token(token: &str) -> Option<u8> {
+    let hex = token.strip_prefix("<0x")?.strip_suffix('>')?;
+    if hex.len() != 2 { return None; }
+    u8::from_str_radix(hex, 16).ok()
 }
 
 fn flush_utf8(bytes: &mut Vec<u8>, output: &mut String) -> Result<(), String> {
@@ -473,6 +500,32 @@ mod executable_tests {
         let sample = "Hello, mundo! ¿Qué tal? 123\nTabs\tand spaces  \n漢字";
         let ids = tokenizer.encode(sample, false).unwrap();
         assert_eq!(tokenizer.decode(&ids, false).unwrap(), sample);
+    }
+
+    #[test]
+    fn follows_llama_special_partition_modes() {
+        let mut metadata = tiny_tokenizer().metadata;
+        metadata.tokens.push("<|control|>".into());
+        metadata.token_types.push(3);
+        metadata.tokens.push("<|user|>".into());
+        metadata.token_types.push(4);
+        let tokenizer = Qwen35Tokenizer::from_metadata(metadata).unwrap();
+        let plain = tokenizer.encode_with_options("<|control|><|user|>", false, false).unwrap();
+        assert_eq!(plain.last(), Some(&259));
+        assert!(!plain.contains(&258));
+        let parsed = tokenizer.encode_with_options("<|control|><|user|>", false, true).unwrap();
+        assert_eq!(parsed, vec![258, 259]);
+    }
+
+    #[test]
+    fn decodes_raw_byte_tokens() {
+        let mut metadata = tiny_tokenizer().metadata;
+        metadata.tokens.push("<0xC3>".into());
+        metadata.token_types.push(6);
+        metadata.tokens.push("<0xA9>".into());
+        metadata.token_types.push(6);
+        let tokenizer = Qwen35Tokenizer::from_metadata(metadata).unwrap();
+        assert_eq!(tokenizer.decode(&[258, 259], false).unwrap(), "é");
     }
 
     #[test]
