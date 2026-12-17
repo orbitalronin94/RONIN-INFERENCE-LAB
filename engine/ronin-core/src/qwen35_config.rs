@@ -12,6 +12,9 @@ pub struct Qwen35Config {
     pub feed_forward_length: usize,
     pub attention_head_count: usize,
     pub attention_head_count_kv: usize,
+    pub attention_key_length: usize,
+    pub attention_value_length: usize,
+    pub context_length: usize,
     pub rope_dimension_count: usize,
     pub rope_dimension_sections: Vec<usize>,
     pub ssm_inner_size: usize,
@@ -35,6 +38,9 @@ impl Qwen35Config {
         let feed_forward_length = positive_usize(gguf, "qwen35.feed_forward_length")?;
         let attention_head_count = positive_usize(gguf, "qwen35.attention.head_count")?;
         let attention_head_count_kv = positive_usize(gguf, "qwen35.attention.head_count_kv")?;
+        let attention_key_length = positive_usize(gguf, "qwen35.attention.key_length")?;
+        let attention_value_length = positive_usize(gguf, "qwen35.attention.value_length")?;
+        let context_length = positive_usize(gguf, "qwen35.context_length")?;
         let rope_dimension_count = positive_usize(gguf, "qwen35.rope.dimension_count")?;
         let rope_dimension_sections = usize_array(gguf, "qwen35.rope.dimension_sections")?;
         let ssm_inner_size = positive_usize(gguf, "qwen35.ssm.inner_size")?;
@@ -85,6 +91,7 @@ impl Qwen35Config {
         Ok(Self {
             block_count, embedding_length, feed_forward_length,
             attention_head_count, attention_head_count_kv,
+            attention_key_length, attention_value_length, context_length,
             rope_dimension_count, rope_dimension_sections,
             ssm_inner_size, ssm_state_size, ssm_group_count,
             ssm_time_step_rank, ssm_conv_kernel, recurrent_layers, vocab_size,
@@ -152,6 +159,9 @@ mod tests {
                 ("qwen35.feed_forward_length".into(), Value::Unsigned(9216)),
                 ("qwen35.attention.head_count".into(), Value::Unsigned(16)),
                 ("qwen35.attention.head_count_kv".into(), Value::Unsigned(4)),
+                ("qwen35.attention.key_length".into(), Value::Unsigned(256)),
+                ("qwen35.attention.value_length".into(), Value::Unsigned(256)),
+                ("qwen35.context_length".into(), Value::Unsigned(262144)),
                 ("qwen35.rope.dimension_count".into(), Value::Unsigned(64)),
                 ("qwen35.rope.dimension_sections".into(), Value::Array(vec![
                     Scalar::Unsigned(11), Scalar::Unsigned(11), Scalar::Unsigned(10), Scalar::Unsigned(0),
