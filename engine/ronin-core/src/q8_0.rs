@@ -139,7 +139,7 @@ pub extern "C" fn ronin_q8_0_simd_kind_ffi() -> u8 {
 fn q8_0_simd_kind() -> u8 {
     #[cfg(target_arch = "x86_64")]
     {
-        if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") { 1 } else { 0 }
+        if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c") { 1 } else { 0 }
     }
     #[cfg(not(target_arch = "x86_64"))]
     { 0 }
@@ -147,7 +147,7 @@ fn q8_0_simd_kind() -> u8 {
 
 
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx512f,avx512vl,avx512vnni,fma")]
+#[target_feature(enable = "avx512f,avx512vl,avx512vnni,fma,f16c")]
 unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> f32 {
     use std::arch::x86_64::*;
     let mut acc0 = _mm256_setzero_ps();
@@ -167,7 +167,11 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
         let ax = _mm256_sign_epi8(qx, qx);
         let sy = _mm256_sign_epi8(qy, qx);
         let sums = _mm256_dpbusd_epi32(_mm256_setzero_si256(), ax, sy);
-        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        let packed_scales = u32::from_le_bytes(unsafe { [*xb, *xb.add(1), *yb, *yb.add(1)] });
+        let half_scales = _mm_cvtph_ps(_mm_cvtsi32_si128(packed_scales as i32));
+        let scale_x = _mm_cvtss_f32(half_scales);
+        let scale_y = _mm_cvtss_f32(_mm_shuffle_ps(half_scales, half_scales, 0x55));
+        let scale = scale_x * scale_y;
         acc0 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc0);
 
         let block = base + 1;
@@ -236,7 +240,7 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
 }
 
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma")]
+#[target_feature(enable = "avx2,fma,f16c")]
 unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32 {
     use std::arch::x86_64::*;
     let mut acc0 = _mm256_setzero_ps();
@@ -256,7 +260,11 @@ unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32
         let ax = _mm256_sign_epi8(qx, qx);
         let sy = _mm256_sign_epi8(qy, qx);
         let sums = _mm256_dpbusd_epi32(_mm256_setzero_si256(), ax, sy);
-        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        let packed_scales = u32::from_le_bytes(unsafe { [*xb, *xb.add(1), *yb, *yb.add(1)] });
+        let half_scales = _mm_cvtph_ps(_mm_cvtsi32_si128(packed_scales as i32));
+        let scale_x = _mm_cvtss_f32(half_scales);
+        let scale_y = _mm_cvtss_f32(_mm_shuffle_ps(half_scales, half_scales, 0x55));
+        let scale = scale_x * scale_y;
         acc0 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc0);
 
         let block = base + 1;
@@ -346,7 +354,11 @@ unsafe fn dot_q8_0_row_avx2(x: *const u8, y: *const u8, blocks: usize) -> f32 {
         let sy = _mm256_sign_epi8(qy, qx);
         let products = _mm256_maddubs_epi16(ax, sy);
         let sums = _mm256_madd_epi16(_mm256_set1_epi16(1), products);
-        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        let packed_scales = u32::from_le_bytes(unsafe { [*xb, *xb.add(1), *yb, *yb.add(1)] });
+        let half_scales = _mm_cvtph_ps(_mm_cvtsi32_si128(packed_scales as i32));
+        let scale_x = _mm_cvtss_f32(half_scales);
+        let scale_y = _mm_cvtss_f32(_mm_shuffle_ps(half_scales, half_scales, 0x55));
+        let scale = scale_x * scale_y;
         acc0 = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc0);
 
         let block = base + 1;
