@@ -61,7 +61,7 @@ jobs:
       - name: Run native Rust GGUF parser against real model
         run: |
           set -euo pipefail
-          cargo run --manifest-path engine/ronin-core/Cargo.toml --release --bin gguf-inspect -- "models/$MODEL_FILE" | tee artifacts/gguf-audit.txt
+          cargo run --manifest-path engine/ronin-core/Cargo.toml --release --bin gguf_inspect -- "models/$MODEL_FILE" | tee artifacts/gguf-audit.txt
           grep -q '^status=PASS$' artifacts/gguf-audit.txt
 
       - name: Upload real-model audit evidence
