@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: ronin-native-real-model-audit
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
