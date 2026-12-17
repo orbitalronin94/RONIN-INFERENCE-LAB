@@ -142,12 +142,7 @@ jobs:
           src = src[:brace] + body + src[end:]
           Path("artifacts/quants-diagnostic.c").write_text(src)
           PY
-          cc -O3 -march=native -ffunction-sections -fdata-sections \\
-            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \\
-            -I "$RUNNER_TEMP/llama-upstream/ggml/src" \\
-            -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu" \\
-            -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu/arch/x86" \\
-            -c artifacts/quants-diagnostic.c -o artifacts/ggml-quants-reference.o
+          cc -O3 -march=native -ffunction-sections -fdata-sections -I "$RUNNER_TEMP/llama-upstream/ggml/include" -I "$RUNNER_TEMP/llama-upstream/ggml/src" -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu" -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu/arch/x86" -c artifacts/quants-diagnostic.c -o artifacts/ggml-quants-reference.o
 
       - name: Compile paired native GGML and Ronin kernel harness
         run: |
