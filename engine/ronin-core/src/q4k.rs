@@ -254,7 +254,7 @@ unsafe fn q4k_row_dot_avx2(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
         };
         let mut scales = [0i16; 8];
         let mut min_sum = 0i32;
-        for group in 0..8 {
+        for (group, scale_slot) in scales.iter_mut().enumerate() {
             let (scale, min) = if group < 4 {
                 (unsafe { *w.add(4 + group) } & 0x3f,
                  unsafe { *w.add(8 + group) } & 0x3f)
@@ -263,7 +263,7 @@ unsafe fn q4k_row_dot_avx2(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
                 (unsafe { *w.add(12 + hi) } & 0x0f | ((unsafe { *w.add(4 + hi) } >> 6) << 4),
                  unsafe { *w.add(12 + hi) } >> 4 | ((unsafe { *w.add(8 + hi) } >> 6) << 4))
             };
-            scales[group] = i16::from(scale);
+            *scale_slot = i16::from(scale);
             let sum_offset = 260 + group * 4;
             let s0 = unsafe { i16::from_le_bytes([*a.add(sum_offset), *a.add(sum_offset+1)]) };
             let s1 = unsafe { i16::from_le_bytes([*a.add(sum_offset+2), *a.add(sum_offset+3)]) };
