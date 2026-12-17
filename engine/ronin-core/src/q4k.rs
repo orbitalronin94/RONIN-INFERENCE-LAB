@@ -392,3 +392,56 @@ pub unsafe extern "C" fn ronin_q4k_dot_q8k_ffi(q4: *const u8, q8: *const u8) -> 
     let y = BlockQ8K { d, qs: q8_values, bsums };
     dot_q4k_q8k_scalar(&x, &y)
 }
+
+
+/// Row-level C ABI used to compare one Ronin projection against GGML in-place.
+///
+/// # Safety
+/// `q4` must reference `block_count * 144` readable bytes and `q8` must
+/// reference `block_count * 292` readable bytes. Both must be correctly sized
+/// canonical block sequences.
+#[no_mangle]
+pub unsafe extern "C" fn ronin_q4k_row_dot_q8k_ffi(
+    q4: *const u8,
+    q8: *const u8,
+    block_count: usize,
+) -> f32 {
+    if q4.is_null() || q8.is_null() || block_count == 0 {
+        return f32::NAN;
+    }
+    let Some(q4_len) = block_count.checked_mul(144) else { return f32::NAN; };
+    let Some(q8_len) = block_count.checked_mul(292) else { return f32::NAN; };
+    let q4_bytes = unsafe { std::slice::from_raw_parts(q4, q4_len) };
+    let q8_bytes = unsafe { std::slice::from_raw_parts(q8, q8_len) };
+    let mut result = 0.0f32;
+    for block in 0..block_count {
+        let w = &q4_bytes[block * 144..(block + 1) * 144];
+        let a = &q8_bytes[block * 292..(block + 1) * 292];
+        let mut scales = [0u8; 12];
+        scales.copy_from_slice(&w[4..16]);
+        let mut qs = [0u8; 128];
+        qs.copy_from_slice(&w[16..144]);
+        let x = BlockQ4K {
+            d: u16::from_le_bytes([w[0], w[1]]),
+            dmin: u16::from_le_bytes([w[2], w[3]]),
+            scales,
+            qs,
+        };
+        let mut activation_qs = [0i8; 256];
+        for (out, &byte) in activation_qs.iter_mut().zip(&a[4..260]) {
+            *out = byte as i8;
+        }
+        let mut bsums = [0i16; 16];
+        for (i, out) in bsums.iter_mut().enumerate() {
+            let start = 260 + i * 2;
+            *out = i16::from_le_bytes([a[start], a[start + 1]]);
+        }
+        let y = BlockQ8K {
+            d: f32::from_le_bytes(a[0..4].try_into().unwrap()),
+            qs: activation_qs,
+            bsums,
+        };
+        result += dot_q4k_q8k_scalar(&x, &y);
+    }
+    result
+}
