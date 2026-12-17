@@ -242,7 +242,7 @@ impl Qwen35Tokenizer {
         let mut special_tokens: Vec<(String, u32)> = metadata.tokens.iter().enumerate()
             .filter(|(_, token)| token.starts_with("<|") && token.ends_with("|>"))
             .map(|(id, token)| (token.clone(), id as u32)).collect();
-        special_tokens.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+        special_tokens.sort_by_key(|token| std::cmp::Reverse(token.0.len()));
         Ok(Self { metadata, token_to_id, merge_ranks, pretokenizer, special_tokens })
     }
 
