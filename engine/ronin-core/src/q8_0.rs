@@ -132,6 +132,16 @@ pub fn dot_q8_0_dispatch(x: &BlockQ8_0, y: &BlockQ8_0) -> f32 {
 }
 
 #[cfg(target_arch = "x86_64")]
+fn has_avx512_vnni() -> bool {
+    if !std::is_x86_feature_detected!("avx512f")
+        || !std::is_x86_feature_detected!("avx512vl") {
+        return false;
+    }
+    // CPUID.(EAX=7, ECX=0):ECX[11] advertises AVX-512 VNNI.
+    std::arch::x86_64::__cpuid_count(7, 0).ecx & (1 << 11) != 0
+}
+
+#[cfg(target_arch = "x86_64")]
 fn has_avx_vnni() -> bool {
     if !std::is_x86_feature_detected!("avx2") {
         return false;
@@ -214,7 +224,7 @@ fn dot_q8_0_row_bytes(weights: &[u8], activations: &[[u8; Q8_0_BLOCK_BYTES]]) ->
         // SAFETY: slices have exact block-aligned lengths and contain all blocks.
         let x = weights.as_ptr();
         let y = activations.as_ptr().cast();
-        if has_avx_vnni() {
+        if has_avx_vnni() || has_avx512_vnni() {
             return unsafe { dot_q8_0_row_avxvnni(x, y, activations.len()) };
         }
         return unsafe { dot_q8_0_row_avx2(x, y, activations.len()) };
