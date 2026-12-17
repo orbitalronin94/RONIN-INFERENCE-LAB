@@ -63,7 +63,7 @@ fn q4k_gemv_impl(
     if tensor.len() != expected { return Err("Q4_K GEMV tensor byte length mismatch".into()); }
 
     let mut activations = Vec::with_capacity(blocks_per_row);
-    for chunk in input.chunks_exact(256) {
+    for chunk in input.chunks(256) {
         let values: &[f32; 256] = chunk.try_into().map_err(|_| "invalid activation block")?;
         activations.push(quantize_q8k_block(values));
     }
