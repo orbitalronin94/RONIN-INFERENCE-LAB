@@ -350,24 +350,8 @@ unsafe fn q4k_row_dot_avx512vnni(q4: *const u8, q8: *const u8, blocks: usize) ->
             let q4h = _mm256_and_si256(_mm256_srli_epi16(packed, 4), mask);
             let q8l = unsafe { _mm256_loadu_si256(a.add(4 + chunk*64).cast()) };
             let q8h = unsafe { _mm256_loadu_si256(a.add(36 + chunk*64).cast()) };
-            let mut dotl = _mm256_setzero_si256();
-            let mut doth = _mm256_setzero_si256();
-            unsafe {
-                core::arch::asm!(
-                    "vpdpbusd {acc}, {lhs}, {rhs}",
-                    acc = inout(ymm_reg) dotl,
-                    lhs = in(ymm_reg) q4l,
-                    rhs = in(ymm_reg) q8l,
-                    options(pure, nomem, nostack)
-                );
-                core::arch::asm!(
-                    "vpdpbusd {acc}, {lhs}, {rhs}",
-                    acc = inout(ymm_reg) doth,
-                    lhs = in(ymm_reg) q4h,
-                    rhs = in(ymm_reg) q8h,
-                    options(pure, nomem, nostack)
-                );
-            }
+            let dotl = _mm256_dpbusd_epi32(_mm256_setzero_si256(), q4l, q8l);
+            let doth = _mm256_dpbusd_epi32(_mm256_setzero_si256(), q4h, q8h);
             let pl = _mm256_mullo_epi32(_mm256_set1_epi32(i32::from(scales[chunk*2])), dotl);
             let ph = _mm256_mullo_epi32(_mm256_set1_epi32(i32::from(scales[chunk*2+1])), doth);
             sumi = _mm256_add_epi32(sumi, _mm256_add_epi32(pl, ph));
