@@ -134,7 +134,7 @@ mod tests {
             x.dmin = (next(&mut state) & 0x7bff) as u16;
             for v in &mut x.scales { *v = next(&mut state) as u8; }
             for v in &mut x.qs { *v = next(&mut state) as u8; }
-            for v in &mut y.qs { *v = (next(&mut state) % 255) as i8 - 127; }
+            for v in &mut y.qs { *v = ((next(&mut state) % 255) as i16 - 127) as i8; }
             for group in 0..16 {
                 let sum: i32 = y.qs[group * 16..group * 16 + 16]
                     .iter().map(|&v| i32::from(v)).sum();
