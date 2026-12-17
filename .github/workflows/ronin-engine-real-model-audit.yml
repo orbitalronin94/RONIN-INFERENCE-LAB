@@ -243,7 +243,7 @@ jobs:
           artifacts/gated_delta_net_sequence_ggml_diff | tee artifacts/gated-delta-net-sequence-ggml-differential.txt
           grep -Fxq 'parity=PASS' artifacts/gated-delta-net-sequence-ggml-differential.txt
 
-      - name: Differential-test causal SSM convolution window against compiled GGML
+      - name: Differential-test streaming multi-token causal SSM convolution against compiled GGML
         run: |
           set -euo pipefail
           cc -O3 -march=native -Wl,--gc-sections \
