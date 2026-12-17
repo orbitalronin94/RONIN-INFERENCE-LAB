@@ -369,13 +369,6 @@ unsafe fn q4k_row_dot_avx512vnni(q4: *const u8, q8: *const u8, blocks: usize) ->
     _mm_cvtss_f32(total) + _mm_cvtss_f32(min_total)
 }
 
-#[cfg(target_arch = "x86_64")]
-fn q4k_has_avx512_vnni() -> bool {
-    if !std::is_x86_feature_detected!("avx512f") || !std::is_x86_feature_detected!("avx512vl") {
-        return false;
-    }
-    std::arch::x86_64::__cpuid_count(7, 0).ecx & (1 << 11) != 0
-}
 #[no_mangle]
 pub extern "C" fn ronin_q4k_simd_kind_ffi() -> u8 {
     q4k_simd_kind()
