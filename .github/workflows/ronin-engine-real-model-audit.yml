@@ -125,18 +125,18 @@ jobs:
           if end is None:
               raise SystemExit("could not locate generic dot function end")
           body = src[brace:end]
-          needle = "    *s = sumf;"
+          needle = "        sumf -= dmin * sumi;"
           if body.count(needle) != 1:
-              raise SystemExit(f"expected one result store inside generic dot, found {body.count(needle)}")
-          diagnostic = """    static int ronin_debug_calls = 0;
-              if (ronin_debug_calls++ < 2) {
-                  fprintf(stderr, "GGML_INTERNAL n=%d nb=%d d_bits=%u dmin_bits=%u d=%.9g dmin=%.9g q8d=%.9g sumi=%d scale0=%u min0=%u auxsum0=%d sumf=%.9g\\n",
-                      n, nb, (unsigned)x[0].d, (unsigned)x[0].dmin,
-                      (double)GGML_CPU_FP16_TO_FP32(x[0].d),
-                      (double)GGML_CPU_FP16_TO_FP32(x[0].dmin),
-                      (double)y[0].d, sumi, (unsigned)scales[0],
-                      (unsigned)mins[0], aux32[0], (double)sumf);
-              }
+              raise SystemExit(f"expected one Q4K block accumulation point, found {body.count(needle)}")
+          diagnostic = """        static int ronin_debug_calls = 0;
+                  if (ronin_debug_calls++ < 2) {
+                      fprintf(stderr, "GGML_INTERNAL n=%d nb=%d d_bits=%u dmin_bits=%u d=%.9g dmin=%.9g q8d=%.9g sumi=%d scale0=%u min0=%u aux32_0=%d partial=%.9g\\n",
+                          n, nb, (unsigned)x[i].d, (unsigned)x[i].dmin,
+                          (double)GGML_CPU_FP16_TO_FP32(x[i].d),
+                          (double)GGML_CPU_FP16_TO_FP32(x[i].dmin),
+                          (double)y[i].d, sumi, (unsigned)scales[0],
+                          (unsigned)mins[0], aux32[0], (double)sumf);
+                  }
           """
           body = body.replace(needle, diagnostic + needle, 1)
           src = src[:brace] + body + src[end:]
