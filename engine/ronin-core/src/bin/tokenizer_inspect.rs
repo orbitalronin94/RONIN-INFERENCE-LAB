@@ -1,5 +1,6 @@
 use ronin_core::gguf::{MappedFile, ReadOptions};
 use ronin_core::tokenizer::{Qwen35Tokenizer, TokenizerMetadata};
+use ronin_core::chat_template::{ChatMessage, ChatRole, ChatTemplateOptions, Qwen35ChatTemplate};
 use std::env;
 use std::process::ExitCode;
 
@@ -9,8 +10,23 @@ fn inspect(path: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let tokenizer = TokenizerMetadata::from_gguf(&gguf)?;
     let executable = Qwen35Tokenizer::from_metadata(tokenizer.clone())?;
-    let smoke_ids = executable.encode("Ronin Qwen35 tokenizer smoke test. 123\\n", false)?;
+    let smoke_text = "Ronin Qwen35 tokenizer smoke test. 123\\n";
+    let smoke_ids = executable.encode(smoke_text, false)?;
     if smoke_ids.is_empty() { return Err("executable tokenizer returned no tokens for non-empty input".into()); }
+    if executable.decode(&smoke_ids, false)? != smoke_text {
+        return Err("tokenizer encode/decode smoke round-trip mismatch".into());
+    }
+
+    let template = Qwen35ChatTemplate::from_metadata(&tokenizer)?;
+    let messages = [
+        ChatMessage::new(ChatRole::System, "You are a helpful assistant."),
+        ChatMessage::new(ChatRole::User, "Reply with exactly: Ronin tokenizer ready."),
+    ];
+    let prompt = template.render(&messages, ChatTemplateOptions::default())?;
+    let prompt_ids = executable.encode_with_options(&prompt, false, true)?;
+    if prompt_ids.is_empty() || executable.decode(&prompt_ids, false)? != prompt {
+        return Err("rendered chat prompt failed tokenizer round-trip".into());
+    }
 
     println!("tokenizer_model={}", tokenizer.model);
     println!("tokenizer_pre={}", tokenizer.pre);
@@ -23,6 +39,8 @@ fn inspect(path: &str) -> Result<(), String> {
     println!("add_eos_token={}", tokenizer.add_eos_token);
     println!("chat_template_bytes={}", tokenizer.chat_template.len());
     println!("executable_tokenizer=PASS");
+    println!("chat_template_render=PASS");
+    println!("rendered_prompt_token_count={}", prompt_ids.len());
     println!("smoke_token_count={}", smoke_ids.len());
     println!("status=PASS");
     Ok(())
