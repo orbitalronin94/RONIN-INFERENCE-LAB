@@ -378,6 +378,6 @@ mod executable_tests {
     fn refuses_wrong_pre_tokenizer_contract() {
         let mut metadata = tiny_tokenizer().metadata;
         metadata.pre = "gpt2".into();
-        assert!(Qwen35Tokenizer::from_metadata(metadata).unwrap_err().contains("unsupported tokenizer contract"));
+        assert!(matches!(Qwen35Tokenizer::from_metadata(metadata), Err(error) if error.contains("unsupported tokenizer contract")));
     }
 }
