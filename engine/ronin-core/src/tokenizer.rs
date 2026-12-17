@@ -201,3 +201,125 @@ mod tests {
         assert!(TokenizerMetadata::from_gguf(&gguf).unwrap_err().contains("only strings"));
     }
 }
+
+
+use std::collections::HashMap;
+
+/// Executable byte-level BPE tokenizer for the Qwen3.5 GPT-2/Qwen35 contract.
+/// Pretokenization is pinned to the selected llama.cpp revision.
+pub struct Qwen35Tokenizer {
+    metadata: TokenizerMetadata,
+    token_to_id: HashMap<String, u32>,
+    merge_ranks: HashMap<(String, String), usize>,
+    pretokenizer: fancy_regex::Regex,
+    special_tokens: Vec<(String, u32)>,
+}
+
+impl Qwen35Tokenizer {
+    pub fn from_metadata(metadata: TokenizerMetadata) -> Result<Self, String> {
+        if metadata.model != "gpt2" || metadata.pre != "qwen35" {
+            return Err(format!("unsupported tokenizer contract: model={} pre={}", metadata.model, metadata.pre));
+        }
+        let token_to_id: HashMap<String, u32> = metadata.tokens.iter()
+            .enumerate().map(|(id, token)| (token.clone(), id as u32)).collect();
+        if token_to_id.len() != metadata.tokens.len() {
+            return Err("tokenizer vocabulary contains duplicate token strings".into());
+        }
+        let mut merge_ranks = HashMap::with_capacity(metadata.merges.len());
+        for (rank, merge) in metadata.merges.iter().enumerate() {
+            let (left, right) = merge.split_once(' ')
+                .ok_or_else(|| format!("invalid BPE merge at rank {rank}: missing separator"))?;
+            if left.is_empty() || right.is_empty() {
+                return Err(format!("invalid BPE merge at rank {rank}: empty side"));
+            }
+            if merge_ranks.insert((left.to_owned(), right.to_owned()), rank).is_some() {
+                return Err(format!("duplicate BPE merge at rank {rank}"));
+            }
+        }
+        let pattern = r"(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+        let pretokenizer = fancy_regex::Regex::new(pattern)
+            .map_err(|error| format!("invalid Qwen35 pre-tokenizer expression: {error}"))?;
+        let mut special_tokens: Vec<(String, u32)> = metadata.tokens.iter().enumerate()
+            .filter(|(_, token)| token.starts_with("<|") && token.ends_with("|>"))
+            .map(|(id, token)| (token.clone(), id as u32)).collect();
+        special_tokens.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+        Ok(Self { metadata, token_to_id, merge_ranks, pretokenizer, special_tokens })
+    }
+
+    pub fn from_gguf(gguf: &GgufFile) -> Result<Self, String> {
+        Self::from_metadata(TokenizerMetadata::from_gguf(gguf)?)
+    }
+
+    pub fn vocab_size(&self) -> usize { self.metadata.vocab_size() }
+    pub fn eos_token_id(&self) -> u32 { self.metadata.eos_token_id }
+
+    pub fn encode(&self, text: &str, add_special_tokens: bool) -> Result<Vec<u32>, String> {
+        let mut output = Vec::new();
+        let mut cursor = 0;
+        while cursor < text.len() {
+            let next_special = self.find_next_special(text, cursor);
+            let (plain_end, special) = match next_special {
+                Some((start, end, id)) => (start, Some((end, id))),
+                None => (text.len(), None),
+            };
+            if plain_end > cursor { self.encode_plain(&text[cursor..plain_end], &mut output)?; }
+            if let Some((end, id)) = special {
+                output.push(id);
+                cursor = end;
+            } else {
+                cursor = text.len();
+            }
+        }
+        if add_special_tokens && self.metadata.add_bos_token {
+            if let Some(bos) = self.metadata.bos_token_id { output.insert(0, bos); }
+        }
+        if add_special_tokens && self.metadata.add_eos_token { output.push(self.metadata.eos_token_id); }
+        Ok(output)
+    }
+
+    fn find_next_special(&self, text: &str, from: usize) -> Option<(usize, usize, u32)> {
+        let tail = &text[from..];
+        self.special_tokens.iter()
+            .filter_map(|(token, id)| tail.find(token).map(|offset| (from + offset, from + offset + token.len(), *id)))
+            .min_by_key(|(start, end, _)| (*start, usize::MAX - (end - start)))
+    }
+
+    fn encode_plain(&self, text: &str, output: &mut Vec<u32>) -> Result<(), String> {
+        for matched in self.pretokenizer.find_iter(text) {
+            let matched = matched.map_err(|error| format!("Qwen35 pre-tokenization failed: {error}"))?;
+            let piece = &text[matched.start()..matched.end()];
+            if piece.is_empty() { return Err("Qwen35 pre-tokenizer produced an empty span".into()); }
+            self.encode_piece(piece, output)?;
+        }
+        Ok(())
+    }
+
+    fn encode_piece(&self, piece: &str, output: &mut Vec<u32>) -> Result<(), String> {
+        let mut symbols: Vec<String> = piece.as_bytes().iter()
+            .map(|byte| byte_to_unicode(*byte).to_string()).collect();
+        while symbols.len() > 1 {
+            let best = symbols.windows(2).enumerate()
+                .filter_map(|(index, pair)| self.merge_ranks.get(&(pair[0].clone(), pair[1].clone()))
+                    .map(|rank| (index, *rank)))
+                .min_by_key(|(index, rank)| (*rank, *index));
+            let Some((index, _)) = best else { break };
+            symbols[index] = format!("{}{}", symbols[index], symbols[index + 1]);
+            symbols.remove(index + 1);
+        }
+        for symbol in symbols {
+            let id = self.token_to_id.get(&symbol).copied()
+                .ok_or_else(|| format!("BPE result is absent from GGUF vocabulary: {symbol:?}"))?;
+            output.push(id);
+        }
+        Ok(())
+    }
+}
+
+/// GPT-2's reversible bytes-to-Unicode alphabet.
+fn byte_to_unicode(byte: u8) -> char {
+    let direct = |b: u8| (b'!'..=b'~').contains(&b)
+        || (0xA1..=0xAC).contains(&b) || (0xAE..=0xFF).contains(&b);
+    if direct(byte) { return char::from_u32(byte as u32).unwrap(); }
+    let skipped = (0u16..byte as u16).filter(|candidate| !direct(*candidate as u8)).count() as u32;
+    char::from_u32(256 + byte as u32 - skipped).unwrap()
+}
