@@ -1,0 +1,210 @@
+//! Q8_0 weight support for the native Qwen3.5 projection path.
+//!
+//! GGML Q8_0 stores one fp16 scale followed by 32 signed int8 values.
+//! Activations are quantized per 32-value block with the canonical
+//! max-absolute-value / 127 scale and round-to-nearest integer rule.
+
+use crate::q4k::fp16_to_f32;
+
+pub const QK8_0: usize = 32;
+pub const Q8_0_BLOCK_BYTES: usize = 34;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockQ8_0 {
+    pub d: u16,
+    pub qs: [i8; QK8_0],
+}
+
+impl BlockQ8_0 {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() != Q8_0_BLOCK_BYTES {
+            return Err("invalid Q8_0 block byte length".into());
+        }
+        let mut qs = [0i8; QK8_0];
+        for (out, &value) in qs.iter_mut().zip(&bytes[2..]) {
+            *out = value as i8;
+        }
+        Ok(Self {
+            d: u16::from_le_bytes([bytes[0], bytes[1]]),
+            qs,
+        })
+    }
+
+    pub fn write_bytes(&self, out: &mut [u8]) -> Result<(), String> {
+        if out.len() != Q8_0_BLOCK_BYTES {
+            return Err("invalid Q8_0 output byte length".into());
+        }
+        out[..2].copy_from_slice(&self.d.to_le_bytes());
+        for (dst, &value) in out[2..].iter_mut().zip(&self.qs) {
+            *dst = value as u8;
+        }
+        Ok(())
+    }
+}
+
+/// Quantize 32 activations into the canonical GGML Q8_0 representation.
+pub fn quantize_q8_0(input: &[f32; QK8_0]) -> BlockQ8_0 {
+    let amax = input.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    if amax == 0.0 {
+        return BlockQ8_0 { d: 0, qs: [0; QK8_0] };
+    }
+
+    let d = amax / 127.0;
+    let inv_d = 1.0 / d;
+    let mut qs = [0i8; QK8_0];
+    for (out, &value) in qs.iter_mut().zip(input) {
+        let q = (value * inv_d).round() as i32;
+        *out = q.clamp(-127, 127) as i8;
+    }
+    BlockQ8_0 { d: f32_to_fp16(d), qs }
+}
+
+/// Dot product between two Q8_0 blocks, accumulating integer products first.
+#[inline]
+pub fn dot_q8_0(x: &BlockQ8_0, y: &BlockQ8_0) -> f32 {
+    let mut sum = 0i32;
+    for i in 0..QK8_0 {
+        sum += i32::from(x.qs[i]) * i32::from(y.qs[i]);
+    }
+    fp16_to_f32(x.d) * fp16_to_f32(y.d) * sum as f32
+}
+
+/// Row-major Q8_0 matrix-vector projection over GGUF tensor bytes.
+/// GGUF dimensions are [input_features, output_features].
+pub fn q8_0_gemv_f32(
+    tensor: &[u8],
+    dimensions: &[u64],
+    input: &[f32],
+) -> Result<Vec<f32>, String> {
+    if dimensions.len() != 2 {
+        return Err("Q8_0 GEMV requires a 2D tensor".into());
+    }
+    let k = usize::try_from(dimensions[0])
+        .map_err(|_| "input dimension exceeds address space")?;
+    let rows = usize::try_from(dimensions[1])
+        .map_err(|_| "output dimension exceeds address space")?;
+    if k == 0 || !k.is_multiple_of(QK8_0) {
+        return Err("Q8_0 GEMV input dimension must be a positive multiple of 32".into());
+    }
+    if input.len() != k {
+        return Err("Q8_0 GEMV input length does not match tensor".into());
+    }
+    let blocks_per_row = k / QK8_0;
+    let expected = rows.checked_mul(blocks_per_row)
+        .and_then(|v| v.checked_mul(Q8_0_BLOCK_BYTES))
+        .ok_or_else(|| "Q8_0 GEMV tensor byte count overflow".to_string())?;
+    if tensor.len() != expected {
+        return Err("Q8_0 GEMV tensor byte length mismatch".into());
+    }
+
+    let activations: Vec<BlockQ8_0> = input.chunks_exact(QK8_0)
+        .map(|chunk| {
+            let block: &[f32; QK8_0] = chunk.try_into().expect("chunks_exact guarantees 32 values");
+            quantize_q8_0(block)
+        })
+        .collect();
+
+    let mut output = vec![0.0f32; rows];
+    for (row, result) in output.iter_mut().enumerate() {
+        let row_start = row * blocks_per_row * Q8_0_BLOCK_BYTES;
+        for (block_index, activation) in activations.iter().enumerate() {
+            let start = row_start + block_index * Q8_0_BLOCK_BYTES;
+            let weight = BlockQ8_0::from_bytes(&tensor[start..start + Q8_0_BLOCK_BYTES])?;
+            *result += dot_q8_0(&weight, activation);
+        }
+    }
+    Ok(output)
+}
+
+fn f32_to_fp16(value: f32) -> u16 {
+    let bits = value.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exponent = ((bits >> 23) & 0xff) as i32 - 127 + 15;
+    let mantissa = bits & 0x7f_ffff;
+
+    if exponent <= 0 {
+        if exponent < -10 {
+            return sign;
+        }
+        let mantissa = mantissa | 0x80_0000;
+        let shift = 14 - exponent;
+        let rounded = (mantissa + (1 << (shift - 1)) - 1 + ((mantissa >> shift) & 1)) >> shift;
+        return sign | rounded as u16;
+    }
+    if exponent >= 31 {
+        return sign | 0x7c00;
+    }
+    let rounded = mantissa + 0x0fff + ((mantissa >> 13) & 1);
+    if rounded & 0x80_0000 != 0 {
+        let next_exp = exponent + 1;
+        if next_exp >= 31 {
+            return sign | 0x7c00;
+        }
+        return sign | ((next_exp as u16) << 10);
+    }
+    sign | ((exponent as u16) << 10) | ((rounded >> 13) as u16)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn block_layout_is_canonical() {
+        assert_eq!(core::mem::size_of::<BlockQ8_0>(), Q8_0_BLOCK_BYTES);
+    }
+
+    #[test]
+    fn quantizer_round_trips_scale_and_clamps() {
+        let input = core::array::from_fn(|i| (i as f32 - 15.5) * 0.37);
+        let block = quantize_q8_0(&input);
+        assert!(fp16_to_f32(block.d) > 0.0);
+        assert!(block.qs.iter().all(|&q| (-127..=127).contains(&q)));
+        let reconstructed = fp16_to_f32(block.d) * f32::from(block.qs[31]);
+        assert!((reconstructed - input[31]).abs() < 0.02);
+    }
+
+    #[test]
+    fn zero_block_is_exact_zero() {
+        let block = quantize_q8_0(&[0.0; QK8_0]);
+        assert_eq!(block.d, 0);
+        assert_eq!(block.qs, [0; QK8_0]);
+    }
+
+    #[test]
+    fn q8_0_dot_matches_explicit_dequantization() {
+        let a = core::array::from_fn(|i| (i as f32 * 0.17).sin());
+        let b = core::array::from_fn(|i| (i as f32 * 0.11).cos());
+        let qa = quantize_q8_0(&a);
+        let qb = quantize_q8_0(&b);
+        let actual = dot_q8_0(&qa, &qb);
+        let da = fp16_to_f32(qa.d);
+        let db = fp16_to_f32(qb.d);
+        let expected: f32 = (0..QK8_0)
+            .map(|i| (da * f32::from(qa.qs[i])) * (db * f32::from(qb.qs[i])))
+            .sum();
+        assert!((actual - expected).abs() <= 2.0e-5 * expected.abs().max(1.0));
+    }
+
+    #[test]
+    fn gemv_validates_shape_and_runs_multiple_rows() {
+        let mut tensor = Vec::new();
+        for row in 0..2 {
+            for block in 0..2 {
+                let values = core::array::from_fn(|i| {
+                    ((row * 64 + block * 32 + i) as f32 * 0.031).sin()
+                });
+                let q = quantize_q8_0(&values);
+                let mut bytes = [0u8; Q8_0_BLOCK_BYTES];
+                q.write_bytes(&mut bytes).unwrap();
+                tensor.extend_from_slice(&bytes);
+            }
+        }
+        let input: Vec<f32> = (0..64).map(|i| (i as f32 * 0.071).cos()).collect();
+        let out = q8_0_gemv_f32(&tensor, &[64, 2], &input).unwrap();
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().all(|v| v.is_finite()));
+        assert!(q8_0_gemv_f32(&tensor, &[63, 2], &input).is_err());
+    }
+}
