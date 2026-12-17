@@ -300,6 +300,64 @@ unsafe fn q4k_block_dot_avx2(w: *const u8, a: *const u8) -> f32 {
     _mm_cvtss_f32(total) + dmin * min_sum as f32
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn q4k_row_dot_avx2(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
+    use std::arch::x86_64::*;
+    let mask = _mm256_set1_epi8(0x0f);
+    let mut acc = _mm256_setzero_ps();
+    let mut min_acc = 0.0f32;
+    for block in 0..blocks {
+        let w = unsafe { q4.add(block * 144) };
+        let a = unsafe { q8.add(block * 292) };
+        let d_bits = unsafe { u16::from_le_bytes([*w, *w.add(1)]) };
+        let dmin_bits = unsafe { u16::from_le_bytes([*w.add(2), *w.add(3)]) };
+        let activation_scale = unsafe {
+            f32::from_le_bytes([*a, *a.add(1), *a.add(2), *a.add(3)])
+        };
+        let mut scales = [0i16; 8];
+        let mut min_sum = 0i32;
+        for group in 0..8 {
+            let (scale, min) = if group < 4 {
+                (unsafe { *w.add(4 + group) } & 0x3f,
+                 unsafe { *w.add(8 + group) } & 0x3f)
+            } else {
+                let hi = group - 4;
+                (unsafe { *w.add(12 + hi) } & 0x0f | ((unsafe { *w.add(4 + hi) } >> 6) << 4),
+                 unsafe { *w.add(12 + hi) } >> 4 | ((unsafe { *w.add(8 + hi) } >> 6) << 4))
+            };
+            scales[group] = i16::from(scale);
+            let sum_offset = 260 + group * 4;
+            let s0 = unsafe { i16::from_le_bytes([*a.add(sum_offset), *a.add(sum_offset+1)]) };
+            let s1 = unsafe { i16::from_le_bytes([*a.add(sum_offset+2), *a.add(sum_offset+3)]) };
+            min_sum += i32::from(min) * (i32::from(s0) + i32::from(s1));
+        }
+        let mut sumi = _mm256_setzero_si256();
+        for chunk in 0..4 {
+            let packed = unsafe { _mm256_loadu_si256(w.add(16 + chunk*32).cast()) };
+            let q4l = _mm256_and_si256(packed, mask);
+            let q4h = _mm256_and_si256(_mm256_srli_epi16(packed, 4), mask);
+            let q8l = unsafe { _mm256_loadu_si256(a.add(4 + chunk*64).cast()) };
+            let q8h = unsafe { _mm256_loadu_si256(a.add(36 + chunk*64).cast()) };
+            let p16l = _mm256_maddubs_epi16(q4l, q8l);
+            let p16h = _mm256_maddubs_epi16(q4h, q8h);
+            let pl = _mm256_madd_epi16(_mm256_set1_epi16(scales[chunk*2]), p16l);
+            let ph = _mm256_madd_epi16(_mm256_set1_epi16(scales[chunk*2+1]), p16h);
+            sumi = _mm256_add_epi32(sumi, _mm256_add_epi32(pl, ph));
+        }
+        let d = activation_scale * fp16_to_f32(d_bits);
+        let dmin = -activation_scale * fp16_to_f32(dmin_bits);
+        acc = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(sumi), acc);
+        min_acc += dmin * min_sum as f32;
+    }
+    let low = _mm256_castps256_ps128(acc);
+    let high = _mm256_extractf128_ps(acc, 1);
+    let pair = _mm_add_ps(low, high);
+    let quad = _mm_add_ps(pair, _mm_movehl_ps(pair, pair));
+    let total = _mm_add_ss(quad, _mm_shuffle_ps(quad, quad, 0x55));
+    _mm_cvtss_f32(total) + min_acc
+}
+
 /// Row-level C ABI used to compare one Ronin projection against GGML in-place.
 ///
 /// # Safety
@@ -323,20 +381,17 @@ pub unsafe extern "C" fn ronin_q4k_row_dot_q8k_ffi(
     // Dispatch once per 256-value block, not once per 32-value group.
     // The previous experiment performed eight feature checks and eight
     // target-feature function calls for every Q4_K block.
-    let mut result = 0.0f32;
     #[cfg(target_arch = "x86_64")]
-    let use_avx2 = std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma");
+    if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") {
+        // Match GGML's row-level accumulation: retain eight independent i32
+        // lanes across blocks, convert/accumulate in f32, and horizontally
+        // reduce once after the complete row instead of once per block.
+        return unsafe { q4k_row_dot_avx2(q4_bytes.as_ptr(), q8_bytes.as_ptr(), block_count) };
+    }
+    let mut result = 0.0f32;
     for block in 0..block_count {
         let w = &q4_bytes[block * 144..(block + 1) * 144];
         let a = &q8_bytes[block * 292..(block + 1) * 292];
-        #[cfg(target_arch = "x86_64")]
-        if use_avx2 {
-            // SAFETY: AVX2 is checked once before the block loop; w and a
-            // each point to complete, validated 144/292-byte blocks.
-            result += unsafe { q4k_block_dot_avx2(w.as_ptr(), a.as_ptr()) };
-            continue;
-        }
-
         let d_bits = u16::from_le_bytes([w[0], w[1]]);
         let dmin_bits = u16::from_le_bytes([w[2], w[3]]);
         let activation_scale = f32::from_le_bytes(a[0..4].try_into().unwrap());
