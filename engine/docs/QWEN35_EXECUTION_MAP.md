@@ -77,10 +77,32 @@ Names above describe upstream tensor roles; exact serialized names and shapes mu
 6. Build one-token decode first, then prefill. Keep KV cache and recurrent state persistent between decode steps.
 7. Only after full logits parity, run the fixed 50-prompt same-job A/B tournament against llama.cpp with identical runner, weights, tokenizer, prompts, sampling and thread count.
 
+## Recurrent path: exact tensor/state contract from pinned graph
+
+The pinned `src/models/qwen35.cpp` and `src/models/delta-net-base.cpp` establish the following order for each recurrent layer:
+
+1. Project QKVZ (combined `wqkv_z` when present); split mixed QKV from Z.
+2. Project beta and alpha. Apply sigmoid to beta; compute `gate = ssm_a * softplus(alpha + ssm_dt`.
+3. Read the per-layer convolution history and recurrent state.
+4. Concatenate the previous `kernel_size - 1` samples with the new QKV-mixed tokens, then run `ggml_ssm_conv` and SiLU.
+5. Split convolved Q, K, V; L2-normalize Q and K.
+6. Run `ggml_gated_delta_net_ext` in token order; each value head maps to query/key head `h % H_k`, and has its own `[S_v,S_v]` state.
+7. Apply gated normalization using Z, then the recurrent output projection.
+
+For this Qwen3.5-4B file, the expected recurrent dimensions are:
+
+- (S_k=S_v=128), (H_k=16), (H_v=32), so each value head has an independent 128×128 FP32 state.
+- Gate and beta each have one scalar per value head per token in the Qwen35 graph (the lower-level GGML operator also supports a vector gate).
+- The convolution input width is (d_{inner} + 2 H_k S_k = 4096 + 4096 = 8192), with a four-tap kernel and three history values per channel.
+- Convolution history is per recurrent layer and sequence; it must be updated from the concatenated history+new-token stream, not from post-SiLU outputs.
+- Recurrent state is per recurrent layer, sequence and value head. The state matrix is transposed in the GGML kernel's contiguous layout.
+
+Ronin now has scalar SSM-window and persistent multi-token convolution primitives, plus scalar and grouped multi-token Gated DeltaNet primitives. The grouped GDN implementation is currently being wired into a multi-token GGML differential harness; until that harness passes, it is not considered validated as a complete grouped operator. These primitives do not yet implement the projection, beta/alpha transforms, Q/K L2 norm, Z-gated normalization, state-cache/replay policy, or full recurrent layer.
+
 ## Current blockers
 
 - The GGUF parser already retains all metadata and tensor descriptors in memory, but the current inspector prints only counts. The inspector is being extended to expose the exact metadata and tensor names/shapes needed for step 1–2.
-- Ronin does not yet have a tokenizer/chat-template loader, a model graph executor, either attention implementation, recurrent state storage/update, an LM-head/decode loop, or a full-model A/B harness.
+- Ronin has not yet assembled the complete model graph: tokenizer/chat-template execution, quantized projections, Qwen35 recurrent-layer orchestration and cache/replay, full-attention path, FFN, output head, decode loop and fixed-holdout full-model A/B harness remain incomplete.
 - The AVX2 Q4_K result is still a kernel diagnostic and is slower than pinned optimized GGML dispatch. It is not evidence of full-model acceleration.
 
 ## Upstream source landmarks
