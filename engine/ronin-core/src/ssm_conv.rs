@@ -45,7 +45,7 @@ mod tests {
         let x = [1.0,2.0,3.0,4.0, -1.0,0.5,2.0,-2.0];
         let w = [0.5,0.25,-0.5,1.0, 1.0,2.0,0.5,-0.25];
         let y = ssm_conv_window(&x,&w,2,4).unwrap();
-        assert_eq!(y, vec![2.0, -1.5]);
+        assert_eq!(y, vec![3.5, 1.5]);
     }
     #[test]
     fn rejects_invalid_shape() {
