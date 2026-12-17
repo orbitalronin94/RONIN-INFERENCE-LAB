@@ -299,7 +299,6 @@ unsafe fn q4k_row_dot_avx2(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
             sumi = _mm256_add_epi32(sumi, _mm256_add_epi32(pl, ph));
         }
         let d = activation_scale * fp16_to_f32(d_bits);
-        let d = activation_scale * fp16_to_f32(d_bits);
         acc = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(sumi), acc);
     }
     let low = _mm256_castps256_ps128(acc);
