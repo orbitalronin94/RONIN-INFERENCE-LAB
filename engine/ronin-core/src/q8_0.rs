@@ -131,6 +131,59 @@ pub fn dot_q8_0_dispatch(x: &BlockQ8_0, y: &BlockQ8_0) -> f32 {
     dot_q8_0(x, y)
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn dot_q8_0_row_avx2(x: *const u8, y: *const u8, blocks: usize) -> f32 {
+    use std::arch::x86_64::*;
+    let ones = _mm256_set1_epi16(1);
+    let mut acc = _mm256_setzero_ps();
+    for block in 0..blocks {
+        let xb = unsafe { x.add(block * Q8_0_BLOCK_BYTES) };
+        let yb = unsafe { y.add(block * Q8_0_BLOCK_BYTES) };
+        let xd = u16::from_le_bytes(unsafe { [*xb, *xb.add(1)] });
+        let yd = u16::from_le_bytes(unsafe { [*yb, *yb.add(1)] });
+        let qx = unsafe { _mm256_loadu_si256(xb.add(2).cast()) };
+        let qy = unsafe { _mm256_loadu_si256(yb.add(2).cast()) };
+        let ax = _mm256_sign_epi8(qx, qx);
+        let sy = _mm256_sign_epi8(qy, qx);
+        let products = _mm256_maddubs_epi16(ax, sy);
+        let sums = _mm256_madd_epi16(ones, products);
+        let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
+        acc = _mm256_fmadd_ps(_mm256_set1_ps(scale), _mm256_cvtepi32_ps(sums), acc);
+    }
+    let low = _mm256_castps256_ps128(acc);
+    let high = _mm256_extractf128_ps(acc, 1);
+    let pair = _mm_add_ps(low, high);
+    let quad = _mm_add_ps(pair, _mm_movehl_ps(pair, pair));
+    let total = _mm_add_ss(quad, _mm_movehdup_ps(quad));
+    _mm_cvtss_f32(total)
+}
+
+/// # Safety
+/// Both pointers must reference at least block_count * 34 readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ronin_q8_0_row_dot_ffi(
+    weights: *const u8, activations: *const u8, block_count: usize,
+) -> f32 {
+    if weights.is_null() || activations.is_null() || block_count == 0
+        || block_count.checked_mul(Q8_0_BLOCK_BYTES).is_none() {
+        return f32::NAN;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") {
+        // SAFETY: the C ABI contract and checked byte-count bound cover every block.
+        return unsafe { dot_q8_0_row_avx2(weights, activations, block_count) };
+    }
+    let mut result = 0.0f32;
+    for block in 0..block_count {
+        let offset = block * Q8_0_BLOCK_BYTES;
+        let x = unsafe { std::slice::from_raw_parts(weights.add(offset), Q8_0_BLOCK_BYTES) };
+        let y = unsafe { std::slice::from_raw_parts(activations.add(offset), Q8_0_BLOCK_BYTES) };
+        result += dot_q8_0_bytes(x, y);
+    }
+    result
+}
+
 /// Row-major Q8_0 matrix-vector projection over GGUF tensor bytes.
 /// GGUF dimensions are [input_features, output_features].
 pub fn q8_0_gemv_f32(
