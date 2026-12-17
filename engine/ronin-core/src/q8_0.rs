@@ -203,7 +203,7 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
                 acc = inout(ymm_reg) sums,
                 lhs = in(ymm_reg) ax,
                 rhs = in(ymm_reg) sy,
-                options(nomem, nostack)
+                options(pure, nomem, nostack)
             );
         }
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
@@ -225,7 +225,7 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
                 acc = inout(ymm_reg) sums,
                 lhs = in(ymm_reg) ax,
                 rhs = in(ymm_reg) sy,
-                options(nomem, nostack)
+                options(pure, nomem, nostack)
             );
         }
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
@@ -247,7 +247,7 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
                 acc = inout(ymm_reg) sums,
                 lhs = in(ymm_reg) ax,
                 rhs = in(ymm_reg) sy,
-                options(nomem, nostack)
+                options(pure, nomem, nostack)
             );
         }
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
@@ -269,7 +269,7 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
                 acc = inout(ymm_reg) sums,
                 lhs = in(ymm_reg) ax,
                 rhs = in(ymm_reg) sy,
-                options(nomem, nostack)
+                options(pure, nomem, nostack)
             );
         }
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
@@ -294,7 +294,7 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
                 acc = inout(ymm_reg) sums,
                 lhs = in(ymm_reg) ax,
                 rhs = in(ymm_reg) sy,
-                options(nomem, nostack)
+                options(pure, nomem, nostack)
             );
         }
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
@@ -337,7 +337,7 @@ unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32
                 acc = inout(ymm_reg) sums,
                 lhs = in(ymm_reg) ax,
                 rhs = in(ymm_reg) sy,
-                options(nomem, nostack)
+                options(pure, nomem, nostack)
             );
         }
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
@@ -359,7 +359,7 @@ unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32
                 acc = inout(ymm_reg) sums,
                 lhs = in(ymm_reg) ax,
                 rhs = in(ymm_reg) sy,
-                options(nomem, nostack)
+                options(pure, nomem, nostack)
             );
         }
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
@@ -381,7 +381,7 @@ unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32
                 acc = inout(ymm_reg) sums,
                 lhs = in(ymm_reg) ax,
                 rhs = in(ymm_reg) sy,
-                options(nomem, nostack)
+                options(pure, nomem, nostack)
             );
         }
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
@@ -403,7 +403,7 @@ unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32
                 acc = inout(ymm_reg) sums,
                 lhs = in(ymm_reg) ax,
                 rhs = in(ymm_reg) sy,
-                options(nomem, nostack)
+                options(pure, nomem, nostack)
             );
         }
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
@@ -428,7 +428,7 @@ unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32
                 acc = inout(ymm_reg) sums,
                 lhs = in(ymm_reg) ax,
                 rhs = in(ymm_reg) sy,
-                options(nomem, nostack)
+                options(pure, nomem, nostack)
             );
         }
         let scale = fp16_to_f32(xd) * fp16_to_f32(yd);
