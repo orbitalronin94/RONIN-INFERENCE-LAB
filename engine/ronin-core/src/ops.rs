@@ -24,6 +24,61 @@ pub fn rms_norm(input: &[f32], weight: &[f32], epsilon: f32) -> Result<Vec<f32>,
 #[inline]
 pub fn silu(value: f32) -> f32 { value / (1.0 + (-value).exp()) }
 
+/// Stable sigmoid used by the Qwen3.5 attention and DeltaNet gates.
+#[inline]
+pub fn sigmoid(value: f32) -> f32 {
+    if value >= 0.0 {
+        1.0 / (1.0 + (-value).exp())
+    } else {
+        let exp = value.exp();
+        exp / (1.0 + exp)
+    }
+}
+
+/// Numerically stable softplus, log(1 + exp(x)).
+#[inline]
+pub fn softplus(value: f32) -> f32 {
+    if value > 20.0 {
+        value
+    } else if value < -20.0 {
+        value.exp()
+    } else {
+        value.exp().ln_1p()
+    }
+}
+
+/// Qwen3.5 Gated-DeltaNet L2 normalization.
+///
+/// This mirrors upstream `build_gdn_l2_norm`: RMSNorm with epsilon/n,
+/// followed by multiplication by 1/sqrt(n).
+pub fn gdn_l2_norm(input: &[f32], epsilon: f32) -> Result<Vec<f32>, String> {
+    if input.is_empty() { return Err("GDN L2 norm input must not be empty".into()); }
+    if !epsilon.is_finite() || epsilon <= 0.0 {
+        return Err("GDN L2 norm epsilon must be finite and positive".into());
+    }
+    let mut sum_squares = 0.0f64;
+    for &value in input { sum_squares += f64::from(value * value); }
+    let n = input.len() as f32;
+    let mean_square = (sum_squares / f64::from(n)) as f32;
+    let rms_scale = 1.0f32 / (mean_square + epsilon / n).sqrt();
+    let l2_scale = 1.0f32 / n.sqrt();
+    Ok(input.iter().map(|&value| (value * rms_scale) * l2_scale).collect())
+}
+
+/// RMSNorm followed by SiLU gating, as used on Qwen3.5 DeltaNet output.
+pub fn gated_rms_norm(
+    input: &[f32],
+    weight: &[f32],
+    gate: &[f32],
+    epsilon: f32,
+) -> Result<Vec<f32>, String> {
+    if input.len() != gate.len() {
+        return Err("gated RMSNorm input and gate lengths must match".into());
+    }
+    let normalized = rms_norm(input, weight, epsilon)?;
+    Ok(normalized.iter().zip(gate).map(|(&value, &gate)| value * silu(gate)).collect())
+}
+
 /// SwiGLU activation: SiLU(gate) multiplied elementwise by up.
 pub fn swiglu(gate: &[f32], up: &[f32]) -> Result<Vec<f32>, String> {
     if gate.len() != up.len() { return Err("SwiGLU gate and up lengths must match".into()); }
@@ -111,6 +166,39 @@ mod tests {
         assert!(rms_norm(&[],&[],1.0e-6).is_err()); assert!(rms_norm(&[1.0],&[],1.0e-6).is_err());
         assert!(rms_norm(&[1.0],&[1.0],0.0).is_err()); assert!(rms_norm(&[1.0],&[1.0],f32::NAN).is_err());
     }
+    #[test]
+    fn sigmoid_and_softplus_cover_extreme_values() {
+        assert_eq!(sigmoid(0.0), 0.5);
+        assert!(sigmoid(100.0) > 0.999);
+        assert!(sigmoid(-100.0) < 1.0e-20);
+        assert_eq!(softplus(30.0), 30.0);
+        assert!(softplus(-100.0) >= 0.0);
+        assert!((softplus(0.0) - std::f32::consts::LN_2).abs() < 1.0e-7);
+    }
+
+    #[test]
+    fn gdn_l2_norm_matches_vector_norm_definition() {
+        let input = [3.0, 4.0];
+        let actual = gdn_l2_norm(&input, 1.0e-6).unwrap();
+        let denominator = (25.0f32 + 1.0e-6).sqrt();
+        assert!((actual[0] - 3.0 / denominator).abs() < 1.0e-7);
+        assert!((actual[1] - 4.0 / denominator).abs() < 1.0e-7);
+        assert!(gdn_l2_norm(&[], 1.0e-6).is_err());
+    }
+
+    #[test]
+    fn gated_rms_norm_matches_norm_times_silu_gate() {
+        let input = [1.0, -2.0, 3.0];
+        let weight = [0.5, 1.0, 1.5];
+        let gate = [-1.0, 0.0, 2.0];
+        let actual = gated_rms_norm(&input, &weight, &gate, 1.0e-6).unwrap();
+        let normalized = rms_norm(&input, &weight, 1.0e-6).unwrap();
+        for index in 0..input.len() {
+            assert!((actual[index] - normalized[index] * silu(gate[index])).abs() < 1.0e-7);
+        }
+        assert!(gated_rms_norm(&input, &weight, &gate[..2], 1.0e-6).is_err());
+    }
+
     #[test]
     fn swiglu_matches_silu_times_up() {
         let gate=[-2.0,0.0,1.0,4.0]; let up=[3.0,-1.0,2.0,0.5]; let actual=swiglu(&gate,&up).unwrap();
