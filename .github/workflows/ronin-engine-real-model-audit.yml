@@ -97,10 +97,12 @@ jobs:
             -I "$RUNNER_TEMP/llama-upstream/ggml/src" \
             -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu" \
             engine/bench/q4k_ggml_pair_bench.c \
+            -Wl,--start-group \
             "$RUNNER_TEMP/llama-upstream/build/ggml/src/libggml-cpu.a" \
             "$RUNNER_TEMP/llama-upstream/build/ggml/src/libggml-base.a" \
             engine/ronin-core/target/release/libronin_core.a \
-            -lm -ldl -lpthread -lrt -lutil -lstdc++ \
+            -Wl,--end-group \
+            -lm -ldl -pthread -lrt -lutil -lstdc++ \
             -o artifacts/q4k_ggml_pair_bench
 
       - name: Run alternating same-runner GGML versus Ronin Q4K kernel pairs
@@ -115,6 +117,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
  artifacts/q4k-ggml-paired-bench.txt
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake git
 
       - name: Build pinned GGML CPU library
         run: |
