@@ -73,8 +73,13 @@ pub fn forward_full_attention_layer_token(
     for head in 0..heads {
         let start = head * head_dim;
         let end = start + head_dim;
-        query[start..end].copy_from_slice(&rms_norm(&qg[start..end], &q_norm_weight, epsilon)?);
-        gate[start..end].copy_from_slice(&qg[q_width + start..q_width + end]);
+        // GGML's QG tensor is [2 * head_dim, heads]: Q and gate are
+        // interleaved per head, not stored as two contiguous global halves.
+        let qg_start = head * head_dim * 2;
+        let qg_mid = qg_start + head_dim;
+        let qg_end = qg_mid + head_dim;
+        query[start..end].copy_from_slice(&rms_norm(&qg[qg_start..qg_mid], &q_norm_weight, epsilon)?);
+        gate[start..end].copy_from_slice(&qg[qg_mid..qg_end]);
     }
     let mut key = vec![0.0f32; kv_width];
     for head in 0..kv_heads {
