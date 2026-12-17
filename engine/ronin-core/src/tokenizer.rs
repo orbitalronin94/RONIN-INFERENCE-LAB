@@ -321,5 +321,63 @@ fn byte_to_unicode(byte: u8) -> char {
         || (0xA1..=0xAC).contains(&b) || (0xAE..=0xFF).contains(&b);
     if direct(byte) { return char::from_u32(byte as u32).unwrap(); }
     let skipped = (0u16..byte as u16).filter(|candidate| !direct(*candidate as u8)).count() as u32;
-    char::from_u32(256 + byte as u32 - skipped).unwrap()
+    char::from_u32(256 + skipped).unwrap()
+}
+
+
+#[cfg(test)]
+mod executable_tests {
+    use super::*;
+
+    fn tiny_tokenizer() -> Qwen35Tokenizer {
+        let mut tokens: Vec<String> = (0u16..=255).map(|byte| byte_to_unicode(byte as u8).to_string()).collect();
+        tokens.push("ab".into());
+        tokens.push("<|im_end|>".into());
+        let metadata = TokenizerMetadata {
+            model: "gpt2".into(),
+            pre: "qwen35".into(),
+            tokens,
+            merges: vec!["a b".into()],
+            bos_token_id: None,
+            eos_token_id: 257,
+            padding_token_id: None,
+            add_bos_token: false,
+            add_eos_token: false,
+            chat_template: "unused-test-template".into(),
+        };
+        Qwen35Tokenizer::from_metadata(metadata).unwrap()
+    }
+
+    #[test]
+    fn gpt2_byte_alphabet_is_a_bijection() {
+        let mapped: std::collections::HashSet<char> = (0u16..=255)
+            .map(|byte| byte_to_unicode(byte as u8)).collect();
+        assert_eq!(mapped.len(), 256);
+        assert_eq!(byte_to_unicode(0), 'Ā');
+        assert_eq!(byte_to_unicode(10), 'Ċ');
+        assert_eq!(byte_to_unicode(32), 'Ġ');
+        assert_eq!(byte_to_unicode(33), '!');
+        assert_eq!(byte_to_unicode(255), 'ÿ');
+    }
+
+    #[test]
+    fn applies_ranked_bpe_merge_and_encodes_utf8_bytes() {
+        let tokenizer = tiny_tokenizer();
+        assert_eq!(tokenizer.encode("ab", false).unwrap(), vec![256]);
+        assert_eq!(tokenizer.encode("a", false).unwrap(), vec![b'a' as u32]);
+        assert_eq!(tokenizer.encode("é", false).unwrap(), vec![195, 169]);
+    }
+
+    #[test]
+    fn recognizes_added_special_tokens_without_splitting_them() {
+        let tokenizer = tiny_tokenizer();
+        assert_eq!(tokenizer.encode("<|im_end|>", false).unwrap(), vec![257]);
+    }
+
+    #[test]
+    fn refuses_wrong_pre_tokenizer_contract() {
+        let mut metadata = tiny_tokenizer().metadata;
+        metadata.pre = "gpt2".into();
+        assert!(Qwen35Tokenizer::from_metadata(metadata).unwrap_err().contains("unsupported tokenizer contract"));
+    }
 }
