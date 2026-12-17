@@ -107,12 +107,11 @@ pub fn q8_0_gemv_f32(
         return Err("Q8_0 GEMV tensor byte length mismatch".into());
     }
 
-    let activations: Vec<BlockQ8_0> = input.chunks_exact(QK8_0)
-        .map(|chunk| {
-            let block: &[f32; QK8_0] = chunk.try_into().expect("chunks_exact guarantees 32 values");
-            quantize_q8_0(block)
-        })
-        .collect();
+    let (input_blocks, remainder) = input.as_chunks::<QK8_0>();
+    if !remainder.is_empty() {
+        return Err("Q8_0 GEMV activation tail is not block-aligned".into());
+    }
+    let activations: Vec<BlockQ8_0> = input_blocks.iter().map(quantize_q8_0).collect();
 
     let mut output = vec![0.0f32; rows];
     for (row, result) in output.iter_mut().enumerate() {
