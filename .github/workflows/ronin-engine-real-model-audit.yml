@@ -4,10 +4,6 @@ on:
   push:
     branches:
       - feat/ronin-native-engine-v1
-    paths:
-      - '.github/workflows/ronin-engine-real-model-audit.yml'
-      - 'engine/ronin-core/src/gguf.rs'
-      - 'engine/ronin-core/src/bin/gguf_inspect.rs'
   workflow_dispatch:
 
 permissions:
