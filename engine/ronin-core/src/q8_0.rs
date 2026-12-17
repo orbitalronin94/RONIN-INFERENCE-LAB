@@ -159,6 +159,26 @@ unsafe fn dot_q8_0_row_avx2(x: *const u8, y: *const u8, blocks: usize) -> f32 {
     _mm_cvtss_f32(total)
 }
 
+fn dot_q8_0_row_bytes(weights: &[u8], activations: &[[u8; Q8_0_BLOCK_BYTES]]) -> f32 {
+    let Some(expected) = activations.len().checked_mul(Q8_0_BLOCK_BYTES) else { return f32::NAN; };
+    if weights.len() != expected || activations.is_empty() {
+        return f32::NAN;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") {
+        // SAFETY: slices have exact block-aligned lengths and contain all blocks.
+        return unsafe {
+            dot_q8_0_row_avx2(weights.as_ptr(), activations.as_ptr().cast(), activations.len())
+        };
+    }
+    let mut result = 0.0f32;
+    for (block, activation) in activations.iter().enumerate() {
+        let start = block * Q8_0_BLOCK_BYTES;
+        result += dot_q8_0_bytes(&weights[start..start + Q8_0_BLOCK_BYTES], activation);
+    }
+    result
+}
+
 /// # Safety
 /// Both pointers must reference at least block_count * 34 readable bytes.
 #[no_mangle]
@@ -224,14 +244,11 @@ pub fn q8_0_gemv_f32(
         activations.push(bytes);
     }
 
+    let row_bytes = blocks_per_row * Q8_0_BLOCK_BYTES;
     let mut output = vec![0.0f32; rows];
     for (row, result) in output.iter_mut().enumerate() {
-        let row_start = row * blocks_per_row * Q8_0_BLOCK_BYTES;
-        for (block_index, activation) in activations.iter().enumerate() {
-            let start = row_start + block_index * Q8_0_BLOCK_BYTES;
-            let weight = &tensor[start..start + Q8_0_BLOCK_BYTES];
-            *result += dot_q8_0_bytes(weight, activation);
-        }
+        let row_start = row * row_bytes;
+        *result = dot_q8_0_row_bytes(&tensor[row_start..row_start + row_bytes], &activations);
     }
     Ok(output)
 }
