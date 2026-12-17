@@ -150,9 +150,9 @@ impl Qwen35SequenceState {
         let position = self.position;
         let state = self.attention_layer_mut(layer_index)?;
         if state.cache_len >= max_seq_len {
-            return Err(format!("Qwen3.5 KV cache is full at {} tokens", self.max_seq_len));
+            return Err(format!("Qwen3.5 KV cache is full at {} tokens", max_seq_len));
         }
-        if state.cache_len != self.position {
+        if state.cache_len != position {
             return Err(format!(
                 "Qwen3.5 KV cache for layer {layer_index} is at {}, expected current position {}",
                 state.cache_len, position
