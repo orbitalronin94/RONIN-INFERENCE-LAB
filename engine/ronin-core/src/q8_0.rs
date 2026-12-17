@@ -137,7 +137,7 @@ fn has_avx_vnni() -> bool {
         return false;
     }
     // CPUID.(EAX=7, ECX=1):EAX[4] advertises AVX-VNNI.
-    unsafe { std::arch::x86_64::__cpuid_count(7, 1).eax & (1 << 4) != 0 }
+    std::arch::x86_64::__cpuid_count(7, 1).eax & (1 << 4) != 0
 }
 
 #[cfg(target_arch = "x86_64")]
