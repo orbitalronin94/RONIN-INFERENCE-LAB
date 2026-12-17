@@ -50,7 +50,7 @@ impl Qwen35Manifest {
             .checked_mul(value_length)
             .ok_or_else(|| "attention output width overflow".to_string())?;
         let recurrent_head_count = config.ssm_inner_size / config.ssm_state_size;
-        if config.ssm_inner_size % config.ssm_state_size != 0 {
+        if !config.ssm_inner_size.is_multiple_of(config.ssm_state_size) {
             return Err("SSM inner size must be divisible by state size".into());
         }
         let recurrent_key_width = config.ssm_group_count
