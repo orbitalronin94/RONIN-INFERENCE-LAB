@@ -255,9 +255,9 @@ unsafe fn q4k_row_dot_avx2(q4: *const u8, q8: *const u8, blocks: usize) -> f32 {
         // Unpack all eight scale/min fields in the same packed-u32 order as
         // GGML, then compute the min correction with one vector reduction.
         let mut packed = [0u32; 4];
-        for i in 0..3 {
+        for (i, slot) in packed.iter_mut().take(3).enumerate() {
             let offset = 4 + i * 4;
-            packed[i] = u32::from_le_bytes(unsafe {
+            *slot = u32::from_le_bytes(unsafe {
                 [*w.add(offset), *w.add(offset+1), *w.add(offset+2), *w.add(offset+3)]
             });
         }
