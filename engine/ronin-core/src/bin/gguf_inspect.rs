@@ -32,7 +32,14 @@ fn inspect(path: &str) -> Result<(), String> {
     println!("data_offset={}", parsed.data_offset);
     println!("alignment={}", parsed.alignment);
     println!("metadata_entries={}", parsed.metadata.len());
+    for (key, value) in &parsed.metadata {
+        println!("metadata.{key}={value:?}");
+    }
     println!("tensor_count={}", parsed.tensors.len());
+    for tensor in &parsed.tensors {
+        println!("tensor.{} dims={:?} ggml_type={} offset={} bytes={}",
+            tensor.name, tensor.dimensions, tensor.ggml_type, tensor.offset, tensor.bytes);
+    }
     println!("total_tensor_bytes={total_tensor_bytes}");
     println!("q4k_tensor_count={q4k_tensors}");
     println!("q4k_payload_bytes={mapped_q4k_bytes}");
