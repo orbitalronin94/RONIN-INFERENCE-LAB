@@ -102,6 +102,7 @@ fn check(path: &str) -> Result<(), String> {
         fs::create_dir_all("artifacts").map_err(|e| e.to_string())?;
         let row_bytes = (k / 256) * 144;
         fs::write("artifacts/q4k-row0.bin", &data[..row_bytes]).map_err(|e| e.to_string())?;
+        fs::write("artifacts/q4k-matrix.bin", data).map_err(|e| e.to_string())?;
         let mut input_bytes = Vec::with_capacity(input.len() * 4);
         for value in &input { input_bytes.extend_from_slice(&value.to_le_bytes()); }
         fs::write("artifacts/q4k-input.f32", input_bytes).map_err(|e| e.to_string())?;
