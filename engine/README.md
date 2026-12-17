@@ -42,8 +42,14 @@ Added binary16-to-f32 conversion, Q4_K scale/min unpacking, GGML-compatible Q8_K
 ### E3 — scalar Q4_K GEMV — first implementation in place
 Added a row-major 2D Q4_K matrix-vector operator over mmap-backed tensor bytes. It quantizes the input into Q8_K blocks once and reuses them across output rows. It passed a complete projection over the real `token_embd.weight` tensor (248,320 output rows) against a separate Rust port of the pinned GGML generic algorithm. Next: link the actual pinned GGML C implementation into the same-runner harness and measure both paths before adding prepared layouts or SIMD.
 
+### E3b — Q8_0 projection primitive — implemented, CI pending
+
+The pinned Qwen3.5 GGUF inventory contains 152 tensors of GGML type 8 (Q8_0), alongside 97 Q4_K tensors and 177 F32 tensors. Added the canonical 34-byte Q8_0 block layout, signed-scale nearest-even activation quantizer, integer-dot block operator and row-major Q8_0 GEMV. Unit tests cover layout, zero blocks, quantization bounds, dequantized-dot agreement, multi-row GEMV and shape rejection. This closes an important format gap for the real model, but the operator still needs differential validation against the pinned compiled GGML Q8_0 path and performance measurement before it is considered model-ready.
+
 ### E4 — AVX2/FMA and multi-row kernels
 Add SIMD only after scalar parity. Test 1/4/16/64 rows and multiple working sets. Select by measured shape/CPU dispatch, retaining fallback.
+
+The exact hybrid layer schedule and operator shapes are recorded in [QWEN35_EXECUTION_MAP.md](../docs/QWEN35_EXECUTION_MAP.md): 24 Gated DeltaNet layers and 8 full-attention layers in a 3:1 repeating pattern. This is a pinned-source/configuration map, not an implemented model graph.
 
 ### E5 — first executable model slice
 Load GGUF, embed/tokenize using verified tokenizer metadata, execute one complete projection/normalization path, then progressively add Qwen3.5 blocks. Compare intermediate tensors/logits with llama.cpp.
