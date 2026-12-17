@@ -151,6 +151,11 @@ fn has_avx_vnni() -> bool {
 }
 
 #[inline]
+#[no_mangle]
+pub extern "C" fn ronin_q8_0_simd_kind_ffi() -> u8 {
+    q8_0_simd_kind()
+}
+
 fn q8_0_simd_kind() -> u8 {
     #[cfg(target_arch = "x86_64")]
     {
