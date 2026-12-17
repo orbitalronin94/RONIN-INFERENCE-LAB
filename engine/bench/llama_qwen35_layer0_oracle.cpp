@@ -1,0 +1,104 @@
+#include "llama.h"
+
+#include <cstdint>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+static bool write_vector(const std::string & path, const float * values, size_t count) {
+    std::ofstream output(path, std::ios::binary);
+    if (!output) return false;
+    output.write(reinterpret_cast<const char *>(values), static_cast<std::streamsize>(count * sizeof(float)));
+    return output.good();
+}
+
+int main(int argc, char ** argv) {
+    if (argc != 4) {
+        std::cerr << "usage: llama_qwen35_layer0_oracle MODEL.gguf LAYER0_INPUT.f32 LAYER1_INPUT.f32\n";
+        return 64;
+    }
+
+    llama_backend_init();
+    auto model_params = llama_model_default_params();
+    model_params.n_gpu_layers = 0;
+    auto * model = llama_model_load_from_file(argv[1], model_params);
+    if (!model) {
+        std::cerr << "failed to load full Qwen3.5 model\n";
+        llama_backend_free();
+        return 1;
+    }
+
+    auto context_params = llama_context_default_params();
+    context_params.n_ctx = 8;
+    context_params.n_batch = 1;
+    context_params.n_ubatch = 1;
+    context_params.n_seq_max = 1;
+    context_params.n_threads = 4;
+    context_params.n_threads_batch = 4;
+    context_params.embeddings = true;
+    context_params.no_perf = true;
+    auto * context = llama_init_from_model(model, context_params);
+    if (!context) {
+        std::cerr << "failed to create Qwen3.5 context\n";
+        llama_model_free(model);
+        llama_backend_free();
+        return 2;
+    }
+
+    const llama_vocab * vocab = llama_model_get_vocab(model);
+    std::vector<llama_token> prompt_tokens(32);
+    const std::string prompt = "Hello";
+    const int32_t token_count = llama_tokenize(
+        vocab, prompt.data(), static_cast<int32_t>(prompt.size()),
+        prompt_tokens.data(), static_cast<int32_t>(prompt_tokens.size()),
+        false, true);
+    if (token_count <= 0) {
+        std::cerr << "failed to tokenize oracle prompt: " << token_count << "\n";
+        llama_free(context);
+        llama_model_free(model);
+        llama_backend_free();
+        return 3;
+    }
+    const llama_token token = prompt_tokens[0];
+
+    llama_set_embeddings_layer_inp(context, 0, true);
+    llama_set_embeddings_layer_inp(context, 1, true);
+    llama_batch batch = llama_batch_get_one(const_cast<llama_token *>(&token), 1);
+    const int32_t decode_status = llama_decode(context, batch);
+    if (decode_status != 0) {
+        std::cerr << "llama_decode failed: " << decode_status << "\n";
+        llama_free(context);
+        llama_model_free(model);
+        llama_backend_free();
+        return 4;
+    }
+    llama_synchronize(context);
+
+    const size_t hidden = llama_model_n_embd(model);
+    const float * layer0_input = llama_get_embeddings_layer_inp(context, 0);
+    const float * layer1_input = llama_get_embeddings_layer_inp(context, 1);
+    if (!layer0_input || !layer1_input || hidden != 2560) {
+        std::cerr << "layer input capture failed or hidden size mismatch: " << hidden << "\n";
+        llama_free(context);
+        llama_model_free(model);
+        llama_backend_free();
+        return 5;
+    }
+    if (!write_vector(argv[2], layer0_input, hidden) || !write_vector(argv[3], layer1_input, hidden)) {
+        std::cerr << "failed to write captured layer vectors\n";
+        llama_free(context);
+        llama_model_free(model);
+        llama_backend_free();
+        return 6;
+    }
+
+    std::cout << "oracle_token_id=" << token << "\n";
+    std::cout << "oracle_hidden_size=" << hidden << "\n";
+    std::cout << "oracle_layer_capture=PASS\n";
+
+    llama_free(context);
+    llama_model_free(model);
+    llama_backend_free();
+    return 0;
+}
