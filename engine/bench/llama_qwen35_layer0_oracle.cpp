@@ -118,6 +118,7 @@ int main(int argc, char ** argv) {
     std::cout << "oracle_hidden_size=" << hidden << "\n";
     std::cout << "oracle_vocab_size=" << vocab_size << "\n";
     std::cout << "oracle_layer_capture=PASS\n";
+    std::cout << "oracle_logits_capture=PASS\n";
 
     llama_free(context);
     llama_model_free(model);
