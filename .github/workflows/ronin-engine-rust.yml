@@ -1,0 +1,42 @@
+name: Ronin native engine — Rust core
+
+on:
+  push:
+    branches:
+      - feat/ronin-native-engine-v1
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-core:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download exact source snapshot
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_REF: ${{ github.sha }}
+        run: |
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" --output "$RUNNER_TEMP/source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - name: Format Rust sources
+        run: |
+          cargo fmt --manifest-path engine/ronin-core/Cargo.toml
+          cargo fmt --manifest-path engine/ronin-core/Cargo.toml -- --check
+      - name: Run Rust core tests
+        run: cargo test --locked --manifest-path engine/ronin-core/Cargo.toml
+      - name: Run Clippy
+        run: cargo clippy --locked --manifest-path engine/ronin-core/Cargo.toml --all-targets -- -D warnings
+      - name: Upload resolved Cargo lockfile
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-core-cargo-lock-${{ github.run_id }}
+          path: engine/ronin-core/Cargo.lock
+          if-no-files-found: error
+          retention-days: 7

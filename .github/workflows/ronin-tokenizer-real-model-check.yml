@@ -1,0 +1,169 @@
+name: Ronin Qwen3.5 tokenizer parity — correctness only
+
+on:
+  push:
+    branches:
+      - feat/ronin-native-engine-v1
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-qwen35-tokenizer-parity
+  cancel-in-progress: false
+
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+
+jobs:
+  tokenizer-parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Download exact source snapshot
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_REF: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" -o "$RUNNER_TEMP/source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake git
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore pinned model cache
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify pinned Qwen3.5-4B
+        run: |
+          set -euo pipefail
+          mkdir -p models artifacts
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+              -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+
+      - name: Save verified model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Fetch pinned llama.cpp tokenizer oracle
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-upstream"
+          git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/llama-upstream" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+
+      - name: Build pinned llama.cpp library
+        run: |
+          set -euo pipefail
+          cmake -S "$RUNNER_TEMP/llama-upstream" -B "$RUNNER_TEMP/llama-upstream/build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build "$RUNNER_TEMP/llama-upstream/build" --target llama -j4
+          test -f "$RUNNER_TEMP/llama-upstream/build/bin/libllama.so"
+
+      - name: Run Ronin tokenizer and embedded chat-template smoke check
+        run: |
+          set -euo pipefail
+          cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin tokenizer_inspect -- "models/$MODEL_FILE" | tee artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'executable_tokenizer=PASS' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'chat_template_render=PASS' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'manifest_tensor_count=426' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'manifest_recurrent_layer_count=24' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'manifest_full_attention_layer_count=8' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'zero_copy_tensor_store=PASS' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'tensor_store_count=426' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'sequence_state=PASS' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'sequence_state_bytes=53215232' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'sequence_state_recurrent_layers=24' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'sequence_state_attention_layers=8' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'recurrent_layer0=PASS' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'recurrent_layer0_output_length=2560' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'token_embedding_lookup=PASS' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'token_embedding_length=2560' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'tied_output_logits=PASS' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'logits_length=248320' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'greedy_sampler=PASS' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'status=PASS' artifacts/ronin-tokenizer-smoke.txt
+
+      - name: Emit Ronin token IDs for fixed multilingual corpus
+        run: |
+          set -euo pipefail
+          cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin tokenizer_corpus -- "models/$MODEL_FILE" > artifacts/ronin-tokenizer-ids.txt
+
+      - name: Compile pinned llama.cpp tokenizer oracle
+        run: |
+          set -euo pipefail
+          c++ -O2 -std=c++17 \
+            -I "$RUNNER_TEMP/llama-upstream/include" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            engine/bench/llama_tokenizer_corpus.cpp \
+            -L "$RUNNER_TEMP/llama-upstream/build/bin" \
+            -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" \
+            -lllama -o artifacts/llama-tokenizer-corpus
+
+      - name: Compare token IDs against pinned llama.cpp
+        run: |
+          set -euo pipefail
+          artifacts/llama-tokenizer-corpus "models/$MODEL_FILE" > artifacts/llama-tokenizer-ids.txt
+          diff -u artifacts/llama-tokenizer-ids.txt artifacts/ronin-tokenizer-ids.txt
+          echo 'tokenizer_parity=PASS' | tee artifacts/tokenizer-parity.txt
+          echo 'corpus_cases=12' | tee -a artifacts/tokenizer-parity.txt
+
+      - name: Compile pinned llama.cpp full-model layer oracle
+        run: |
+          set -euo pipefail
+          c++ -O2 -std=c++17 -Wno-deprecated-declarations \
+            -I "$RUNNER_TEMP/llama-upstream/include" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            engine/bench/llama_qwen35_layer0_oracle.cpp \
+            -L "$RUNNER_TEMP/llama-upstream/build/bin" \
+            -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" \
+            -lllama -o artifacts/llama-qwen35-layer0-oracle
+
+      - name: Capture real layer-0 input and layer-1 input with llama.cpp
+        run: |
+          set -euo pipefail
+          artifacts/llama-qwen35-layer0-oracle \
+            "models/$MODEL_FILE" \
+            artifacts/llama-layer0-input.f32 \
+            artifacts/llama-layer1-input.f32 | tee artifacts/llama-layer0-oracle.txt
+          grep -Fxq 'oracle_layer_capture=PASS' artifacts/llama-layer0-oracle.txt
+
+      - name: Compare Ronin recurrent layer 0 against full-model llama.cpp
+        run: |
+          set -euo pipefail
+          cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin recurrent_layer_diff -- \
+            "models/$MODEL_FILE" \
+            artifacts/llama-layer0-input.f32 \
+            artifacts/llama-layer1-input.f32 | tee artifacts/recurrent-layer-diff.txt
+          grep -Fxq 'recurrent_layer0_parity=PASS' artifacts/recurrent-layer-diff.txt
+
+      - name: Upload tokenizer correctness evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-qwen35-tokenizer-parity-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
