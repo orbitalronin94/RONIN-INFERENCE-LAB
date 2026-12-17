@@ -75,6 +75,42 @@ pub fn dot_q8_0(x: &BlockQ8_0, y: &BlockQ8_0) -> f32 {
     fp16_to_f32(x.d) * fp16_to_f32(y.d) * sum as f32
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn dot_q8_0_avx2(x: &BlockQ8_0, y: &BlockQ8_0) -> f32 {
+    use std::arch::x86_64::*;
+    let ones = _mm256_set1_epi16(1);
+    let mut acc = _mm256_setzero_si256();
+    for half in 0..2 {
+        let offset = half * 16;
+        let xv = unsafe { _mm_loadu_si128(x.qs.as_ptr().add(offset).cast()) };
+        let yv = unsafe { _mm_loadu_si128(y.qs.as_ptr().add(offset).cast()) };
+        let x16 = _mm256_cvtepi8_epi16(xv);
+        let y16 = _mm256_cvtepi8_epi16(yv);
+        let products = _mm256_mullo_epi16(x16, y16);
+        acc = _mm256_add_epi32(acc, _mm256_madd_epi16(products, ones));
+    }
+    let low = _mm256_castsi256_si128(acc);
+    let high = _mm256_extracti128_si256(acc, 1);
+    let pair = _mm_add_epi32(low, high);
+    let sum = _mm_hadd_epi32(pair, pair);
+    let sum = _mm_hadd_epi32(sum, sum);
+    let integer_dot = _mm_cvtsi128_si32(sum);
+    fp16_to_f32(x.d) * fp16_to_f32(y.d) * integer_dot as f32
+}
+
+/// Dispatch once per block to AVX2 when the host supports it; scalar remains
+/// the portable reference and fallback.
+#[inline]
+pub fn dot_q8_0_dispatch(x: &BlockQ8_0, y: &BlockQ8_0) -> f32 {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: runtime feature detection gates the AVX2 implementation.
+        return unsafe { dot_q8_0_avx2(x, y) };
+    }
+    dot_q8_0(x, y)
+}
+
 /// Row-major Q8_0 matrix-vector projection over GGUF tensor bytes.
 /// GGUF dimensions are [input_features, output_features].
 pub fn q8_0_gemv_f32(
@@ -115,7 +151,7 @@ pub fn q8_0_gemv_f32(
         for (block_index, activation) in activations.iter().enumerate() {
             let start = row_start + block_index * Q8_0_BLOCK_BYTES;
             let weight = BlockQ8_0::from_bytes(&tensor[start..start + Q8_0_BLOCK_BYTES])?;
-            *result += dot_q8_0(&weight, activation);
+            *result += dot_q8_0_dispatch(&weight, activation);
         }
     }
     Ok(output)
@@ -189,7 +225,7 @@ pub unsafe extern "C" fn ronin_q8_0_dot_ffi(x: *const u8, y: *const u8) -> f32 {
         Ok(block) => block,
         Err(_) => return f32::NAN,
     };
-    dot_q8_0(&x, &y)
+    dot_q8_0_dispatch(&x, &y)
 }
 
 #[cfg(test)]
@@ -231,6 +267,17 @@ mod tests {
             .map(|i| (da * f32::from(qa.qs[i])) * (db * f32::from(qb.qs[i])))
             .sum();
         assert!((actual - expected).abs() <= 2.0e-5 * expected.abs().max(1.0));
+    }
+
+    #[test]
+    fn avx2_dispatch_matches_scalar_q8_dot() {
+        let a = core::array::from_fn(|i| (i as f32 * 0.173).sin() * 2.0);
+        let b = core::array::from_fn(|i| (i as f32 * 0.119).cos() * 3.0);
+        let qa = quantize_q8_0(&a);
+        let qb = quantize_q8_0(&b);
+        let scalar = dot_q8_0(&qa, &qb);
+        let dispatched = dot_q8_0_dispatch(&qa, &qb);
+        assert!((scalar - dispatched).abs() <= 2.0e-6 * scalar.abs().max(1.0));
     }
 
     #[test]
