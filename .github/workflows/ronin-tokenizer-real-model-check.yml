@@ -99,11 +99,13 @@ jobs:
           artifacts/llama-qwen35-layer0-oracle \
             "models/$MODEL_FILE" \
             artifacts/layer0-input.f32 \
-            artifacts/layer1-input.f32 | tee artifacts/llama-layer0-oracle.txt
+            artifacts/layer1-input.f32 \
+            artifacts/llama-logits.f32 \
+            artifacts/oracle-token-id.txt | tee artifacts/llama-layer0-oracle.txt
           grep -Fxq 'oracle_layer_capture=PASS' artifacts/llama-layer0-oracle.txt
           TOKEN_ID="$(sed -n 's/^oracle_token_id=//p' artifacts/llama-layer0-oracle.txt)"
           test -n "$TOKEN_ID"
-          echo "$TOKEN_ID" > artifacts/oracle-token-id.txt
+          test "$(cat artifacts/oracle-token-id.txt)" = "$TOKEN_ID"
 
       - name: Compare Ronin recurrent layer 0 against pinned llama.cpp
         run: |
@@ -114,6 +116,14 @@ jobs:
             | tee artifacts/ronin-layer0-differential.txt
           grep -Fxq 'token_embedding_parity=PASS' artifacts/ronin-layer0-differential.txt
           grep -Fxq 'recurrent_layer0_parity=PASS' artifacts/ronin-layer0-differential.txt
+
+      - name: Compare full-model first-token logits against pinned llama.cpp
+        run: |
+          set -euo pipefail
+          cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin model_step_diff -- \
+            "models/$MODEL_FILE" artifacts/llama-logits.f32 artifacts/oracle-token-id.txt \
+            | tee artifacts/ronin-full-model-differential.txt
+          grep -Fxq 'full_model_logits_parity=PASS' artifacts/ronin-full-model-differential.txt
 
       - name: Run Ronin tokenizer and embedded chat-template smoke check
         run: |
