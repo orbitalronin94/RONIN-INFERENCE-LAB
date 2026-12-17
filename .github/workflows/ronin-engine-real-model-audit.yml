@@ -165,6 +165,29 @@ jobs:
           artifacts/q4k_ggml_pair_bench artifacts/q4k-row0.bin artifacts/q4k-input.f32 2560 | tee artifacts/q4k-ggml-paired-bench.txt
           grep -q '^parity=PASS$' artifacts/q4k-ggml-paired-bench.txt
 
+      - name: Differential-test Q8_0 quantizer and dot against pinned GGML
+        run: |
+          set -euo pipefail
+          cc -O3 -march=native -Wl,--gc-sections \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/src" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/src/ggml-cpu" \
+            engine/bench/q8_0_ggml_diff.c artifacts/ggml-quants-reference.o \
+            -L "$RUNNER_TEMP/llama-upstream/build/bin" \
+            -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" \
+            -lggml-cpu -lggml-base \
+            engine/ronin-core/target/release/libronin_core.a \
+            -lm -ldl -pthread -lrt -lutil -lstdc++ \
+            -o artifacts/q8_0_ggml_diff
+          artifacts/q8_0_ggml_diff | tee artifacts/q8_0-ggml-differential.txt
+          grep -q '^parity=PASS        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-qwen35-real-gguf-audit-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30 artifacts/q8_0-ggml-differential.txt
+
       - name: Upload real-model and paired-kernel evidence
         if: always()
         uses: actions/upload-artifact@v4
