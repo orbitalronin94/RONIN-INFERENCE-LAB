@@ -28,7 +28,6 @@ int main(int argc, char ** argv) {
     llama_backend_init();
     auto params = llama_model_default_params();
     params.vocab_only = true;
-    params.use_mmap = true;
     params.n_gpu_layers = 0;
     llama_model * model = llama_model_load_from_file(argv[1], params);
     if (!model) {
