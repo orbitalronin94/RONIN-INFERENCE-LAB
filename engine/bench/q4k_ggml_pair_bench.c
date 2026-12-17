@@ -54,34 +54,41 @@ int main(int argc, char **argv) {
         fprintf(stderr,"generic parity failed ggml=%.9g ronin=%.9g abs=%.9g tol=%.9g\\n",ggml_generic,ronin,error,tol); return 2;
     }
     const int reps=21,iterations=2000;
-    double gt[reps],rt[reps]; volatile float sink=0;
+    double gt[reps],ot[reps],rt[reps]; volatile float sink=0;
     for(int warm=0;warm<100;warm++) {
         ggml_vec_dot_q4_K_q8_K_generic((int)k,&ggml_generic,0,w,0,a,0,1);
-        ronin=ronin_q4k_row_dot_q8k_ffi((const uint8_t*)w,(const uint8_t*)a,blocks); sink+=ggml_generic+ronin;
+        ggml_vec_dot_q4_K_q8_K((int)k,&ggml,0,w,0,a,0,1);
+        ronin=ronin_q4k_row_dot_q8k_ffi((const uint8_t*)w,(const uint8_t*)a,blocks);
+        sink+=ggml_generic+ggml+ronin;
     }
     for(int rep=0;rep<reps;rep++) {
-        int first_ggml=(rep%2)==0;
-        for(int arm=0;arm<2;arm++) {
-            int run_ggml=arm==0?first_ggml:!first_ggml;
+        // Rotate the first arm to reduce systematic order/cache bias.
+        for(int arm=0;arm<3;arm++) {
+            int which=(arm+rep)%3; // 0=generic, 1=upstream dispatch, 2=Ronin
             float accumulator=0.0f;
             double start=now_ns();
             for(int i=0;i<iterations;i++) {
                 float value;
-                if(run_ggml) ggml_vec_dot_q4_K_q8_K_generic((int)k,&value,0,w,0,a,0,1);
+                if(which==0) ggml_vec_dot_q4_K_q8_K_generic((int)k,&value,0,w,0,a,0,1);
+                else if(which==1) ggml_vec_dot_q4_K_q8_K((int)k,&value,0,w,0,a,0,1);
                 else value=ronin_q4k_row_dot_q8k_ffi((const uint8_t*)w,(const uint8_t*)a,blocks);
                 accumulator+=value;
             }
             double ns=(now_ns()-start)/(double)iterations;
             sink+=accumulator;
-            if(run_ggml) gt[rep]=ns; else rt[rep]=ns;
+            if(which==0) gt[rep]=ns;
+            else if(which==1) ot[rep]=ns;
+            else rt[rep]=ns;
         }
     }
-    double gm=median(gt,reps),rm=median(rt,reps);
-    printf("benchmark=single_real_q4k_row_gemv_kernel_only\n");
-    printf("reference=compiled_pinned_ggml_vec_dot_q4_K_q8_K_generic\n");
-    printf("upstream_commit=756aea708a097e27c1aa437c4f1a2059c592ab8a\n");
-    printf("input_features=%zu\nq4k_blocks=%zu\nrepetitions=%d\niterations_per_arm_per_repetition=%d\n",k,blocks,reps,iterations);
-    printf("ggml_median_ns=%.3f\nronin_median_ns=%.3f\nspeedup_ronin_over_ggml=%.6f\n",gm,rm,gm/rm);
-    printf("absolute_output_error=%.9g\nparity=PASS\nsink=%.9g\n",error,(float)sink);
+    double gm=median(gt,reps),om=median(ot,reps),rm=median(rt,reps);
+    printf("benchmark=single_real_q4k_row_gemv_kernel_only\\n");
+    printf("reference_generic=compiled_pinned_ggml_vec_dot_q4_K_q8_K_generic\\n");
+    printf("reference_upstream_dispatch=compiled_pinned_ggml_vec_dot_q4_K_q8_K\\n");
+    printf("upstream_commit=756aea708a097e27c1aa437c4f1a2059c592ab8a\\n");
+    printf("input_features=%zu\\nq4k_blocks=%zu\\nrepetitions=%d\\niterations_per_arm_per_repetition=%d\\n",k,blocks,reps,iterations);
+    printf("ggml_generic_median_ns=%.3f\\nggml_dispatch_median_ns=%.3f\\nronin_median_ns=%.3f\\n",gm,om,rm);
+    printf("speedup_ronin_over_generic=%.6f\\nspeedup_ronin_over_ggml_dispatch=%.6f\\n",gm/rm,om/rm);
+    printf("absolute_output_error=%.9g\\nparity=PASS\\nsink=%.9g\\n",error,(float)sink);
     return 0;
 }
