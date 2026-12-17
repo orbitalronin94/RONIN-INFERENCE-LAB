@@ -101,13 +101,18 @@ jobs:
             artifacts/layer0-input.f32 \
             artifacts/layer1-input.f32 | tee artifacts/llama-layer0-oracle.txt
           grep -Fxq 'oracle_layer_capture=PASS' artifacts/llama-layer0-oracle.txt
+          TOKEN_ID="$(sed -n 's/^oracle_token_id=//p' artifacts/llama-layer0-oracle.txt)"
+          test -n "$TOKEN_ID"
+          echo "$TOKEN_ID" > artifacts/oracle-token-id.txt
 
       - name: Compare Ronin recurrent layer 0 against pinned llama.cpp
         run: |
           set -euo pipefail
           cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin recurrent_layer_diff -- \
             "models/$MODEL_FILE" artifacts/layer0-input.f32 artifacts/layer1-input.f32 \
+            "$(cat artifacts/oracle-token-id.txt)" \
             | tee artifacts/ronin-layer0-differential.txt
+          grep -Fxq 'token_embedding_parity=PASS' artifacts/ronin-layer0-differential.txt
           grep -Fxq 'recurrent_layer0_parity=PASS' artifacts/ronin-layer0-differential.txt
 
       - name: Run Ronin tokenizer and embedded chat-template smoke check
