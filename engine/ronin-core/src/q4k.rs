@@ -119,17 +119,50 @@ fn q4k_gemv_into(
         // Resolve SIMD capability once per GEMV, not once per output row.
         let simd_kind = q4k_simd_kind();
         if simd_kind != 0 {
-            let activation_bytes = activations.as_ptr().cast::<u8>();
-            for (row, result) in output.iter_mut().enumerate() {
-                let row_start = row * blocks_per_row * 144;
-                // SAFETY: tensor and activation lengths were validated above.
-                *result = unsafe {
-                    if simd_kind == 2 {
-                        q4k_row_dot_avx512vnni(tensor.as_ptr().add(row_start), activation_bytes, blocks_per_row)
-                    } else {
-                        q4k_row_dot_avx2(tensor.as_ptr().add(row_start), activation_bytes, blocks_per_row)
+            let workers = std::thread::available_parallelism()
+                .map(|count| count.get())
+                .unwrap_or(1)
+                .min(4)
+                .min(rows);
+            if workers > 1 && rows >= 512 {
+                // GEMV output rows are independent. Split them across the same
+                // four CPU workers used by the paired llama.cpp benchmark.
+                let rows_per_worker = rows.div_ceil(workers);
+                std::thread::scope(|scope| {
+                    for (worker_index, output_chunk) in output.chunks_mut(rows_per_worker).enumerate() {
+                        let weights = &tensor[..];
+                        let q8 = &activations[..];
+                        let first_row = worker_index * rows_per_worker;
+                        scope.spawn(move || {
+                            let activation_bytes = q8.as_ptr().cast::<u8>();
+                            for (local_row, result) in output_chunk.iter_mut().enumerate() {
+                                let row_start = (first_row + local_row) * blocks_per_row * 144;
+                                // SAFETY: tensor and activation lengths were validated above;
+                                // each worker writes a disjoint output-row range.
+                                *result = unsafe {
+                                    if simd_kind == 2 {
+                                        q4k_row_dot_avx512vnni(weights.as_ptr().add(row_start), activation_bytes, blocks_per_row)
+                                    } else {
+                                        q4k_row_dot_avx2(weights.as_ptr().add(row_start), activation_bytes, blocks_per_row)
+                                    }
+                                };
+                            }
+                        });
                     }
-                };
+                });
+            } else {
+                let activation_bytes = activations.as_ptr().cast::<u8>();
+                for (row, result) in output.iter_mut().enumerate() {
+                    let row_start = row * blocks_per_row * 144;
+                    // SAFETY: tensor and activation lengths were validated above.
+                    *result = unsafe {
+                        if simd_kind == 2 {
+                            q4k_row_dot_avx512vnni(tensor.as_ptr().add(row_start), activation_bytes, blocks_per_row)
+                        } else {
+                            q4k_row_dot_avx2(tensor.as_ptr().add(row_start), activation_bytes, blocks_per_row)
+                        }
+                    };
+                }
             }
             return Ok(());
         }
