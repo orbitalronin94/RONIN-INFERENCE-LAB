@@ -572,7 +572,24 @@ pub extern "C" fn ronin_q4k_simd_kind_ffi() -> u8 {
 fn q4k_simd_kind() -> u8 {
     #[cfg(target_arch = "x86_64")]
     {
-        if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c") { 1 } else { 0 }
+        // Test the complete target-feature set before entering either unsafe kernel.
+        // AVX-512 VNNI is preferred only when every feature declared on the
+        // function is available; AVX2 remains the portable x86 fallback.
+        if std::is_x86_feature_detected!("avx512f")
+            && std::is_x86_feature_detected!("avx512vl")
+            && std::is_x86_feature_detected!("avx512vnni")
+            && std::is_x86_feature_detected!("fma")
+            && std::is_x86_feature_detected!("f16c")
+        {
+            2
+        } else if std::is_x86_feature_detected!("avx2")
+            && std::is_x86_feature_detected!("fma")
+            && std::is_x86_feature_detected!("f16c")
+        {
+            1
+        } else {
+            0
+        }
     }
     #[cfg(not(target_arch = "x86_64"))]
     { 0 }
@@ -944,13 +961,19 @@ mod tests {
 
 
 
-/// Parallel full-row Q4_K GEMV. Activation quantization is shared once, while
-/// independent output-row ranges are distributed across a fixed worker pool.
+/// Compatibility C ABI for parallel full-row Q4_K GEMV.
+///
+/// The implementation deliberately delegates to the canonical validated GEMV
+/// path so quantization, SIMD dispatch, scheduling policy and error handling
+/// cannot drift between two independently maintained kernels. The legacy
+/// `threads` argument is validated for ABI compatibility; worker policy is
+/// controlled by RONIN_Q4K_WORKERS / RONIN_Q4K_MIN_ROWS.
 ///
 /// # Safety
-/// `tensor` must reference `rows * (k / 256) * 144` readable bytes, `input`
-/// must reference `k` readable floats, and `output` must reference `rows`
-/// writable floats. All regions must remain valid for the duration of the call.
+/// `tensor` must reference `rows * (k / 256) * 144` readable bytes,
+/// `input` must reference `k` readable floats, and `output` must reference
+/// `rows` writable floats. All regions must remain valid for the duration.
+#[no_mangle]
 pub unsafe extern "C" fn ronin_q4k_gemv_parallel_ffi(
     tensor: *const u8, k: usize, rows: usize, input: *const f32,
     output: *mut f32, threads: usize,
@@ -963,64 +986,10 @@ pub unsafe extern "C" fn ronin_q4k_gemv_parallel_ffi(
         return -1;
     };
     let weights = unsafe { std::slice::from_raw_parts(tensor, tensor_len) };
-    let activations_f32 = unsafe { std::slice::from_raw_parts(input, k) };
+    let activations = unsafe { std::slice::from_raw_parts(input, k) };
     let destination = unsafe { std::slice::from_raw_parts_mut(output, rows) };
-    let blocks_per_row = k / 256;
-    let mut activations = Vec::with_capacity(blocks_per_row);
-    for chunk in activations_f32.chunks(256) {
-        let values: &[f32; 256] = match chunk.try_into() {
-            Ok(values) => values,
-            Err(_) => return -2,
-        };
-        activations.push(quantize_q8k_block(values));
+    match q4k_gemv_into(weights, &[k as u64, rows as u64], activations, destination, false) {
+        Ok(()) => 0,
+        Err(_) => -2,
     }
-    let activations = std::sync::Arc::new(activations);
-    let worker_count = threads.min(rows);
-    let rows_per_worker = rows.div_ceil(worker_count);
-    #[cfg(target_arch = "x86_64")]
-    let simd_kind = q4k_simd_kind();
-    #[cfg(not(target_arch = "x86_64"))]
-    let simd_kind = 0u8;
-
-    std::thread::scope(|scope| {
-        for (worker, out_chunk) in destination.chunks_mut(rows_per_worker).enumerate() {
-            let row_base = worker * rows_per_worker;
-            let activations_ref = std::sync::Arc::clone(&activations);
-            scope.spawn(move || {
-                for (local_row, result) in out_chunk.iter_mut().enumerate() {
-                    let row_start = (row_base + local_row) * blocks_per_row * 144;
-                    #[cfg(target_arch = "x86_64")]
-                    if simd_kind != 0 {
-                        *result = unsafe {
-                            if simd_kind == 2 {
-                                q4k_row_dot_avx512vnni(
-                                    weights.as_ptr().add(row_start),
-                                    activations_ref.as_ptr().cast::<u8>(),
-                                    blocks_per_row,
-                                )
-                            } else {
-                                q4k_row_dot_avx2(
-                                    weights.as_ptr().add(row_start),
-                                    activations_ref.as_ptr().cast::<u8>(),
-                                    blocks_per_row,
-                                )
-                            }
-                        };
-                        continue;
-                    }
-                    let mut sum = 0.0f32;
-                    for (block_index, activation) in activations_ref.iter().enumerate() {
-                        let start = row_start + block_index * 144;
-                        let weight = match read_q4k_block(&weights[start..start + 144]) {
-                            Ok(weight) => weight,
-                            Err(_) => return,
-                        };
-                        sum += dot_q4k_q8k_scalar(&weight, activation);
-                    }
-                    *result = sum;
-                }
-            });
-        }
-    });
-    0
 }
