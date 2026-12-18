@@ -7,7 +7,7 @@
 #include <string.h>
 #include <time.h>
 
-extern int32_t ronin_q4k_gemv_ffi(const uint8_t *, size_t, size_t, const float *, float *);
+extern int32_t ronin_q4k_gemv_ffi(const uint8_t *, size_t, size_t, const float *, float *);\nextern int32_t ronin_q4k_gemv_parallel_ffi(const uint8_t *, size_t, size_t, const float *, float *, size_t);
 static double now_ns(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC_RAW,&ts);
     return (double)ts.tv_sec*1.0e9+(double)ts.tv_nsec;
@@ -33,7 +33,7 @@ int main(int argc,char **argv) {
     float *ronin=malloc(rows*sizeof(float)),*reference=malloc(rows*sizeof(float));
     if(!matrix||!input||!ronin||!reference)return 70;
     if(!read_exact(argv[1],matrix,matrix_bytes)||!read_exact(argv[2],input,k*sizeof(float)))return 66;
-    int rc=ronin_q4k_gemv_ffi(matrix,k,rows,input,ronin);
+    int rc=ronin_q4k_gemv_parallel_ffi(matrix,k,rows,input,ronin,4);
     if(rc){fprintf(stderr,"Ronin GEMV status=%d\n",rc);return 2;}
 
     struct ggml_init_params params={.mem_size=(size_t)1024*1024*1024,.mem_buffer=NULL,.no_alloc=false};
@@ -45,7 +45,7 @@ int main(int argc,char **argv) {
     struct ggml_tensor *y=ggml_mul_mat(ctx,w,x);
     struct ggml_cgraph *graph=ggml_new_graph(ctx);
     ggml_build_forward_expand(graph,y);
-    if(ggml_graph_compute_with_ctx(ctx,graph,1)!=GGML_STATUS_SUCCESS){fprintf(stderr,"GGML graph failed\n");return 3;}
+    if(ggml_graph_compute_with_ctx(ctx,graph,4)!=GGML_STATUS_SUCCESS){fprintf(stderr,"GGML graph failed\n");return 3;}
     memcpy(reference,ggml_get_data_f32(y),rows*sizeof(float));
     float err=max_error(ronin,reference,rows);
     float maxv=0;for(size_t i=0;i<rows;i++)if(fabsf(reference[i])>maxv)maxv=fabsf(reference[i]);
@@ -56,7 +56,7 @@ int main(int argc,char **argv) {
     puts("parity=PASS");
 
     const int reps=15, iterations=8; double gt[15],rt[15]; volatile float sink=0.0f;
-    for(int warm=0;warm<1;warm++){if(ggml_graph_compute_with_ctx(ctx,graph,1)!=GGML_STATUS_SUCCESS)return 5;rc=ronin_q4k_gemv_ffi(matrix,k,rows,input,ronin);if(rc)return 6;}
+    for(int warm=0;warm<1;warm++){if(ggml_graph_compute_with_ctx(ctx,graph,1)!=GGML_STATUS_SUCCESS)return 5;rc=ronin_q4k_gemv_parallel_ffi(matrix,k,rows,input,ronin,4);if(rc)return 6;}
     for(int rep=0;rep<reps;rep++)for(int arm=0;arm<2;arm++){
         int which=(rep+arm)%2; double start=now_ns();
         for(int it=0;it<iterations;it++){
