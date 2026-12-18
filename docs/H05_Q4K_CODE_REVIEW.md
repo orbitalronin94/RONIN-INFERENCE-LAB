@@ -78,3 +78,25 @@ Both full-attention and recurrent layer paths call a local `project` wrapper tha
 `ops.rs` explicitly describes its RMSNorm, residual, SwiGLU and related operators as scalar correctness baselines. The model executes these operators repeatedly around each projection. Even a faster Q4_K kernel may not translate linearly into full-model speed if vector operations, repeated tensor lookup, conversion and allocation dominate.
 
 **Action:** profile the whole graph by operator family. Optimize only the measured top contributors, preserving the pinned GGML accumulation order where token parity depends on it.
+
+
+## Follow-up implementation status (2026-12-18)
+
+### Implemented in the feature branch
+
+- Runtime dispatch now selects AVX-512 VNNI only when AVX-512F, AVX-512VL, AVX-512VNNI, FMA and F16C are all detected. AVX2/FMA/F16C remains the fallback.
+- Added a host-feature dispatch test that verifies the selected path never claims unsupported features.
+- The legacy parallel GEMV FFI now delegates to the canonical validated GEMV implementation. This removes duplicate activation quantization, duplicate row scheduling and the old worker-error-swallowing implementation.
+
+### Still open; do not describe as fixed
+
+- The canonical GEMV still uses scoped OS threads per parallel call. A persistent pool requires a lifetime-safe executor integration and must not introduce a second pool alongside an engine-level scheduler. This remains a measured optimization task.
+- Activation Q8_K buffers and projection outputs are still allocated per call. Reuse requires explicit scratch-buffer ownership and activation-generation identity; pointer-only caching is unsafe.
+- Qwen3.5 execution still supports first-token forward only. Later-token RoPE/KV-cache and complete autoregressive generation remain unimplemented in this path.
+- Scalar RMSNorm/SwiGLU/residual operators and repeated tensor lookup/allocation have not yet been optimized.
+
+### Validation in progress
+
+- Rust core CI and the existing full-model-vs-llama workflow were triggered by the implementation commit.
+- A dedicated five-pair workflow compares the previous H05 commit, the fixed implementation and llama.cpp on the same runner, same CPU affinity, pinned Qwen3.5-4B model and shared first-token ID.
+- No speedup is claimed until these jobs finish and their artifacts are inspected.
