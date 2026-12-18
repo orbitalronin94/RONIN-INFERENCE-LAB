@@ -6,14 +6,17 @@
 
 use crate::qwen35_attention::forward_full_attention_layer_token;
 use crate::qwen35_config::Qwen35Config;
-use crate::qwen35_output::{greedy_token, output_logits, token_embedding};
+use crate::qwen35_output::{greedy_token, output_logits_from_normalized, output_normalized_hidden, token_embedding};
 use crate::qwen35_recurrent::forward_recurrent_layer_token;
 use crate::qwen35_state::Qwen35SequenceState;
 use crate::qwen35_tensors::Qwen35TensorStore;
 
 #[derive(Debug)]
 pub struct Qwen35ModelStep {
+    /// Hidden vector after the final decoder block, before output RMSNorm.
     pub hidden: Vec<f32>,
+    /// Hidden vector after the model's final RMSNorm, before the tied LM head.
+    pub normalized_hidden: Vec<f32>,
     pub logits: Vec<f32>,
     pub next_token_id: u32,
 }
@@ -39,7 +42,8 @@ pub fn forward_first_token(
         };
     }
     state.commit_token()?;
-    let logits = output_logits(store, config, &hidden)?;
+    let normalized_hidden = output_normalized_hidden(store, config, &hidden)?;
+    let logits = output_logits_from_normalized(store, config, &normalized_hidden)?;
     let next_token_id = greedy_token(&logits)?;
-    Ok(Qwen35ModelStep { hidden, logits, next_token_id })
+    Ok(Qwen35ModelStep { hidden, normalized_hidden, logits, next_token_id })
 }
