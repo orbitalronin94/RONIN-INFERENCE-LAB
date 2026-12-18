@@ -101,6 +101,7 @@ where
 
     let conv_weights = read_f32_vector(store, &format!("blk.{layer_index}.ssm_conv1d.weight"))?;
     let conv_channels = expected_qkv;
+    let conv_start = crate::profile::enabled().then(std::time::Instant::now);
     let conv_raw = {
         let layer_state = state.recurrent_layer_mut(layer_index)?;
         crate::ssm_conv::ssm_conv_sequence(
@@ -112,6 +113,7 @@ where
             1,
         )?
     };
+    if let Some(start) = conv_start { crate::profile::record(crate::profile::SSM_CONV, start.elapsed()); }
     trace("conv_output_raw", &conv_raw);
     let conv_output: Vec<f32> = conv_raw.iter().map(|&value| silu(value)).collect();
     trace("conv_output_silu", &conv_output);
