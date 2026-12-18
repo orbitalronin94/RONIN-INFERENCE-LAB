@@ -97,6 +97,7 @@ pub fn gated_delta_net_sequence(
         || beta.len() != bb || state.len() != ss {
         return Err("Gated DeltaNet sequence tensor shape mismatch".into());
     }
+    let profile_start = crate::profile::enabled().then(std::time::Instant::now);
     let mut output = vec![0.0f32; vv];
     for t in 0..tokens {
         for h in 0..value_heads {
@@ -113,6 +114,7 @@ pub fn gated_delta_net_sequence(
             output[v0..v0+dim].copy_from_slice(&out);
         }
     }
+    if let Some(start) = profile_start { crate::profile::record(crate::profile::GDN, start.elapsed()); }
     Ok(output)
 }
 
