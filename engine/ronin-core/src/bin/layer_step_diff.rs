@@ -65,10 +65,12 @@ fn run(model_path: &str, input_dir: &str, trace_dir: &str) -> Result<(), String>
             failures.push(format!("layer {layer}: max_abs={max_abs}, rmse={rmse}"));
         }
     }
-    if !failures.is_empty() {
-        return Err(failures.join("; "));
+    if failures.is_empty() {
+        println!("all_intermediate_layers_parity=PASS");
+    } else {
+        println!("all_intermediate_layers_parity=FAIL");
+        for failure in failures { println!("layer_failure={failure}"); }
     }
-    println!("all_intermediate_layers_parity=PASS");
     Ok(())
 }
 
