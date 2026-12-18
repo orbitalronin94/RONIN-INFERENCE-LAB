@@ -33,6 +33,7 @@ fn main() -> Result<(), String> {
         state.reset();
         let _ = forward_first_token(&store, &mut state, &config, token_id)?;
     }
+    ronin_core::profile::reset();
     let mut samples = Vec::with_capacity(15);
     let mut last_token = 0u32;
     for _ in 0..15 {
@@ -54,5 +55,6 @@ fn main() -> Result<(), String> {
     println!("tokens_per_second={:.4}", 1000.0 / median);
     println!("greedy_next_token_id={last_token}");
     println!("status=PASS");
+    ronin_core::profile::dump();
     Ok(())
 }
