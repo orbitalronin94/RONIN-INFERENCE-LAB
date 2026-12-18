@@ -89,6 +89,19 @@ fn read_q4k_block(bytes: &[u8]) -> Result<BlockQ4K, String> {
     })
 }
 
+// Read per-process tuning once so environment lookup never enters the GEMV hot path.
+fn q4k_parallel_config() -> (usize, usize) {
+    use std::sync::OnceLock;
+    static CONFIG: OnceLock<(usize, usize)> = OnceLock::new();
+    *CONFIG.get_or_init(|| {
+        let workers = std::env::var("RONIN_Q4K_WORKERS").ok()
+            .and_then(|v| v.parse::<usize>().ok()).unwrap_or(4).clamp(1, 4);
+        let min_rows = std::env::var("RONIN_Q4K_MIN_ROWS").ok()
+            .and_then(|v| v.parse::<usize>().ok()).unwrap_or(512);
+        (workers, min_rows)
+    })
+}
+
 fn q4k_gemv_into(
     tensor: &[u8],
     dimensions: &[u64],
@@ -119,12 +132,13 @@ fn q4k_gemv_into(
         // Resolve SIMD capability once per GEMV, not once per output row.
         let simd_kind = q4k_simd_kind();
         if simd_kind != 0 {
+            let (worker_limit, min_rows) = q4k_parallel_config();
             let workers = std::thread::available_parallelism()
                 .map(|count| count.get())
                 .unwrap_or(1)
-                .min(4)
+                .min(worker_limit)
                 .min(rows);
-            if workers > 1 && rows >= 512 {
+            if workers > 1 && rows >= min_rows {
                 // GEMV output rows are independent. Split them across the same
                 // four CPU workers used by the paired llama.cpp benchmark.
                 let rows_per_worker = rows.div_ceil(workers);
