@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 #include <array>
+#include <cctype>
+#include <cstdlib>
 
 struct TraceCapture {
     std::string directory;
@@ -18,7 +20,17 @@ struct TraceCapture {
 static bool trace_eval_callback(ggml_tensor * tensor, bool ask, void * user_data) {
     auto * capture = static_cast<TraceCapture *>(user_data);
     const std::string name(tensor->name);
-    const bool target_layer = (name.size() >= 3 && (name.compare(name.size() - 3, 3, "-28") == 0 || name.compare(name.size() - 3, 3, "-30") == 0));
+    const size_t layer_separator = name.rfind('-');
+    int layer_index = -1;
+    if (layer_separator != std::string::npos && layer_separator + 1 < name.size()) {
+        const std::string suffix = name.substr(layer_separator + 1);
+        if (std::all_of(suffix.begin(), suffix.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
+            layer_index = std::atoi(suffix.c_str());
+        }
+    }
+    // The pinned Qwen3.5-4B trunk has recurrent Gated DeltaNet blocks at
+    // every index except the full-attention interval (3, 7, ..., 31).
+    const bool target_layer = layer_index >= 0 && layer_index < 31 && layer_index % 4 != 3;
     const bool target_final_block = name == "post_ffn-31";
     const bool target_final = name == "h_nextn" || name == "result_norm" || name == "result_output";
     if ((!target_layer && !target_final_block && !target_final) || tensor->type != GGML_TYPE_F32) return false;
@@ -30,7 +42,7 @@ static bool trace_eval_callback(ggml_tensor * tensor, bool ask, void * user_data
         "attn_post_norm", "ffn_gate", "ffn_up", "ffn_swiglu", "ffn_out", "post_ffn",
         "h_nextn", "result_norm", "result_output"
     };
-    const std::string base_name = target_final ? name : name.substr(0, name.size() - 3);
+    const std::string base_name = target_final ? name : name.substr(0, layer_separator);
     bool selected = false;
     for (const char * label : wanted) {
         if (base_name == label) { selected = true; break; }
