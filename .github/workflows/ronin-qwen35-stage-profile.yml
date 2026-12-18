@@ -1,0 +1,184 @@
+name: Ronin Qwen3.5 stage profile + paired A/B
+
+on:
+  push:
+    branches:
+      - profile/qwen35-stage-breakdown
+    paths:
+      - 'engine/ronin-core/**'
+      - 'engine/bench/**'
+      - '.github/workflows/ronin-qwen35-full-model-ab.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-qwen35-full-model-ab
+  cancel-in-progress: true
+
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+
+jobs:
+  full-model-ab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Download exact source snapshot
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_REF: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" -o "$RUNNER_TEMP/source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore pinned model cache
+        uses: actions/cache@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify pinned model
+        run: |
+          set -euo pipefail
+          mkdir -p models artifacts
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+
+      - name: Fetch pinned llama.cpp
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-upstream"
+          git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
+
+      - name: Restore pinned llama.cpp build cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llama-upstream/build
+          key: llama-qwen35-${{ runner.os }}-ubuntu24-${{ env.UPSTREAM_COMMIT }}-native-openmp-off
+
+      - name: Build llama.cpp library
+        run: |
+          set -euo pipefail
+          cmake -S "$RUNNER_TEMP/llama-upstream" -B "$RUNNER_TEMP/llama-upstream/build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build "$RUNNER_TEMP/llama-upstream/build" --target llama -j4
+
+      - name: Compile llama.cpp full-model benchmark
+        run: |
+          c++ -O3 -DNDEBUG -std=c++17 \
+            -I "$RUNNER_TEMP/llama-upstream/include" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            engine/bench/llama_qwen35_full_model_bench.cpp \
+            -L "$RUNNER_TEMP/llama-upstream/build/bin" \
+            -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" \
+            -lllama -lggml-base -o artifacts/llama-full-model-bench
+
+      - name: Build Ronin native full-model benchmark
+        env:
+          OMP_NUM_THREADS: 4
+          MKL_NUM_THREADS: 4
+        run: cargo build --locked --release --manifest-path engine/ronin-core/Cargo.toml --bin full_model_bench
+
+      - name: Capture shared first-token ID from llama.cpp
+        run: |
+          set -euo pipefail
+          cat > artifacts/token_id.cpp <<'EOF'
+          #include "llama.h"
+          #include <cstdio>
+          #include <string>
+          #include <vector>
+          int main(int argc, char ** argv) {
+            if (argc != 2) return 64;
+            llama_backend_init();
+            auto p = llama_model_default_params(); p.n_gpu_layers = 0;
+            auto * m = llama_model_load_from_file(argv[1], p); if (!m) return 1;
+            const auto * v = llama_model_get_vocab(m);
+            const std::string s = "Hello"; std::vector<llama_token> t(16);
+            int n = llama_tokenize(v, s.data(), (int)s.size(), t.data(), (int)t.size(), false, true);
+            if (n <= 0) return 2;
+            std::printf("%d\n", t[0]);
+            llama_model_free(m); llama_backend_free(); return 0;
+          }
+          EOF
+          c++ -O2 -std=c++17 -I "$RUNNER_TEMP/llama-upstream/include" -I "$RUNNER_TEMP/llama-upstream/ggml/include" artifacts/token_id.cpp -L "$RUNNER_TEMP/llama-upstream/build/bin" -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" -lllama -lggml-base -o artifacts/token-id
+          artifacts/token-id "models/$MODEL_FILE" > artifacts/token-id.txt
+
+      - name: Run five paired full-model A/B repetitions and one profiled pass
+        env:
+          OMP_NUM_THREADS: 4
+          MKL_NUM_THREADS: 4
+          RONIN_Q4K_WORKERS: 3
+          RONIN_Q4K_MIN_ROWS: 1536
+        run: |
+          set -euo pipefail
+          export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4
+          echo "runner=$(lscpu | grep 'Model name' | head -1)" | tee artifacts/ab-summary.txt
+          echo "logical_cpus=$(nproc)" | tee -a artifacts/ab-summary.txt
+          echo "affinity=$(taskset -pc $ | sed 's/.*: //')" | tee -a artifacts/ab-summary.txt
+          echo "token_id=$(cat artifacts/token-id.txt)" | tee -a artifacts/ab-summary.txt
+          for rep in 1 2 3 4 5; do
+            if (( rep % 2 == 1 )); then
+              taskset -c 0-3 artifacts/llama-full-model-bench "models/$MODEL_FILE" > "artifacts/llama-$rep.txt"
+              taskset -c 0-3 engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" artifacts/token-id.txt > "artifacts/ronin-$rep.txt"
+            else
+              taskset -c 0-3 engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" artifacts/token-id.txt > "artifacts/ronin-$rep.txt"
+              taskset -c 0-3 artifacts/llama-full-model-bench "models/$MODEL_FILE" > "artifacts/llama-$rep.txt"
+            fi
+          done
+          RONIN_PROFILE=1 taskset -c 0-3 engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" artifacts/token-id.txt > artifacts/ronin-profile.txt
+          python3 <<'PY' | tee -a artifacts/ab-summary.txt
+          import pathlib, re, statistics
+          root = pathlib.Path("artifacts")
+          def read(path):
+              text = path.read_text()
+              def val(key): return re.search(rf"^{key}=(.+)$", text, re.M).group(1)
+              return float(val("tokens_per_second")), val("greedy_next_token_id")
+          llama = [read(root / f"llama-{i}.txt") for i in range(1, 6)]
+          ronin = [read(root / f"ronin-{i}.txt") for i in range(1, 6)]
+          lm = statistics.median(x[0] for x in llama)
+          rm = statistics.median(x[0] for x in ronin)
+          parity = all(a[1] == b[1] for a, b in zip(llama, ronin))
+          print(f"llama_median_tok_s={lm:.5f}")
+          print(f"ronin_median_tok_s={rm:.5f}")
+          print(f"ronin_over_llama_speed_ratio={rm/lm:.5f}")
+          print(f"ronin_speed_delta_percent={(rm/lm-1)*100:.2f}")
+          print(f"five_pair_token_parity={'PASS' if parity else 'FAIL'}")
+          print(f"llama_tokens={','.join(x[1] for x in llama)}")
+          print(f"ronin_tokens={','.join(x[1] for x in ronin)}")
+          print("scope=Qwen3.5-4B single-token full-model forward only; not autoregressive generation")
+          print("profile_run=separate diagnostic pass; profile timing is not used for A/B throughput")
+          profile = (root / "ronin-profile.txt").read_text()
+          for line in profile.splitlines():
+              if line.startswith("RONIN_PROFILE|"):
+                  print(line)
+          PY
+          grep -q '^five_pair_token_parity=PASS
+      - name: Upload full-model A/B evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-qwen35-stage-profile
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
+ artifacts/ab-summary.txt
+
+      - name: Upload full-model A/B evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-qwen35-full-model-ab
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
