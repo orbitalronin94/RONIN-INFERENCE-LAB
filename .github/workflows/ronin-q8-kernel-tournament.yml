@@ -131,16 +131,16 @@ jobs:
           import json, os, pathlib, re, statistics, subprocess
           root = pathlib.Path("artifacts")
           candidates = [
-              ("C00_AVX2_serial", "avx2", 1, 1024),
-              ("C01_AVX512_serial", "avx512", 1, 1024),
-              ("C02_AVXVNNI_serial", "avxvnni", 1, 1024),
-              ("C03_AVX512_W2", "avx512", 2, 1024),
-              ("C04_AVX512_W3", "avx512", 3, 1024),
-              ("C05_AVX512_W4", "avx512", 4, 1024),
-              ("C06_AVX2_W2", "avx2", 2, 1024),
-              ("C07_AVX2_W3", "avx2", 3, 1024),
-              ("C08_AVX2_W4", "avx2", 4, 1024),
-              ("C09_AVX512_W3_T2048", "avx512", 3, 2048),
+              ("T00_AVX2_W4_T128", "avx2", 4, 128),
+              ("T01_AVX2_W4_T256", "avx2", 4, 256),
+              ("T02_AVX2_W4_T512", "avx2", 4, 512),
+              ("T03_AVX2_W4_T1024", "avx2", 4, 1024),
+              ("T04_AVX2_W4_T1536", "avx2", 4, 1536),
+              ("T05_AVX2_W4_T2048", "avx2", 4, 2048),
+              ("T06_AVX2_W4_T4096", "avx2", 4, 4096),
+              ("T07_AVX512_W4_T1024", "avx512", 4, 1024),
+              ("T08_AVX2_W3_T1024", "avx2", 3, 1024),
+              ("T09_AVX2_W2_T1024", "avx2", 2, 1024),
           ]
           llama_bin = "artifacts/llama-full-model-bench"
           ronin_bin = "engine/ronin-core/target/release/full_model_bench"
@@ -149,7 +149,7 @@ jobs:
           rows = []
           for name, simd, workers, threshold in candidates:
               print(f"START {name}: simd={simd} workers={workers} min_rows={threshold}", flush=True)
-              llama_runs, ronin_runs = [], []
+              llama_runs, ronin_runs, paired_ratios = [], [], []
               for rep in range(1, 6):
                   order = ("llama", "ronin") if rep % 2 else ("ronin", "llama")
                   for engine in order:
@@ -174,17 +174,22 @@ jobs:
               lm = statistics.median(x[0] for x in llama_runs)
               rm = statistics.median(x[0] for x in ronin_runs)
               parity = all(a[1] == b[1] for a, b in zip(llama_runs, ronin_runs))
+              paired_ratios = [r[0] / l[0] for r, l in zip(ronin_runs, llama_runs)]
+              paired_ratio_median = statistics.median(paired_ratios)
               row = {
                   "candidate": name, "simd_requested": simd, "q8_workers": workers,
                   "q8_min_rows": threshold, "ronin_median_tok_s": round(rm, 5),
                   "llama_median_tok_s": round(lm, 5), "ratio": round(rm/lm, 5),
+                  "paired_ratio_median": round(paired_ratio_median, 5),
+                  "paired_ratios": [round(x, 5) for x in paired_ratios],
+                  "paired_delta_percent": round((paired_ratio_median-1)*100, 2),
                   "delta_percent": round((rm/lm-1)*100, 2), "parity": parity,
                   "ronin_tokens": [x[1] for x in ronin_runs],
                   "llama_tokens": [x[1] for x in llama_runs],
               }
               rows.append(row)
               print(json.dumps(row), flush=True)
-          rows.sort(key=lambda x: (x["parity"], x["ratio"]), reverse=True)
+          rows.sort(key=lambda x: (x["parity"], x["paired_ratio_median"]), reverse=True)
           (root / "q8-tournament-ranking.json").write_text(json.dumps(rows, indent=2) + "\n")
           with (root / "q8-tournament-ranking.txt").open("w") as f:
               f.write("rank candidate ronin_tok_s llama_tok_s ratio delta parity\n")
