@@ -107,7 +107,7 @@ jobs:
             const std::string s = "Hello"; std::vector<llama_token> t(16);
             int n = llama_tokenize(v, s.data(), (int)s.size(), t.data(), (int)t.size(), false, true);
             if (n <= 0) return 2;
-            std::printf("%d\\n", t[0]);
+            std::printf("%d\n", t[0]);
             llama_model_free(m); llama_backend_free(); return 0;
           }
           EOF
@@ -185,11 +185,11 @@ jobs:
               rows.append(row)
               print(json.dumps(row), flush=True)
           rows.sort(key=lambda x: (x["parity"], x["ratio"]), reverse=True)
-          (root / "q8-tournament-ranking.json").write_text(json.dumps(rows, indent=2) + "\\n")
+          (root / "q8-tournament-ranking.json").write_text(json.dumps(rows, indent=2) + "\n")
           with (root / "q8-tournament-ranking.txt").open("w") as f:
-              f.write("rank candidate ronin_tok_s llama_tok_s ratio delta parity\\n")
+              f.write("rank candidate ronin_tok_s llama_tok_s ratio delta parity\n")
               for i, row in enumerate(rows, 1):
-                  f.write(f"{i:02d} {row['candidate']} {row['ronin_median_tok_s']:.5f} {row['llama_median_tok_s']:.5f} {row['ratio']:.5f} {row['delta_percent']:+.2f}% {'PASS' if row['parity'] else 'FAIL'}\\n")
+                  f.write(f"{i:02d} {row['candidate']} {row['ronin_median_tok_s']:.5f} {row['llama_median_tok_s']:.5f} {row['ratio']:.5f} {row['delta_percent']:+.2f}% {'PASS' if row['parity'] else 'FAIL'}\n")
           if not rows or not all(row["parity"] for row in rows):
               raise SystemExit("At least one candidate failed greedy-token parity")
           PY
