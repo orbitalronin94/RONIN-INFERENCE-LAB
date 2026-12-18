@@ -57,3 +57,24 @@ In `ronin_q4k_gemv_parallel_ffi`, a worker's failed `read_q4k_block` returns fro
 - This review does not establish that any one finding explains the ~32% gap.
 - The AVX-512 code's existence is not evidence that it ran in the H05 tournament.
 - No performance change should be merged on the basis of static inspection alone.
+
+
+## Model-path findings that affect the benchmark interpretation
+
+### P1 — Current Qwen3.5 graph is explicitly first-token-only
+
+`qwen35_model::forward_first_token` rejects any state whose position is not zero. The full-attention path also rejects nonzero positions and documents that RoPE/KV reads for later tokens are not implemented. This means the current native model path cannot yet produce a real autoregressive sequence with evolving KV cache. A first-token full-graph forward is useful for numerical/kernel diagnosis, but it is not a complete generation benchmark.
+
+**Action:** keep the first-token path as a diagnostic gate. The decisive end-to-end gate must add later-token RoPE, full-attention KV-cache reads/writes, recurrent-state advancement, stop/token handling, and paired autoregressive generation against llama.cpp before claiming full-model decode performance.
+
+### P1 — Projection hot path allocates a new output vector for every projection
+
+Both full-attention and recurrent layer paths call a local `project` wrapper that returns a newly allocated `Vec<f32>`; the Q4_K GEMV implementation itself allocates its output vector and a fresh Q8_K activation vector. The surrounding layer also allocates normalized vectors, split Q/G vectors, Q/K buffers, FFN intermediates and residual outputs.
+
+**Action:** after correctness is locked, introduce reusable per-sequence/per-layer scratch buffers and an `*_into` projection API so output and activation storage can be reused. Avoid unsafe aliasing; prove buffer lifetime and non-overlap. Measure allocation count/bytes and wall-time contribution before and after.
+
+### P2 — Scalar transformer operators may dominate outside MUL_MAT
+
+`ops.rs` explicitly describes its RMSNorm, residual, SwiGLU and related operators as scalar correctness baselines. The model executes these operators repeatedly around each projection. Even a faster Q4_K kernel may not translate linearly into full-model speed if vector operations, repeated tensor lookup, conversion and allocation dominate.
+
+**Action:** profile the whole graph by operator family. Optimize only the measured top contributors, preserving the pinned GGML accumulation order where token parity depends on it.
