@@ -1,0 +1,285 @@
+name: H07 50-idea tournament — CPU tuning stage
+
+on:
+  push:
+    branches:
+      - tournament/h07-50-idea-sweep
+    paths:
+      - '.github/workflows/h07-50-idea-tournament.yml'
+      - 'engine/ronin-core/**'
+      - 'engine/bench/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: h07-50-idea-tournament
+  cancel-in-progress: false
+
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+
+jobs:
+  paired-ab:
+    name: "${{ matrix.id }} · ${{ matrix.hypothesis }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - id: H07
+            hypothesis: exact H07 baseline (native, 2 workers, threshold 1024)
+            workers: 2
+            min_rows: 1024
+          - id: W1
+            hypothesis: native codegen, 1 Q4K worker
+            workers: 1
+            min_rows: 1024
+          - id: W2
+            hypothesis: native codegen, 2 Q4K workers
+            workers: 2
+            min_rows: 1024
+          - id: W3
+            hypothesis: native codegen, 3 Q4K workers
+            workers: 3
+            min_rows: 1024
+          - id: W4
+            hypothesis: native codegen, 4 Q4K workers
+            workers: 4
+            min_rows: 1024
+          - id: T128
+            hypothesis: 4 workers, parallel threshold 128 rows
+            workers: 4
+            min_rows: 128
+          - id: T256
+            hypothesis: 4 workers, parallel threshold 256 rows
+            workers: 4
+            min_rows: 256
+          - id: T512
+            hypothesis: 4 workers, parallel threshold 512 rows
+            workers: 4
+            min_rows: 512
+          - id: T2048
+            hypothesis: 4 workers, parallel threshold 2048 rows
+            workers: 4
+            min_rows: 2048
+          - id: W3T256
+            hypothesis: combination: 3 workers + 256-row threshold
+            workers: 3
+            min_rows: 256
+          - id: W4T512
+            hypothesis: combination: 4 workers + 512-row threshold
+            workers: 4
+            min_rows: 512
+
+    steps:
+      - name: Download exact H07 source snapshot
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_REF: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" -o "$RUNNER_TEMP/source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify fixed runner and four-core affinity
+        run: |
+          set -euo pipefail
+          lscpu | tee runner-cpu.txt
+          nproc
+          taskset -c 0-3 true
+          echo "runner=$(lscpu | grep 'Model name' | head -1)" >> "$GITHUB_STEP_SUMMARY"
+          echo "allowed=$(taskset -pc $$)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Restore pinned model cache
+        uses: actions/cache@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify pinned model
+        run: |
+          set -euo pipefail
+          mkdir -p models artifacts
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+
+      - name: Restore pinned llama.cpp build cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llama-build
+          key: llama-qwen35-${{ runner.os }}-ubuntu24-${{ env.UPSTREAM_COMMIT }}-native-openmp-off
+
+      - name: Fetch and build pinned llama.cpp
+        run: |
+          set -euo pipefail
+          if [[ ! -d "$RUNNER_TEMP/llama-upstream/.git" ]]; then
+            git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-upstream"
+          fi
+          git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
+          cmake -S "$RUNNER_TEMP/llama-upstream" -B "$RUNNER_TEMP/llama-build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build "$RUNNER_TEMP/llama-build" --target llama -j4
+
+      - name: Compile llama full-model reference
+        run: |
+          set -euo pipefail
+          c++ -O3 -DNDEBUG -std=c++17 \
+            -I "$RUNNER_TEMP/llama-upstream/include" -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            engine/bench/llama_qwen35_full_model_bench.cpp \
+            -L "$RUNNER_TEMP/llama-build/bin" -Wl,-rpath,"$RUNNER_TEMP/llama-build/bin" \
+            -lllama -lggml-base -o artifacts/llama-full-model-bench
+
+      - name: Build H07-native Ronin candidate
+        env:
+          RUSTFLAGS: "-C target-cpu=native"
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path engine/ronin-core/Cargo.toml --bin full_model_bench
+
+      - name: Capture shared token ID
+        run: |
+          set -euo pipefail
+          cat > artifacts/token_id.cpp <<'EOF'
+          #include "llama.h"
+          #include <cstdio>
+          #include <string>
+          #include <vector>
+          int main(int argc, char ** argv) {
+            if (argc != 2) return 64;
+            llama_backend_init();
+            auto p = llama_model_default_params(); p.n_gpu_layers = 0;
+            auto * m = llama_model_load_from_file(argv[1], p); if (!m) return 1;
+            const auto * v = llama_model_get_vocab(m);
+            const std::string s = "Hello"; std::vector<llama_token> t(16);
+            int n = llama_tokenize(v, s.data(), (int)s.size(), t.data(), (int)t.size(), false, true);
+            if (n <= 0) return 2;
+            std::printf("%d\\n", t[0]);
+            llama_model_free(m); llama_backend_free(); return 0;
+          }
+          EOF
+          c++ -O2 -std=c++17 -I "$RUNNER_TEMP/llama-upstream/include" -I "$RUNNER_TEMP/llama-upstream/ggml/include" artifacts/token_id.cpp -L "$RUNNER_TEMP/llama-build/bin" -Wl,-rpath,"$RUNNER_TEMP/llama-build/bin" -lllama -lggml-base -o artifacts/token-id
+          artifacts/token-id "models/$MODEL_FILE" > artifacts/token-id.txt
+
+      - name: Run five alternating paired full-model trials
+        env:
+          BENCH_THREADS: 4
+          OMP_NUM_THREADS: 4
+          MKL_NUM_THREADS: 4
+          RONIN_Q4K_WORKERS: ${{ matrix.workers }}
+          RONIN_Q4K_MIN_ROWS: ${{ matrix.min_rows }}
+          CANDIDATE_ID: ${{ matrix.id }}
+          HYPOTHESIS: ${{ matrix.hypothesis }}
+        run: |
+          set -euo pipefail
+          echo "candidate=$CANDIDATE_ID" | tee artifacts/ab-summary.txt
+          echo "hypothesis=$HYPOTHESIS" | tee -a artifacts/ab-summary.txt
+          echo "ronin_q4k_workers=$RONIN_Q4K_WORKERS" | tee -a artifacts/ab-summary.txt
+          echo "ronin_q4k_min_rows=$RONIN_Q4K_MIN_ROWS" | tee -a artifacts/ab-summary.txt
+          echo "llama_threads=$BENCH_THREADS" | tee -a artifacts/ab-summary.txt
+          echo "ronin_build=release -C target-cpu=native" | tee -a artifacts/ab-summary.txt
+          echo "token_id=$(cat artifacts/token-id.txt)" | tee -a artifacts/ab-summary.txt
+          for i in 1 2 3 4 5; do
+            if (( i % 2 == 1 )); then
+              taskset -c 0-3 artifacts/llama-full-model-bench "models/$MODEL_FILE" > "artifacts/llama-$i.txt"
+              taskset -c 0-3 env BENCH_THREADS=4 RONIN_Q4K_WORKERS="$RONIN_Q4K_WORKERS" RONIN_Q4K_MIN_ROWS="$RONIN_Q4K_MIN_ROWS" engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" artifacts/token-id.txt > "artifacts/ronin-$i.txt"
+            else
+              taskset -c 0-3 env BENCH_THREADS=4 RONIN_Q4K_WORKERS="$RONIN_Q4K_WORKERS" RONIN_Q4K_MIN_ROWS="$RONIN_Q4K_MIN_ROWS" engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" artifacts/token-id.txt > "artifacts/ronin-$i.txt"
+              taskset -c 0-3 artifacts/llama-full-model-bench "models/$MODEL_FILE" > "artifacts/llama-$i.txt"
+            fi
+          done
+          python3 - <<'PY' | tee -a artifacts/ab-summary.txt
+          import glob, re, statistics
+          def read(pattern, key):
+              out=[]
+              for p in sorted(glob.glob(pattern)):
+                  s=open(p, encoding="utf-8").read()
+                  m=re.search(r"^"+re.escape(key)+r"=(.+)$",s,re.M)
+                  if not m: raise SystemExit(f"missing {key} in {p}")
+                  out.append(m.group(1).strip())
+              return out
+          l=list(map(float,read("artifacts/llama-*.txt","tokens_per_second")))
+          r=list(map(float,read("artifacts/ronin-*.txt","tokens_per_second")))
+          lt=read("artifacts/llama-*.txt","greedy_next_token_id")
+          rt=read("artifacts/ronin-*.txt","greedy_next_token_id")
+          parity=all(a==b for a,b in zip(lt,rt))
+          ratio=statistics.median(r)/statistics.median(l)
+          print(f"llama_median_tokens_per_second={statistics.median(l):.5f}")
+          print(f"ronin_median_tokens_per_second={statistics.median(r):.5f}")
+          print(f"paired_median_speed_ratio={ratio:.5f}")
+          print(f"paired_speed_delta_percent={(ratio-1)*100:.2f}")
+          print(f"all_five_token_parity={'PASS' if parity else 'FAIL'}")
+          print(f"all_five_llama_tokens={','.join(lt)}")
+          print(f"all_five_ronin_tokens={','.join(rt)}")
+          print("scope=Qwen3.5-4B full-model single-token forward; not autoregressive generation")
+          PY
+          grep -q '^all_five_token_parity=PASS$' artifacts/ab-summary.txt
+
+      - name: Upload candidate evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h07-sweep-${{ matrix.id }}
+          path: |
+            artifacts/
+            runner-cpu.txt
+          if-no-files-found: warn
+          retention-days: 30
+
+  rank:
+    name: Rank valid H07 tuning candidates
+    runs-on: ubuntu-24.04
+    needs: paired-ab
+    if: always()
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: h07-sweep-*
+          path: results
+          merge-multiple: false
+      - name: Build ranking
+        run: |
+          python3 - <<'PY' | tee ranking.md
+          import glob
+          rows=[]
+          for p in glob.glob("results/**/ab-summary.txt",recursive=True):
+              d={}
+              for line in open(p,encoding="utf-8"):
+                  if "=" in line:
+                      k,v=line.strip().split("=",1); d[k]=v
+              if d.get("all_five_token_parity")=="PASS" and "paired_median_speed_ratio" in d:
+                  rows.append(d)
+          rows.sort(key=lambda d:float(d["paired_median_speed_ratio"]),reverse=True)
+          print("# H07 CPU tuning tournament")
+          print()
+          print("| Rank | Candidate | Workers | Min rows | Ronin median tok/s | llama median tok/s | Ratio | Delta |")
+          print("|---:|---|---:|---:|---:|---:|---:|---:|")
+          for i,d in enumerate(rows,1):
+              print(f"| {i} | {d['candidate']} | {d['ronin_q4k_workers']} | {d['ronin_q4k_min_rows']} | {d['ronin_median_tokens_per_second']} | {d['llama_median_tokens_per_second']} | {d['paired_median_speed_ratio']}x | {d['paired_speed_delta_percent']}% |")
+          if rows:
+              print()
+              print(f"Provisional winner: **{rows[0]['candidate']}**. Requires a separate repeat-confirmation before promotion.")
+          else:
+              print("No candidate passed all-five token parity.")
+          print()
+          print("Scope: single-token full-model forward only; this is not autoregressive decode or KV-cache generation.")
+          PY
+          cat ranking.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h07-sweep-ranking
+          path: ranking.md
+          retention-days: 30
