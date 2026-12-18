@@ -19,6 +19,21 @@ pub fn forward_recurrent_layer_token(
     layer_index: usize,
     hidden: &[f32],
 ) -> Result<Vec<f32>, String> {
+    forward_recurrent_layer_token_trace(store, state, config, layer_index, hidden, |_, _| {})
+}
+
+/// Executes a recurrent block and exposes named intermediate tensors for numerical diagnosis.
+pub fn forward_recurrent_layer_token_trace<F>(
+    store: &Qwen35TensorStore<'_>,
+    state: &mut Qwen35SequenceState,
+    config: &Qwen35Config,
+    layer_index: usize,
+    hidden: &[f32],
+    mut trace: F,
+) -> Result<Vec<f32>, String>
+where
+    F: FnMut(&str, &[f32]),
+{
     if layer_index >= config.block_count || !config.recurrent_layers[layer_index] {
         return Err(format!("Qwen3.5 layer {layer_index} is not a recurrent layer"));
     }
@@ -35,11 +50,16 @@ pub fn forward_recurrent_layer_token(
     let epsilon = config.rms_norm_epsilon;
     let attn_norm_weight = read_f32_vector(store, &format!("blk.{layer_index}.attn_norm.weight"))?;
     let normalized_input = rms_norm(hidden, &attn_norm_weight, epsilon)?;
+    trace("attn_norm", &normalized_input);
 
     let qkv = project(store, &format!("blk.{layer_index}.attn_qkv.weight"), &normalized_input)?;
     let z = project(store, &format!("blk.{layer_index}.attn_gate.weight"), &normalized_input)?;
     let alpha = project(store, &format!("blk.{layer_index}.ssm_alpha.weight"), &normalized_input)?;
     let beta_logits = project(store, &format!("blk.{layer_index}.ssm_beta.weight"), &normalized_input)?;
+    trace("linear_attn_qkv_mixed", &qkv);
+    trace("z", &z);
+    trace("alpha", &alpha);
+    trace("beta", &beta_logits);
 
     let key_dim = config.ssm_state_size;
     let key_heads = config.ssm_group_count;
@@ -76,6 +96,8 @@ pub fn forward_recurrent_layer_token(
         .map(|((&alpha_value, &bias), &a)| softplus(alpha_value + bias) * a)
         .collect();
     let beta: Vec<f32> = beta_logits.iter().map(|&value| sigmoid(value)).collect();
+    trace("gate", &gate);
+    trace("beta_sigmoid", &beta);
 
     let conv_weights = read_f32_vector(store, &format!("blk.{layer_index}.ssm_conv1d.weight"))?;
     let conv_channels = expected_qkv;
@@ -90,7 +112,9 @@ pub fn forward_recurrent_layer_token(
             1,
         )?
     };
+    trace("conv_output_raw", &conv_raw);
     let conv_output: Vec<f32> = conv_raw.iter().map(|&value| silu(value)).collect();
+    trace("conv_output_silu", &conv_output);
 
     let q_raw = &conv_output[..key_width];
     let k_raw = &conv_output[key_width..key_width * 2];
@@ -103,6 +127,10 @@ pub fn forward_recurrent_layer_token(
         query[start..end].copy_from_slice(&gdn_l2_norm(&q_raw[start..end], epsilon)?);
         key[start..end].copy_from_slice(&gdn_l2_norm(&k_raw[start..end], epsilon)?);
     }
+
+    trace("q_conv_predelta", &query);
+    trace("k_conv_predelta", &key);
+    trace("v_conv_predelta", v);
 
     let mut gdn_output = {
         let layer_state = state.recurrent_layer_mut(layer_index)?;
@@ -123,6 +151,7 @@ pub fn forward_recurrent_layer_token(
         )?
     };
 
+    trace("attn_output", &gdn_output);
     let ssm_norm_weight = read_f32_vector(store, &format!("blk.{layer_index}.ssm_norm.weight"))?;
     if ssm_norm_weight.len() != value_dim {
         return Err("Qwen3.5 SSM output norm weight shape mismatch".into());
@@ -139,19 +168,28 @@ pub fn forward_recurrent_layer_token(
         gdn_output[start..end].copy_from_slice(&normalized);
     }
 
+    trace("final_output", &gdn_output);
     let linear_output = project(store, &format!("blk.{layer_index}.ssm_out.weight"), &gdn_output)?;
+    trace("linear_attn_out", &linear_output);
     if linear_output.len() != config.embedding_length {
         return Err("Qwen3.5 recurrent output projection shape mismatch".into());
     }
     let attention_residual = residual_add(hidden, &linear_output)?;
+    trace("attn_residual", &attention_residual);
 
     let post_norm_weight = read_f32_vector(store, &format!("blk.{layer_index}.post_attention_norm.weight"))?;
     let post_norm = rms_norm(&attention_residual, &post_norm_weight, epsilon)?;
+    trace("attn_post_norm", &post_norm);
     let ffn_gate = project(store, &format!("blk.{layer_index}.ffn_gate.weight"), &post_norm)?;
     let ffn_up = project(store, &format!("blk.{layer_index}.ffn_up.weight"), &post_norm)?;
+    trace("ffn_gate", &ffn_gate);
+    trace("ffn_up", &ffn_up);
     let ffn_hidden = swiglu(&ffn_gate, &ffn_up)?;
+    trace("ffn_hidden", &ffn_hidden);
     let ffn_output = project(store, &format!("blk.{layer_index}.ffn_down.weight"), &ffn_hidden)?;
+    trace("ffn_out", &ffn_output);
     let output = residual_add(&attention_residual, &ffn_output)?;
+    trace("post_ffn", &output);
     if output.iter().any(|value| !value.is_finite()) {
         return Err(format!("Qwen3.5 recurrent layer {layer_index} produced non-finite output"));
     }
