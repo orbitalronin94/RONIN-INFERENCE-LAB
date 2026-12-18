@@ -17,7 +17,7 @@ struct TraceCapture {
 static bool trace_eval_callback(ggml_tensor * tensor, bool ask, void * user_data) {
     auto * capture = static_cast<TraceCapture *>(user_data);
     const std::string name(tensor->name);
-    const bool target_layer = name.ends_with("-28") || name.ends_with("-30");
+    const bool target_layer = (name.size() >= 3 && (name.compare(name.size() - 3, 3, "-28") == 0 || name.compare(name.size() - 3, 3, "-30") == 0));
     if (!target_layer || tensor->type != GGML_TYPE_F32) return false;
     static const std::array<const char *, 20> wanted = {
         "attn_norm", "linear_attn_qkv_mixed", "z", "alpha", "beta",
