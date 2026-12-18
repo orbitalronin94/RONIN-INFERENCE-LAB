@@ -1,0 +1,287 @@
+name: Ronin Qwen3.5 10-way paired A/B tournament
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/ronin-native-engine-v1
+    paths:
+      - 'engine/ronin-core/**'
+      - 'engine/bench/**'
+      - '.github/workflows/ronin-qwen35-10way-ab-tournament.yml'
+
+permissions:
+  contents: read
+
+# Keep one tournament at a time; all ten matrix candidates run concurrently.
+concurrency:
+  group: ronin-qwen35-10way-ab-tournament
+  cancel-in-progress: false
+
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+
+jobs:
+  paired-ab:
+    name: "${{ matrix.id }} · ${{ matrix.hypothesis }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        include:
+          - id: H01
+            hypothesis: single-core baseline
+            threads: 1
+            cpu_set: "0"
+            rustflags: ""
+          - id: H02
+            hypothesis: two contiguous cores
+            threads: 2
+            cpu_set: "0-1"
+            rustflags: ""
+          - id: H03
+            hypothesis: two separated cores
+            threads: 2
+            cpu_set: "0,2"
+            rustflags: ""
+          - id: H04
+            hypothesis: three contiguous cores
+            threads: 3
+            cpu_set: "0-2"
+            rustflags: ""
+          - id: H05
+            hypothesis: three spread cores
+            threads: 3
+            cpu_set: "0,2-3"
+            rustflags: ""
+          - id: H06
+            hypothesis: four-core release baseline
+            threads: 4
+            cpu_set: "0-3"
+            rustflags: ""
+          - id: H07
+            hypothesis: four-core native CPU codegen
+            threads: 4
+            cpu_set: "0-3"
+            rustflags: "-C target-cpu=native"
+          - id: H08
+            hypothesis: four-core x86-64-v3 codegen
+            threads: 4
+            cpu_set: "0-3"
+            rustflags: "-C target-cpu=x86-64-v3"
+          - id: H09
+            hypothesis: four-core single codegen unit
+            threads: 4
+            cpu_set: "0-3"
+            rustflags: "-C codegen-units=1"
+          - id: H10
+            hypothesis: four-core thin LTO
+            threads: 4
+            cpu_set: "0-3"
+            rustflags: "-C lto=thin"
+
+    steps:
+      - name: Download exact source snapshot
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_REF: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" -o "$RUNNER_TEMP/source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify runner CPU topology
+        run: |
+          set -euo pipefail
+          echo "runner=$(lscpu | grep 'Model name' | head -1)" | tee artifacts-topology.txt
+          echo "online_cpus=$(nproc)" | tee -a artifacts-topology.txt
+          echo "allowed_cpus=$(taskset -pc $$)" | tee -a artifacts-topology.txt
+          taskset -c "${{ matrix.cpu_set }}" true
+
+      - name: Restore pinned model cache
+        uses: actions/cache@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify pinned model
+        run: |
+          set -euo pipefail
+          mkdir -p models artifacts
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+
+      - name: Restore pinned llama.cpp build cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llama-upstream/build
+          key: llama-qwen35-${{ runner.os }}-ubuntu24-${{ env.UPSTREAM_COMMIT }}-native-openmp-off
+
+      - name: Fetch and build pinned llama.cpp
+        run: |
+          set -euo pipefail
+          if [[ ! -d "$RUNNER_TEMP/llama-upstream/.git" ]]; then
+            git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-upstream"
+          fi
+          git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
+          cmake -S "$RUNNER_TEMP/llama-upstream" -B "$RUNNER_TEMP/llama-upstream/build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build "$RUNNER_TEMP/llama-upstream/build" --target llama -j4
+
+      - name: Compile llama.cpp full-model benchmark
+        run: |
+          set -euo pipefail
+          c++ -O3 -DNDEBUG -std=c++17 \
+            -I "$RUNNER_TEMP/llama-upstream/include" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            engine/bench/llama_qwen35_full_model_bench.cpp \
+            -L "$RUNNER_TEMP/llama-upstream/build/bin" \
+            -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" \
+            -lllama -lggml-base -o artifacts/llama-full-model-bench
+
+      - name: Build Ronin candidate
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+          OMP_NUM_THREADS: ${{ matrix.threads }}
+          MKL_NUM_THREADS: ${{ matrix.threads }}
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path engine/ronin-core/Cargo.toml --bin full_model_bench
+
+      - name: Capture shared token ID
+        run: |
+          set -euo pipefail
+          cat > artifacts/token_id.cpp <<'EOF'
+          #include "llama.h"
+          #include <cstdio>
+          #include <string>
+          #include <vector>
+          int main(int argc, char ** argv) {
+            if (argc != 2) return 64;
+            llama_backend_init();
+            auto p = llama_model_default_params(); p.n_gpu_layers = 0;
+            auto * m = llama_model_load_from_file(argv[1], p); if (!m) return 1;
+            const auto * v = llama_model_get_vocab(m);
+            const std::string s = "Hello"; std::vector<llama_token> t(16);
+            int n = llama_tokenize(v, s.data(), (int)s.size(), t.data(), (int)t.size(), false, true);
+            if (n <= 0) return 2;
+            std::printf("%d\n", t[0]);
+            llama_model_free(m); llama_backend_free(); return 0;
+          }
+          EOF
+          c++ -O2 -std=c++17 -I "$RUNNER_TEMP/llama-upstream/include" -I "$RUNNER_TEMP/llama-upstream/ggml/include" artifacts/token_id.cpp -L "$RUNNER_TEMP/llama-upstream/build/bin" -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" -lllama -lggml-base -o artifacts/token-id
+          artifacts/token-id "models/$MODEL_FILE" > artifacts/token-id.txt
+
+      - name: Run paired A/B under identical CPU affinity and thread count
+        env:
+          BENCH_THREADS: ${{ matrix.threads }}
+          OMP_NUM_THREADS: ${{ matrix.threads }}
+          MKL_NUM_THREADS: ${{ matrix.threads }}
+          CPU_SET: ${{ matrix.cpu_set }}
+          CANDIDATE_ID: ${{ matrix.id }}
+          HYPOTHESIS: ${{ matrix.hypothesis }}
+        run: |
+          set -euo pipefail
+          echo "candidate=$CANDIDATE_ID" | tee artifacts/ab-summary.txt
+          echo "hypothesis=$HYPOTHESIS" | tee -a artifacts/ab-summary.txt
+          echo "threads=$BENCH_THREADS" | tee -a artifacts/ab-summary.txt
+          echo "cpu_set=$CPU_SET" | tee -a artifacts/ab-summary.txt
+          cat artifacts-topology.txt | tee -a artifacts/ab-summary.txt
+          echo "token_id=$(cat artifacts/token-id.txt)" | tee -a artifacts/ab-summary.txt
+          taskset -c "$CPU_SET" artifacts/llama-full-model-bench "models/$MODEL_FILE" | tee artifacts/llama-full-model-bench.txt
+          taskset -c "$CPU_SET" engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" artifacts/token-id.txt | tee artifacts/ronin-full-model-bench.txt
+          LLAMA_TPS=$(sed -n 's/^tokens_per_second=//p' artifacts/llama-full-model-bench.txt)
+          RONIN_TPS=$(sed -n 's/^tokens_per_second=//p' artifacts/ronin-full-model-bench.txt)
+          LLAMA_TOKEN=$(sed -n 's/^greedy_next_token_id=//p' artifacts/llama-full-model-bench.txt)
+          RONIN_TOKEN=$(sed -n 's/^greedy_next_token_id=//p' artifacts/ronin-full-model-bench.txt)
+          python3 - "$LLAMA_TPS" "$RONIN_TPS" "$LLAMA_TOKEN" "$RONIN_TOKEN" <<'PY' | tee -a artifacts/ab-summary.txt
+          import sys
+          llama, ronin = map(float, sys.argv[1:3])
+          lt, rt = sys.argv[3:5]
+          ratio = ronin / llama
+          print(f"llama_tokens_per_second={llama:.5f}")
+          print(f"ronin_tokens_per_second={ronin:.5f}")
+          print(f"ronin_over_llama_speed_ratio={ratio:.5f}")
+          print(f"ronin_speed_delta_percent={(ratio - 1) * 100:.2f}")
+          print(f"greedy_token_match={'PASS' if lt == rt else 'FAIL'}")
+          print(f"target_1_10x={'PASS' if ratio >= 1.10 and lt == rt else 'NOT_MET'}")
+          print("scope=full-model single-token forward; not autoregressive generation")
+          PY
+          test -n "$LLAMA_TPS" && test -n "$RONIN_TPS"
+
+      - name: Upload candidate evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-qwen35-hypothesis-${{ matrix.id }}
+          path: |
+            artifacts/
+            artifacts-topology.txt
+          if-no-files-found: warn
+          retention-days: 30
+
+  rank-results:
+    name: Rank the ten paired candidates
+    runs-on: ubuntu-24.04
+    needs: paired-ab
+    if: always()
+    steps:
+      - name: Download candidate evidence
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ronin-qwen35-hypothesis-*
+          path: results
+          merge-multiple: false
+
+      - name: Rank valid candidates
+        run: |
+          python3 - <<'PY' | tee ranking.md
+          import glob, os, re
+          rows = []
+          for path in glob.glob("results/**/ab-summary.txt", recursive=True):
+              data = {}
+              for line in open(path, encoding="utf-8"):
+                  if "=" in line:
+                      k, v = line.strip().split("=", 1)
+                      data[k] = v
+              if "ronin_over_llama_speed_ratio" in data and data.get("greedy_token_match") == "PASS":
+                  rows.append(data)
+          rows.sort(key=lambda x: float(x["ronin_over_llama_speed_ratio"]), reverse=True)
+          print("# Qwen3.5 10-way A/B ranking")
+          print()
+          print("| Rank | Candidate | Hypothesis | Ronin tok/s | llama tok/s | Delta | Token parity |")
+          print("|---:|---|---|---:|---:|---:|---|")
+          for i, r in enumerate(rows, 1):
+              print(f"| {i} | {r.get('candidate','?')} | {r.get('hypothesis','?')} | {r['ronin_tokens_per_second']} | {r['llama_tokens_per_second']} | {r['ronin_speed_delta_percent']}% | PASS |")
+          if rows:
+              winner = rows[0]
+              print()
+              print(f"Best measured candidate: **{winner['candidate']} — {winner['hypothesis']}**")
+              print(f"Speed ratio: {winner['ronin_over_llama_speed_ratio']}x; delta: {winner['ronin_speed_delta_percent']}%.")
+              print("Promotion rule: rerun the winner in repeated paired trials and require stable token parity before adopting it.")
+          else:
+              print("No candidate produced a complete result with greedy-token parity.")
+          print()
+          print("Scope limitation: these are full-model single-token forward measurements, not autoregressive generation benchmarks.")
+          PY
+          cat ranking.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload tournament ranking
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-qwen35-10way-ranking
+          path: ranking.md
+          if-no-files-found: warn
+          retention-days: 30
