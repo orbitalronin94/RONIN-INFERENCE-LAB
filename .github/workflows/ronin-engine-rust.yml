@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/ronin-native-engine-v1
+      - experiment/q8-activation-reuse
   workflow_dispatch:
 
 permissions:
