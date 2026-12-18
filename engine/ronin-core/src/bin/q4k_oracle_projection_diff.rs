@@ -1,5 +1,6 @@
 use ronin_core::gguf::{MappedFile, ReadOptions};
 use ronin_core::q4k::{q4k_gemv_f32, q4k_gemv_ggml_reference};
+use ronin_core::q8_0::q8_0_gemv_f32;
 use ronin_core::qwen35_config::Qwen35Config;
 use ronin_core::qwen35_tensors::Qwen35TensorStore;
 use std::env;
@@ -45,29 +46,45 @@ fn compare_projection(
 ) -> Result<(), String> {
     let tensor_name = format!("blk.{layer}.{tensor_suffix}.weight");
     let tensor = store.tensor(&tensor_name)?;
-    if tensor.ggml_type() != 12 {
-        println!("projection={tensor_name} skipped_non_q4k_type={}", tensor.ggml_type());
-        return Ok(());
-    }
     let oracle_input = read_vector(&oracle_dir.join(format!("{input_stage}-{layer}.f32")))?;
     let ronin_input = read_vector(&ronin_dir.join(format!("{input_stage}-{layer}.f32")))?;
     let expected = read_vector(&oracle_dir.join(format!("{output_stage}-{layer}.f32")))?;
 
     for (input_label, input) in [("oracle_input", oracle_input.as_slice()), ("ronin_input", ronin_input.as_slice())] {
-        let native = q4k_gemv_f32(tensor.bytes(), tensor.dimensions(), input)
-            .map_err(|error| format!("native {tensor_name} failed: {error}"))?;
-        let reference = q4k_gemv_ggml_reference(tensor.bytes(), tensor.dimensions(), input)
-            .map_err(|error| format!("GGML-reference {tensor_name} failed: {error}"))?;
+        let (native, reference) = match tensor.ggml_type() {
+            12 => (
+                q4k_gemv_f32(tensor.bytes(), tensor.dimensions(), input)
+                    .map_err(|error| format!("native Q4_K {tensor_name} failed: {error}"))?,
+                Some(q4k_gemv_ggml_reference(tensor.bytes(), tensor.dimensions(), input)
+                    .map_err(|error| format!("GGML-reference Q4_K {tensor_name} failed: {error}"))?),
+            ),
+            8 => (
+                q8_0_gemv_f32(tensor.bytes(), tensor.dimensions(), input)
+                    .map_err(|error| format!("native Q8_0 {tensor_name} failed: {error}"))?,
+                None,
+            ),
+            kind => {
+                println!("projection={tensor_name} skipped_unsupported_type={kind}");
+                return Ok(());
+            }
+        };
         let (native_max, native_rmse) = error_metrics(&native, &expected)?;
-        let (reference_max, reference_rmse) = error_metrics(&reference, &expected)?;
-        let (simd_max, simd_rmse) = error_metrics(&native, &reference)?;
         let native_pass = native_max <= MAX_ABS_TOLERANCE && native_rmse <= RMSE_TOLERANCE;
-        let reference_pass = reference_max <= MAX_ABS_TOLERANCE && reference_rmse <= RMSE_TOLERANCE;
-        println!(
-            "projection={tensor_name} input={input_label} native_max_abs={native_max:.9e} native_rmse={native_rmse:.9e} reference_max_abs={reference_max:.9e} reference_rmse={reference_rmse:.9e} native_vs_reference_max_abs={simd_max:.9e} native_vs_reference_rmse={simd_rmse:.9e} native_matches_llama={} ggml_reference_matches_llama={}",
-            if native_pass { "PASS" } else { "FAIL" },
-            if reference_pass { "PASS" } else { "FAIL" }
-        );
+        if let Some(reference) = reference {
+            let (reference_max, reference_rmse) = error_metrics(&reference, &expected)?;
+            let (simd_max, simd_rmse) = error_metrics(&native, &reference)?;
+            let reference_pass = reference_max <= MAX_ABS_TOLERANCE && reference_rmse <= RMSE_TOLERANCE;
+            println!(
+                "projection={tensor_name} type=Q4_K input={input_label} native_max_abs={native_max:.9e} native_rmse={native_rmse:.9e} reference_max_abs={reference_max:.9e} reference_rmse={reference_rmse:.9e} native_vs_reference_max_abs={simd_max:.9e} native_vs_reference_rmse={simd_rmse:.9e} native_matches_llama={} ggml_reference_matches_llama={}",
+                if native_pass { "PASS" } else { "FAIL" },
+                if reference_pass { "PASS" } else { "FAIL" }
+            );
+        } else {
+            println!(
+                "projection={tensor_name} type=Q8_0 input={input_label} native_max_abs={native_max:.9e} native_rmse={native_rmse:.9e} native_matches_llama={}",
+                if native_pass { "PASS" } else { "FAIL" }
+            );
+        }
     }
     Ok(())
 }
@@ -86,7 +103,7 @@ fn run(model_path: &str, oracle_dir: &str, ronin_dir: &str) -> Result<(), String
         compare_projection(&store, oracle_dir, ronin_dir, layer, "ffn_up", "attn_post_norm", "ffn_up")?;
         compare_projection(&store, oracle_dir, ronin_dir, layer, "ffn_down", "ffn_swiglu", "ffn_out")?;
     }
-    println!("q4k_oracle_projection_diagnostics=COMPLETE");
+    println!("qwen35_oracle_projection_diagnostics=COMPLETE");
     Ok(())
 }
 
@@ -99,7 +116,7 @@ fn main() -> std::process::ExitCode {
     match run(&args[1], &args[2], &args[3]) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("Q4_K oracle projection diagnostic failed: {error}");
+            eprintln!("Qwen3.5 oracle projection diagnostic failed: {error}");
             std::process::ExitCode::FAILURE
         }
     }
