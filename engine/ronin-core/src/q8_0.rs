@@ -137,12 +137,42 @@ pub extern "C" fn ronin_q8_0_simd_kind_ffi() -> u8 {
 }
 
 fn q8_0_simd_kind() -> u8 {
-    #[cfg(target_arch = "x86_64")]
-    {
-        if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c") { 1 } else { 0 }
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    { 0 }
+    use std::sync::OnceLock;
+    static KIND: OnceLock<u8> = OnceLock::new();
+    *KIND.get_or_init(|| {
+        #[cfg(target_arch = "x86_64")]
+        {
+            let avx2 = std::is_x86_feature_detected!("avx2")
+                && std::is_x86_feature_detected!("fma")
+                && std::is_x86_feature_detected!("f16c");
+            let avxvnni = avx2 && std::is_x86_feature_detected!("avxvnni");
+            let avx512vnni = avx2
+                && std::is_x86_feature_detected!("avx512f")
+                && std::is_x86_feature_detected!("avx512vl")
+                && std::is_x86_feature_detected!("avx512vnni");
+            match std::env::var("RONIN_Q8_SIMD").as_deref() {
+                Ok("scalar") => 0,
+                Ok("avx2") => if avx2 { 1 } else { 0 },
+                Ok("avxvnni") => if avxvnni { 2 } else if avx2 { 1 } else { 0 },
+                Ok("avx512") => if avx512vnni { 3 } else if avxvnni { 2 } else if avx2 { 1 } else { 0 },
+                _ => if avx512vnni { 3 } else if avxvnni { 2 } else if avx2 { 1 } else { 0 },
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        { 0 }
+    })
+}
+
+fn q8_0_parallel_config() -> (usize, usize) {
+    use std::sync::OnceLock;
+    static CONFIG: OnceLock<(usize, usize)> = OnceLock::new();
+    *CONFIG.get_or_init(|| {
+        let workers = std::env::var("RONIN_Q8_WORKERS").ok()
+            .and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).clamp(1, 4);
+        let min_rows = std::env::var("RONIN_Q8_MIN_ROWS").ok()
+            .and_then(|v| v.parse::<usize>().ok()).unwrap_or(1024);
+        (workers, min_rows)
+    })
 }
 
 
@@ -238,7 +268,7 @@ unsafe fn dot_q8_0_row_avx512vnni(x: *const u8, y: *const u8, blocks: usize) -> 
 }
 
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma,f16c")]
+#[target_feature(enable = "avx2,avxvnni,fma,f16c")]
 unsafe fn dot_q8_0_row_avxvnni(x: *const u8, y: *const u8, blocks: usize) -> f32 {
     use std::arch::x86_64::*;
     let mut acc0 = _mm256_setzero_ps();
@@ -476,13 +506,40 @@ pub fn q8_0_gemv_f32(
 
     let row_bytes = blocks_per_row * Q8_0_BLOCK_BYTES;
     let mut output = vec![0.0f32; rows];
-    // Resolve CPUID once per GEMV rather than once per output row.
+    // Resolve SIMD capability and worker policy once per process/GEMV.
     let simd_kind = q8_0_simd_kind();
+    let (worker_limit, min_rows) = q8_0_parallel_config();
+    let workers = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1)
+        .min(worker_limit)
+        .min(rows);
     let kernel_start = profile_enabled.then(std::time::Instant::now);
-    for (row, result) in output.iter_mut().enumerate() {
-        let row_start = row * row_bytes;
-        *result = dot_q8_0_row_bytes_with_kind(
-            &tensor[row_start..row_start + row_bytes], &activations, simd_kind);
+    if workers > 1 && rows >= min_rows {
+        let rows_per_worker = rows.div_ceil(workers);
+        std::thread::scope(|scope| {
+            for (worker_index, output_chunk) in output.chunks_mut(rows_per_worker).enumerate() {
+                let weights = tensor;
+                let activation_blocks = &activations;
+                let first_row = worker_index * rows_per_worker;
+                scope.spawn(move || {
+                    for (local_row, result) in output_chunk.iter_mut().enumerate() {
+                        let row_start = (first_row + local_row) * row_bytes;
+                        *result = dot_q8_0_row_bytes_with_kind(
+                            &weights[row_start..row_start + row_bytes],
+                            activation_blocks,
+                            simd_kind,
+                        );
+                    }
+                });
+            }
+        });
+    } else {
+        for (row, result) in output.iter_mut().enumerate() {
+            let row_start = row * row_bytes;
+            *result = dot_q8_0_row_bytes_with_kind(
+                &tensor[row_start..row_start + row_bytes], &activations, simd_kind);
+        }
     }
     if let Some(start) = kernel_start { crate::profile::record(crate::profile::Q8_KERNEL, start.elapsed()); }
     Ok(output)
