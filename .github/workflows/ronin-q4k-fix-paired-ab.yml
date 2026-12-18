@@ -1,0 +1,170 @@
+name: Ronin Q4_K fixes paired A/B vs previous H05 and llama.cpp
+
+on:
+  push:
+    branches:
+      - feat/ronin-native-engine-v1
+    paths:
+      - 'engine/ronin-core/src/q4k.rs'
+      - '.github/workflows/ronin-q4k-fix-paired-ab.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-q4k-fix-paired-ab
+  cancel-in-progress: false
+
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  PREVIOUS_H05_COMMIT: 1d87f87f005dd803a424c3670b876a425cb83a487fb3e7da4fa0b2bd77927a9a
+
+jobs:
+  paired-ab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Download exact current and previous H05 source snapshots
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_REF: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p current previous artifacts
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" -o "$RUNNER_TEMP/current.tar.gz"
+          tar -xzf "$RUNNER_TEMP/current.tar.gz" --strip-components=1 -C current
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$PREVIOUS_H05_COMMIT" -o "$RUNNER_TEMP/previous.tar.gz"
+          tar -xzf "$RUNNER_TEMP/previous.tar.gz" --strip-components=1 -C previous
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Pin CPU topology and affinity
+        run: |
+          set -euo pipefail
+          lscpu | tee artifacts/topology.txt
+          echo "allowed_cpus=$(taskset -pc $$)" | tee -a artifacts/topology.txt
+          taskset -c 0-1 true
+
+      - name: Restore and verify pinned model
+        uses: actions/cache@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download model if cache miss and verify checksum
+        run: |
+          set -euo pipefail
+          mkdir -p models
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+
+      - name: Restore pinned llama.cpp build cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llama-build
+          key: llama-qwen35-${{ runner.os }}-ubuntu24-${{ env.UPSTREAM_COMMIT }}-native-openmp-off
+
+      - name: Build pinned llama.cpp benchmark
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-upstream"
+          git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
+          cmake -S "$RUNNER_TEMP/llama-upstream" -B "$RUNNER_TEMP/llama-build" -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DGGML_CUDA=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build "$RUNNER_TEMP/llama-build" --target llama -j4
+          c++ -O3 -DNDEBUG -std=c++17 -I "$RUNNER_TEMP/llama-upstream/include" -I "$RUNNER_TEMP/llama-upstream/ggml/include" current/engine/bench/llama_qwen35_full_model_bench.cpp -L "$RUNNER_TEMP/llama-build/bin" -Wl,-rpath,"$RUNNER_TEMP/llama-build/bin" -lllama -lggml-base -o artifacts/llama-bench
+
+      - name: Build previous H05 and fixed Ronin engines
+        run: |
+          set -euo pipefail
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/previous-target" cargo build --locked --release --manifest-path previous/engine/ronin-core/Cargo.toml --bin full_model_bench
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/current-target" cargo build --locked --release --manifest-path current/engine/ronin-core/Cargo.toml --bin full_model_bench
+          cp previous-target/release/full_model_bench artifacts/ronin-previous-h05
+          cp current-target/release/full_model_bench artifacts/ronin-fixed
+
+      - name: Capture shared token ID from llama.cpp
+        run: |
+          set -euo pipefail
+          cat > artifacts/token_id.cpp <<'EOF'
+          #include "llama.h"
+          #include <cstdio>
+          #include <string>
+          #include <vector>
+          int main(int argc, char ** argv) {
+            if (argc != 2) return 64;
+            llama_backend_init();
+            auto p = llama_model_default_params(); p.n_gpu_layers = 0;
+            auto * m = llama_model_load_from_file(argv[1], p); if (!m) return 1;
+            const auto * v = llama_model_get_vocab(m);
+            const std::string s = "Hello"; std::vector<llama_token> t(16);
+            int n = llama_tokenize(v, s.data(), (int)s.size(), t.data(), (int)t.size(), false, true);
+            if (n <= 0) return 2;
+            std::printf("%d\\n", t[0]);
+            llama_model_free(m); llama_backend_free(); return 0;
+          }
+          EOF
+          c++ -O2 -std=c++17 -I "$RUNNER_TEMP/llama-upstream/include" -I "$RUNNER_TEMP/llama-upstream/ggml/include" artifacts/token_id.cpp -L "$RUNNER_TEMP/llama-build/bin" -Wl,-rpath,"$RUNNER_TEMP/llama-build/bin" -lllama -lggml-base -o artifacts/token-id
+          artifacts/token-id "models/$MODEL_FILE" > artifacts/token-id.txt
+
+      - name: Run five paired full-model repetitions
+        run: |
+          set -euo pipefail
+          printf 'repeat,engine,tokens_per_second,median_ms,greedy_next_token_id\\n' > artifacts/results.csv
+          for repeat in 1 2 3 4 5; do
+            if (( repeat % 2 == 1 )); then order=(llama previous fixed); else order=(fixed previous llama); fi
+            for engine in "${order[@]}"; do
+              case "$engine" in
+                llama) cmd=(taskset -c 0-1 artifacts/llama-bench "models/$MODEL_FILE") ;;
+                previous) cmd=(taskset -c 0-1 env RONIN_Q4K_WORKERS=2 RONIN_Q4K_MIN_ROWS=1024 artifacts/ronin-previous-h05 "models/$MODEL_FILE" artifacts/token-id.txt) ;;
+                fixed) cmd=(taskset -c 0-1 env RONIN_Q4K_WORKERS=2 RONIN_Q4K_MIN_ROWS=1024 artifacts/ronin-fixed "models/$MODEL_FILE" artifacts/token-id.txt) ;;
+              esac
+              "${cmd[@]}" > "artifacts/$engine-r$repeat.txt"
+              file="artifacts/$engine-r$repeat.txt"
+              tps=$(sed -n 's/^tokens_per_second=//p' "$file")
+              ms=$(sed -n 's/^median_ms=//p' "$file")
+              token=$(sed -n 's/^greedy_next_token_id=//p' "$file")
+              test -n "$tps" && test -n "$token"
+              printf '%s,%s,%s,%s,%s\\n' "$repeat" "$engine" "$tps" "$ms" "$token" >> artifacts/results.csv
+            done
+          done
+
+      - name: Aggregate paired medians and token parity
+        run: |
+          python3 - <<'PY' | tee artifacts/summary.md
+          import csv, statistics
+          rows=list(csv.DictReader(open("artifacts/results.csv", newline="")))
+          grouped={}
+          for r in rows: grouped.setdefault(int(r["repeat"]),{})[r["engine"]]=r
+          names=("previous","fixed")
+          print("# Qwen3.5-4B full-model single-token paired A/B")
+          print()
+          for name in names:
+              ratios=[]; tps=[]; parity=[]
+              for pair in grouped.values():
+                  ratios.append(float(pair[name]["tokens_per_second"])/float(pair["llama"]["tokens_per_second"]))
+                  tps.append(float(pair[name]["tokens_per_second"]))
+                  parity.append(pair[name]["greedy_next_token_id"]==pair["llama"]["greedy_next_token_id"])
+              print(f"- {name}: median {statistics.median(tps):.4f} tok/s; median paired ratio {statistics.median(ratios):.4f}x llama ({(statistics.median(ratios)-1)*100:+.2f}%); token parity {'PASS' if all(parity) else 'FAIL'} ({sum(parity)}/5).")
+          improvements=[]
+          for pair in grouped.values():
+              improvements.append(float(pair["fixed"]["tokens_per_second"])/float(pair["previous"]["tokens_per_second"]))
+          print(f"- fixed vs previous H05: median paired ratio {statistics.median(improvements):.4f}x ({(statistics.median(improvements)-1)*100:+.2f}%).")
+          print("- Scope: first-token full-model forward only; this does not validate autoregressive KV-cache generation.")
+          PY
+          cat artifacts/summary.md >> "$GITHUB_STEP_SUMMARY"
+          cat artifacts/topology.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload paired evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-q4k-fix-vs-h05-and-llama
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
