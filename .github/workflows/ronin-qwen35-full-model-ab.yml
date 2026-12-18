@@ -1,4 +1,5 @@
 name: Ronin Qwen3.5 full-model A/B (single-token forward)
+# Paired full-model validation for Q8 activation reuse experiment.
 
 on:
   push:
