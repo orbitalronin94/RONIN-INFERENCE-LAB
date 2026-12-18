@@ -8,7 +8,9 @@ fn read_f32(path: &Path) -> Result<Vec<f32>, String> {
     if bytes.len() % 4 != 0 {
         return Err(format!("{} is not an f32-aligned file", path.display()));
     }
-    Ok(bytes.chunks_exact(4).map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect())
+    let (chunks, remainder) = bytes.as_chunks::<4>();
+    if !remainder.is_empty() { return Err(format!("{} has trailing bytes", path.display())); }
+    Ok(chunks.iter().map(|chunk| f32::from_le_bytes(*chunk)).collect())
 }
 
 fn compare(reference_dir: &str, ronin_dir: &str) -> Result<(), String> {
