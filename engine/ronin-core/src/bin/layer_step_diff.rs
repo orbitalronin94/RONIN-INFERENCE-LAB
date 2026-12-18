@@ -76,8 +76,8 @@ fn run(model_path: &str, input_dir: &str, trace_dir: &str) -> Result<(), String>
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
-    if args.len() != 3 {
-        eprintln!("usage: layer_step_diff MODEL.gguf LAYER_INPUT_DIR");
+    if args.len() != 4 {
+        eprintln!("usage: layer_step_diff MODEL.gguf LAYER_INPUT_DIR TRACE_OUTPUT_DIR");
         return ExitCode::from(64);
     }
     match run(&args[1], &args[2], &args[3]) {
