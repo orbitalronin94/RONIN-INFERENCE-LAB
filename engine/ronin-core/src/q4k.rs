@@ -172,7 +172,6 @@ fn q4k_gemv_into(
                 if let Some(start) = kernel_start {
                     let elapsed = start.elapsed();
                     crate::profile::record(crate::profile::Q4K_PARALLEL_WALL, elapsed);
-                    crate::profile::record(crate::profile::Q4K_KERNEL, elapsed);
                 }
             } else {
                 let activation_bytes = activations.as_ptr().cast::<u8>();
