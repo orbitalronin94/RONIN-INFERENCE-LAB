@@ -7,7 +7,7 @@
 use crate::gated_delta_net::{gated_delta_net_sequence, GatedDeltaNetShape};
 use crate::ops::{gated_rms_norm, gdn_l2_norm, residual_add, rms_norm, sigmoid, silu, softplus, swiglu};
 use crate::q4k::q4k_gemv_f32;
-use crate::q8_0::q8_0_gemv_f32;
+use crate::q8_0::{q8_0_gemv_f32, q8_0_gemv_prequantized, Q8_0Activations};
 use crate::qwen35_config::Qwen35Config;
 use crate::qwen35_state::Qwen35SequenceState;
 use crate::qwen35_tensors::Qwen35TensorStore;
@@ -52,10 +52,15 @@ where
     let normalized_input = rms_norm(hidden, &attn_norm_weight, epsilon)?;
     trace("attn_norm", &normalized_input);
 
-    let qkv = project(store, &format!("blk.{layer_index}.attn_qkv.weight"), &normalized_input)?;
-    let z = project(store, &format!("blk.{layer_index}.attn_gate.weight"), &normalized_input)?;
-    let alpha = project(store, &format!("blk.{layer_index}.ssm_alpha.weight"), &normalized_input)?;
-    let beta_logits = project(store, &format!("blk.{layer_index}.ssm_beta.weight"), &normalized_input)?;
+    let shared_names = [
+        format!("blk.{layer_index}.attn_qkv.weight"),
+        format!("blk.{layer_index}.attn_gate.weight"),
+        format!("blk.{layer_index}.ssm_alpha.weight"),
+        format!("blk.{layer_index}.ssm_beta.weight"),
+    ];
+    let [qkv, z, alpha, beta_logits]: [Vec<f32>; 4] = project_many(
+        store, &shared_names, &normalized_input,
+    )?.try_into().map_err(|_| "recurrent shared projection count mismatch")?;
     trace("linear_attn_qkv_mixed", &qkv);
     trace("z", &z);
     trace("alpha", &alpha);
@@ -182,8 +187,13 @@ where
     let post_norm_weight = read_f32_vector(store, &format!("blk.{layer_index}.post_attention_norm.weight"))?;
     let post_norm = rms_norm(&attention_residual, &post_norm_weight, epsilon)?;
     trace("attn_post_norm", &post_norm);
-    let ffn_gate = project(store, &format!("blk.{layer_index}.ffn_gate.weight"), &post_norm)?;
-    let ffn_up = project(store, &format!("blk.{layer_index}.ffn_up.weight"), &post_norm)?;
+    let ffn_names = [
+        format!("blk.{layer_index}.ffn_gate.weight"),
+        format!("blk.{layer_index}.ffn_up.weight"),
+    ];
+    let [ffn_gate, ffn_up]: [Vec<f32>; 2] = project_many(
+        store, &ffn_names, &post_norm,
+    )?.try_into().map_err(|_| "recurrent FFN projection count mismatch")?;
     trace("ffn_gate", &ffn_gate);
     trace("ffn_up", &ffn_up);
     let ffn_hidden = swiglu(&ffn_gate, &ffn_up)?;
@@ -203,14 +213,41 @@ fn project(
     name: &str,
     input: &[f32],
 ) -> Result<Vec<f32>, String> {
-    let tensor = store.tensor(name)?;
-    match tensor.ggml_type() {
-        8 => q8_0_gemv_f32(tensor.bytes(), tensor.dimensions(), input)
-            .map_err(|error| format!("Q8_0 projection {name} failed: {error}")),
-        12 => q4k_gemv_f32(tensor.bytes(), tensor.dimensions(), input)
-            .map_err(|error| format!("Q4_K projection {name} failed: {error}")),
-        kind => Err(format!("unsupported projection type {kind} for {name}")),
+    let names = [name.to_string()];
+    let mut outputs = project_many(store, &names, input)?;
+    outputs.pop().ok_or_else(|| format!("projection {name} returned no output"))
+}
+
+/// Quantize a shared input once when one or more sibling projections use Q8_0.
+fn project_many(
+    store: &Qwen35TensorStore<'_>,
+    names: &[String],
+    input: &[f32],
+) -> Result<Vec<Vec<f32>>, String> {
+    let mut tensors = Vec::with_capacity(names.len());
+    let mut needs_q8 = false;
+    for name in names {
+        let tensor = store.tensor(name)?;
+        needs_q8 |= tensor.ggml_type() == 8;
+        tensors.push(tensor);
     }
+    let activations = if needs_q8 {
+        Some(Q8_0Activations::from_f32(input)
+            .map_err(|error| format!("shared Q8_0 activation quantization failed: {error}"))?)
+    } else {
+        None
+    };
+    names.iter().zip(tensors).map(|(name, tensor)| {
+        match tensor.ggml_type() {
+            8 => q8_0_gemv_prequantized(
+                tensor.bytes(), tensor.dimensions(),
+                activations.as_ref().expect("Q8_0 activation buffer was prepared"),
+            ).map_err(|error| format!("Q8_0 projection {name} failed: {error}")),
+            12 => q4k_gemv_f32(tensor.bytes(), tensor.dimensions(), input)
+                .map_err(|error| format!("Q4_K projection {name} failed: {error}")),
+            kind => Err(format!("unsupported projection type {kind} for {name}")),
+        }
+    }).collect()
 }
 
 fn read_f32_vector(store: &Qwen35TensorStore<'_>, name: &str) -> Result<Vec<f32>, String> {
