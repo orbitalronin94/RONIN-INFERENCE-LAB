@@ -170,7 +170,7 @@ fn q4k_gemv_into(
 
     for (row, result) in output.iter_mut().enumerate() {
         let row_start = row * blocks_per_row * 144;
-        for (block_index, activation) in activations_ref.iter().enumerate() {
+        for (block_index, activation) in activations.iter().enumerate() {
             let start = row_start + block_index * 144;
             let weight = read_q4k_block(&tensor[start..start + 144])?;
             let dot = if reference {
@@ -986,7 +986,7 @@ pub unsafe extern "C" fn ronin_q4k_gemv_parallel_ffi(
                             } else {
                                 q4k_row_dot_avx2(
                                     weights.as_ptr().add(row_start),
-                                    activations.as_ptr().cast::<u8>(),
+                                    activations_ref.as_ptr().cast::<u8>(),
                                     blocks_per_row,
                                 )
                             }
@@ -994,7 +994,7 @@ pub unsafe extern "C" fn ronin_q4k_gemv_parallel_ffi(
                         continue;
                     }
                     let mut sum = 0.0f32;
-                    for (block_index, activation) in activations.iter().enumerate() {
+                    for (block_index, activation) in activations_ref.iter().enumerate() {
                         let start = row_start + block_index * 144;
                         let weight = match read_q4k_block(&weights[start..start + 144]) {
                             Ok(weight) => weight,
