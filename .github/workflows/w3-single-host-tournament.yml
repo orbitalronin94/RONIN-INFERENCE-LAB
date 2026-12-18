@@ -1,0 +1,211 @@
+name: W3 single-host validation tournament
+
+on:
+  push:
+    branches:
+      - validation/w3-single-host-tournament
+    paths:
+      - '.github/workflows/w3-single-host-tournament.yml'
+      - 'engine/ronin-core/**'
+      - 'engine/bench/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-single-host-validation
+  cancel-in-progress: false
+
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  BENCH_THREADS: 4
+  OMP_NUM_THREADS: 4
+  MKL_NUM_THREADS: 4
+
+jobs:
+  serial-same-host:
+    name: 11 configurations · one runner · paired A/B
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: validation/w3-single-host-tournament
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Record host identity and affinity
+        run: |
+          set -euo pipefail
+          lscpu | tee runner-cpu.txt
+          echo "runner=$(lscpu | grep 'Model name' | head -1)" >> "$GITHUB_STEP_SUMMARY"
+          echo "allowed=$(taskset -pc $$)" >> "$GITHUB_STEP_SUMMARY"
+          taskset -c 0-3 true
+
+      - name: Restore pinned model cache
+        uses: actions/cache@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify pinned model
+        run: |
+          set -euo pipefail
+          mkdir -p models artifacts
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+
+      - name: Restore pinned llama.cpp build cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llama-build
+          key: llama-qwen35-${{ runner.os }}-ubuntu24-${{ env.UPSTREAM_COMMIT }}-native-openmp-off
+
+      - name: Fetch and build pinned llama.cpp
+        run: |
+          set -euo pipefail
+          if [[ ! -d "$RUNNER_TEMP/llama-upstream/.git" ]]; then
+            git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-upstream"
+          fi
+          git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
+          cmake -S "$RUNNER_TEMP/llama-upstream" -B "$RUNNER_TEMP/llama-build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build "$RUNNER_TEMP/llama-build" --target llama -j4
+
+      - name: Compile llama reference and Ronin once
+        env:
+          RUSTFLAGS: "-C target-cpu=native"
+        run: |
+          set -euo pipefail
+          c++ -O3 -DNDEBUG -std=c++17 \
+            -I "$RUNNER_TEMP/llama-upstream/include" -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            engine/bench/llama_qwen35_full_model_bench.cpp \
+            -L "$RUNNER_TEMP/llama-build/bin" -Wl,-rpath,"$RUNNER_TEMP/llama-build/bin" \
+            -lllama -lggml-base -o artifacts/llama-full-model-bench
+          cargo build --locked --release --manifest-path engine/ronin-core/Cargo.toml --bin full_model_bench
+
+      - name: Generate one shared input token
+        run: |
+          set -euo pipefail
+          cat > artifacts/token_id.cpp <<'EOF'
+          #include "llama.h"
+          #include <cstdio>
+          #include <string>
+          #include <vector>
+          int main(int argc, char ** argv) {
+            if (argc != 2) return 64;
+            llama_backend_init();
+            auto p = llama_model_default_params(); p.n_gpu_layers = 0;
+            auto * m = llama_model_load_from_file(argv[1], p); if (!m) return 1;
+            const auto * v = llama_model_get_vocab(m);
+            const std::string s = "Hello"; std::vector<llama_token> t(16);
+            int n = llama_tokenize(v, s.data(), (int)s.size(), t.data(), (int)t.size(), false, true);
+            if (n <= 0) return 2;
+            std::printf("%d\\n", t[0]);
+            llama_model_free(m); llama_backend_free(); return 0;
+          }
+          EOF
+          c++ -O2 -std=c++17 -I "$RUNNER_TEMP/llama-upstream/include" -I "$RUNNER_TEMP/llama-upstream/ggml/include" artifacts/token_id.cpp -L "$RUNNER_TEMP/llama-build/bin" -Wl,-rpath,"$RUNNER_TEMP/llama-build/bin" -lllama -lggml-base -o artifacts/token-id
+          artifacts/token-id "models/$MODEL_FILE" > artifacts/token-id.txt
+          test -s artifacts/token-id.txt
+
+      - name: Serial paired tournament with control drift checks
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/raw
+          cat > artifacts/configs.tsv <<'EOF'
+          W3 3 1024
+          W3T512 3 512
+          W3T768 3 768
+          W3T1536 3 1536
+          W3T2048 3 2048
+          W3T4096 3 4096
+          W2T1024 2 1024
+          W4T1024 4 1024
+          W3T256 3 256
+          W3T3072 3 3072
+          EOF
+          run_config() {
+            local id="$1" workers="$2" threshold="$3" phase="$4"
+            echo "::group::${phase} ${id} (workers=${workers}, min_rows=${threshold})"
+            for i in 1 2 3 4 5; do
+              local tag="${phase}-${id}-${i}"
+              if (( i % 2 == 1 )); then
+                taskset -c 0-3 artifacts/llama-full-model-bench "models/$MODEL_FILE" > "artifacts/raw/llama-${tag}.txt"
+                taskset -c 0-3 env BENCH_THREADS=4 RONIN_Q4K_WORKERS="$workers" RONIN_Q4K_MIN_ROWS="$threshold" engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" artifacts/token-id.txt > "artifacts/raw/ronin-${tag}.txt"
+              else
+                taskset -c 0-3 env BENCH_THREADS=4 RONIN_Q4K_WORKERS="$workers" RONIN_Q4K_MIN_ROWS="$threshold" engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" artifacts/token-id.txt > "artifacts/raw/ronin-${tag}.txt"
+                taskset -c 0-3 artifacts/llama-full-model-bench "models/$MODEL_FILE" > "artifacts/raw/llama-${tag}.txt"
+              fi
+            done
+            echo "::endgroup::"
+          }
+          # Bracket candidate measurements with repeated W3 controls to reveal host drift.
+          run_config W3 3 1024 PRE
+          while read -r id workers threshold; do
+            run_config "$id" "$workers" "$threshold" CANDIDATE
+          done < artifacts/configs.tsv
+          run_config W3 3 1024 POST
+          python3 - <<'PY'
+          import glob, os, re, statistics
+          out=[]
+          def read(path, key):
+              s=open(path,encoding="utf-8").read()
+              m=re.search(r"^"+re.escape(key)+r"=(.+)$",s,re.M)
+              if not m: raise RuntimeError(f"missing {key} in {path}")
+              return m.group(1).strip()
+          def stats(phase, ident):
+              lp=sorted(glob.glob(f"artifacts/raw/llama-{phase}-{ident}-*.txt"))
+              rp=sorted(glob.glob(f"artifacts/raw/ronin-{phase}-{ident}-*.txt"))
+              if len(lp)!=5 or len(rp)!=5: raise RuntimeError(f"incomplete {phase}/{ident}")
+              l=[float(read(p,"tokens_per_second")) for p in lp]
+              r=[float(read(p,"tokens_per_second")) for p in rp]
+              lt=[read(p,"greedy_next_token_id") for p in lp]
+              rt=[read(p,"greedy_next_token_id") for p in rp]
+              parity=all(a==b for a,b in zip(lt,rt))
+              return statistics.median(r),statistics.median(l),statistics.median(r)/statistics.median(l),parity,lt,rt
+          for phase,ident in [("PRE","W3"),("CANDIDATE","W3T512"),("CANDIDATE","W3T768"),("CANDIDATE","W3T1536"),("CANDIDATE","W3T2048"),("CANDIDATE","W3T4096"),("CANDIDATE","W2T1024"),("CANDIDATE","W4T1024"),("CANDIDATE","W3T256"),("CANDIDATE","W3T3072"),("CANDIDATE","W3"),("POST","W3")]:
+              r,l,q,p,lt,rt=stats(phase,ident)
+              out.append((phase,ident,r,l,q,p,lt,rt))
+          rows=[x for x in out if x[0]=="CANDIDATE"]
+          rows.sort(key=lambda x:x[4],reverse=True)
+          with open("ranking.md","w") as f:
+              f.write("# W3 single-host validation tournament\n\n")
+              f.write("All candidates ran sequentially on one GitHub-hosted runner, with the same compiled binaries, pinned Qwen3.5-4B Q4_K_M model, four-core affinity, five alternating A/B pairs, and five-token parity check.\n\n")
+              f.write("| Rank | Candidate | Ronin median tok/s | llama median tok/s | Ratio | Delta | Parity |\n|---:|---|---:|---:|---:|---:|---|\n")
+              for i,x in enumerate(rows,1):
+                  _,ident,r,l,q,p,*_=x
+                  f.write(f"| {i} | {ident} | {r:.5f} | {l:.5f} | {q:.5f}x | {(q-1)*100:.2f}% | {'PASS' if p else 'FAIL'} |\n")
+              f.write("\n## W3 drift controls\n\n")
+              for x in out:
+                  if x[0] in ("PRE","POST"):
+                      f.write(f"- {x[0]} W3: Ronin {x[2]:.5f}, llama {x[3]:.5f}, ratio {x[4]:.5f}x, parity {'PASS' if x[5] else 'FAIL'}.\n")
+              f.write("\n## Scope and interpretation\n\n")
+              f.write("- Scope is Qwen3.5-4B full-model single-token forward, not autoregressive decode or KV-cache generation.\n")
+              f.write("- Candidates are ranked only within this single-host run. PRE/POST W3 controls expose broad host drift; large drift weakens the ranking and requires a repeat.\n")
+              f.write("- No candidate is promoted automatically. Require parity PASS and a repeat confirmation before merging.\n")
+          print(open("ranking.md").read())
+          for x in out:
+              if not x[5]: raise SystemExit(f"token parity failed: {x[0]} {x[1]}")
+          PY
+          cat ranking.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload complete raw evidence and ranking
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: w3-single-host-validation
+          path: |
+            ranking.md
+            runner-cpu.txt
+            artifacts/
+          if-no-files-found: warn
+          retention-days: 30
