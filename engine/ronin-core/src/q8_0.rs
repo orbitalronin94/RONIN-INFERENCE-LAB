@@ -9,6 +9,45 @@ use crate::q4k::fp16_to_f32;
 pub const QK8_0: usize = 32;
 pub const Q8_0_BLOCK_BYTES: usize = 34;
 
+/// Quantized activations reusable by multiple projections that share one input.
+#[derive(Clone, Debug)]
+pub struct Q8_0Activations {
+    blocks: Vec<[u8; Q8_0_BLOCK_BYTES]>,
+}
+
+impl Q8_0Activations {
+    pub fn from_f32(input: &[f32]) -> Result<Self, String> {
+        if input.is_empty() || !input.len().is_multiple_of(QK8_0) {
+            return Err("Q8_0 activation length must be a positive multiple of 32".into());
+        }
+        let profile_enabled = crate::profile::enabled();
+        let quantize_start = profile_enabled.then(std::time::Instant::now);
+        let (input_blocks, remainder) = input.as_chunks::<QK8_0>();
+        if !remainder.is_empty() {
+            return Err("Q8_0 activation tail is not block-aligned".into());
+        }
+        let mut blocks = Vec::with_capacity(input_blocks.len());
+        for values in input_blocks {
+            let block = quantize_q8_0(values);
+            let mut bytes = [0u8; Q8_0_BLOCK_BYTES];
+            block.write_bytes(&mut bytes)?;
+            blocks.push(bytes);
+        }
+        if let Some(start) = quantize_start {
+            crate::profile::record(crate::profile::Q8_QUANTIZE, start.elapsed());
+        }
+        Ok(Self { blocks })
+    }
+
+    pub fn len(&self) -> usize {
+        self.blocks.len() * QK8_0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BlockQ8_0 {
@@ -468,6 +507,16 @@ pub fn q8_0_gemv_f32(
     dimensions: &[u64],
     input: &[f32],
 ) -> Result<Vec<f32>, String> {
+    let activations = Q8_0Activations::from_f32(input)?;
+    q8_0_gemv_prequantized(tensor, dimensions, &activations)
+}
+
+/// Q8_0 GEMV using an activation buffer that can be shared by sibling projections.
+pub fn q8_0_gemv_prequantized(
+    tensor: &[u8],
+    dimensions: &[u64],
+    activations: &Q8_0Activations,
+) -> Result<Vec<f32>, String> {
     if dimensions.len() != 2 {
         return Err("Q8_0 GEMV requires a 2D tensor".into());
     }
@@ -478,8 +527,8 @@ pub fn q8_0_gemv_f32(
     if k == 0 || !k.is_multiple_of(QK8_0) {
         return Err("Q8_0 GEMV input dimension must be a positive multiple of 32".into());
     }
-    if input.len() != k {
-        return Err("Q8_0 GEMV input length does not match tensor".into());
+    if activations.len() != k {
+        return Err("Q8_0 GEMV activation length does not match tensor".into());
     }
     let blocks_per_row = k / QK8_0;
     let expected = rows.checked_mul(blocks_per_row)
@@ -489,24 +538,8 @@ pub fn q8_0_gemv_f32(
         return Err("Q8_0 GEMV tensor byte length mismatch".into());
     }
 
-    let (input_blocks, remainder) = input.as_chunks::<QK8_0>();
-    if !remainder.is_empty() {
-        return Err("Q8_0 GEMV activation tail is not block-aligned".into());
-    }
-    let profile_enabled = crate::profile::enabled();
-    let quantize_start = profile_enabled.then(std::time::Instant::now);
-    let mut activations = Vec::with_capacity(input_blocks.len());
-    for values in input_blocks {
-        let block = quantize_q8_0(values);
-        let mut bytes = [0u8; Q8_0_BLOCK_BYTES];
-        block.write_bytes(&mut bytes)?;
-        activations.push(bytes);
-    }
-    if let Some(start) = quantize_start { crate::profile::record(crate::profile::Q8_QUANTIZE, start.elapsed()); }
-
     let row_bytes = blocks_per_row * Q8_0_BLOCK_BYTES;
     let mut output = vec![0.0f32; rows];
-    // Resolve SIMD capability and worker policy once per process/GEMV.
     let simd_kind = q8_0_simd_kind();
     let (worker_limit, min_rows) = q8_0_parallel_config();
     let workers = std::thread::available_parallelism()
@@ -514,13 +547,14 @@ pub fn q8_0_gemv_f32(
         .unwrap_or(1)
         .min(worker_limit)
         .min(rows);
+    let profile_enabled = crate::profile::enabled();
     let kernel_start = profile_enabled.then(std::time::Instant::now);
     if workers > 1 && rows >= min_rows {
         let rows_per_worker = rows.div_ceil(workers);
         std::thread::scope(|scope| {
             for (worker_index, output_chunk) in output.chunks_mut(rows_per_worker).enumerate() {
                 let weights = tensor;
-                let activation_blocks = &activations;
+                let activation_blocks = &activations.blocks;
                 let first_row = worker_index * rows_per_worker;
                 scope.spawn(move || {
                     for (local_row, result) in output_chunk.iter_mut().enumerate() {
@@ -538,10 +572,12 @@ pub fn q8_0_gemv_f32(
         for (row, result) in output.iter_mut().enumerate() {
             let row_start = row * row_bytes;
             *result = dot_q8_0_row_bytes_with_kind(
-                &tensor[row_start..row_start + row_bytes], &activations, simd_kind);
+                &tensor[row_start..row_start + row_bytes], &activations.blocks, simd_kind);
         }
     }
-    if let Some(start) = kernel_start { crate::profile::record(crate::profile::Q8_KERNEL, start.elapsed()); }
+    if let Some(start) = kernel_start {
+        crate::profile::record(crate::profile::Q8_KERNEL, start.elapsed());
+    }
     Ok(output)
 }
 
