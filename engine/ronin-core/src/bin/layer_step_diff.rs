@@ -1,7 +1,7 @@
 use ronin_core::gguf::{MappedFile, ReadOptions};
 use ronin_core::qwen35_attention::forward_full_attention_layer_token;
 use ronin_core::qwen35_config::Qwen35Config;
-use ronin_core::qwen35_recurrent::forward_recurrent_layer_token;
+use ronin_core::qwen35_recurrent::{forward_recurrent_layer_token, forward_recurrent_layer_token_trace};
 use ronin_core::qwen35_state::Qwen35SequenceState;
 use ronin_core::qwen35_tensors::Qwen35TensorStore;
 use std::env;
@@ -18,13 +18,15 @@ fn read_vector(path: &Path, expected: usize) -> Result<Vec<f32>, String> {
     Ok(bytes.as_chunks::<4>().0.iter().map(|chunk| f32::from_le_bytes(*chunk)).collect())
 }
 
-fn run(model_path: &str, input_dir: &str) -> Result<(), String> {
+fn run(model_path: &str, input_dir: &str, trace_dir: &str) -> Result<(), String> {
     let mapping = MappedFile::open(model_path).map_err(|error| error.to_string())?;
     let gguf = ronin_core::gguf::parse(mapping.as_bytes(), ReadOptions::default())
         .map_err(|error| error.to_string())?;
     let config = Qwen35Config::from_gguf(&gguf)?;
     let store = Qwen35TensorStore::new(&gguf, &mapping)?;
     let dir = Path::new(input_dir);
+    let trace_path = Path::new(trace_dir);
+    fs::create_dir_all(trace_path).map_err(|error| format!("cannot create trace directory: {error}"))?;
     let mut failures = Vec::new();
 
     for layer in 0..config.block_count - 1 {
@@ -34,7 +36,18 @@ fn run(model_path: &str, input_dir: &str) -> Result<(), String> {
         let expected = read_vector(&expected_path, config.embedding_length)?;
         let mut state = Qwen35SequenceState::new(&config, 8)?;
         let actual = if config.recurrent_layers[layer] {
-            forward_recurrent_layer_token(&store, &mut state, &config, layer, &input)?
+            if layer == 28 || layer == 30 {
+                forward_recurrent_layer_token_trace(&store, &mut state, &config, layer, &input, |name, values| {
+                    let path = trace_path.join(format!("{name}-{layer:02}.f32"));
+                    let mut bytes = Vec::with_capacity(values.len() * 4);
+                    for value in values { bytes.extend_from_slice(&value.to_le_bytes()); }
+                    if let Err(error) = fs::write(&path, bytes) {
+                        eprintln!("failed to write {}: {error}", path.display());
+                    }
+                })?
+            } else {
+                forward_recurrent_layer_token(&store, &mut state, &config, layer, &input)?
+            }
         } else {
             forward_full_attention_layer_token(&store, &mut state, &config, layer, &input)?
         };
@@ -65,7 +78,7 @@ fn main() -> ExitCode {
         eprintln!("usage: layer_step_diff MODEL.gguf LAYER_INPUT_DIR");
         return ExitCode::from(64);
     }
-    match run(&args[1], &args[2]) {
+    match run(&args[1], &args[2], &args[3]) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("per-layer full-graph differential failed: {error}");
