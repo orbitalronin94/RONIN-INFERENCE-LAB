@@ -131,8 +131,11 @@ jobs:
         run: |
           set -euo pipefail
           cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin layer_step_diff -- \
-            "models/$MODEL_FILE" artifacts/layer-inputs \
+            "models/$MODEL_FILE" artifacts/layer-inputs artifacts/ronin-stages \
             | tee artifacts/ronin-all-layers-differential.txt
+          cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin stage_trace_diff -- \
+            artifacts/layer-inputs/stages artifacts/ronin-stages \
+            | tee artifacts/ronin-stage-differential.txt
           grep -Fxq 'all_intermediate_layers_parity=PASS' artifacts/ronin-all-layers-differential.txt
 
       - name: Compare Ronin full-attention layer 3 against pinned llama.cpp
