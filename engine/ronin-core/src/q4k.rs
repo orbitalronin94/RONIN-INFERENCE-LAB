@@ -130,7 +130,7 @@ fn q4k_gemv_into(
 
     #[cfg(target_arch = "x86_64")]
     if !reference {
-        // Resolve SIMD capability once per GEMV, not once per output row.
+        // Resolve SIMD capability once per GEMV, not once per output row. AVX-512 is preferred only after full feature validation.
         let simd_kind = q4k_simd_kind();
         if simd_kind != 0 {
             let (worker_limit, min_rows) = q4k_parallel_config();
