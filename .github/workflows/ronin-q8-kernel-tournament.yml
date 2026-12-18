@@ -1,0 +1,204 @@
+name: Ronin Q8 kernel 10-hypothesis tournament
+
+on:
+  push:
+    branches:
+      - tournament/q8-kernel-10-hypotheses
+    paths:
+      - 'engine/ronin-core/**'
+      - 'engine/bench/**'
+      - '.github/workflows/ronin-q8-kernel-tournament.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-q8-kernel-tournament
+  cancel-in-progress: true
+
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+
+jobs:
+  q8-kernel-tournament:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Download exact source snapshot
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_REF: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 "https://codeload.github.com/$SOURCE_REPOSITORY/tar.gz/$SOURCE_REF" -o "$RUNNER_TEMP/source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore pinned model cache
+        uses: actions/cache@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify pinned model
+        run: |
+          set -euo pipefail
+          mkdir -p models artifacts
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+
+      - name: Fetch pinned llama.cpp
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-upstream"
+          git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
+
+      - name: Restore pinned llama.cpp build cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llama-upstream/build
+          key: llama-qwen35-${{ runner.os }}-ubuntu24-${{ env.UPSTREAM_COMMIT }}-native-openmp-off
+
+      - name: Build llama.cpp library
+        run: |
+          set -euo pipefail
+          cmake -S "$RUNNER_TEMP/llama-upstream" -B "$RUNNER_TEMP/llama-upstream/build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build "$RUNNER_TEMP/llama-upstream/build" --target llama -j4
+
+      - name: Compile llama.cpp full-model benchmark
+        run: |
+          c++ -O3 -DNDEBUG -std=c++17 \
+            -I "$RUNNER_TEMP/llama-upstream/include" \
+            -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            engine/bench/llama_qwen35_full_model_bench.cpp \
+            -L "$RUNNER_TEMP/llama-upstream/build/bin" \
+            -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" \
+            -lllama -lggml-base -o artifacts/llama-full-model-bench
+
+      - name: Build Ronin native full-model benchmark
+        env:
+          OMP_NUM_THREADS: 4
+          MKL_NUM_THREADS: 4
+        run: cargo build --locked --release --manifest-path engine/ronin-core/Cargo.toml --bin full_model_bench
+
+      - name: Capture shared first-token ID from llama.cpp
+        run: |
+          set -euo pipefail
+          cat > artifacts/token_id.cpp <<'EOF'
+          #include "llama.h"
+          #include <cstdio>
+          #include <string>
+          #include <vector>
+          int main(int argc, char ** argv) {
+            if (argc != 2) return 64;
+            llama_backend_init();
+            auto p = llama_model_default_params(); p.n_gpu_layers = 0;
+            auto * m = llama_model_load_from_file(argv[1], p); if (!m) return 1;
+            const auto * v = llama_model_get_vocab(m);
+            const std::string s = "Hello"; std::vector<llama_token> t(16);
+            int n = llama_tokenize(v, s.data(), (int)s.size(), t.data(), (int)t.size(), false, true);
+            if (n <= 0) return 2;
+            std::printf("%d\\n", t[0]);
+            llama_model_free(m); llama_backend_free(); return 0;
+          }
+          EOF
+          c++ -O2 -std=c++17 -I "$RUNNER_TEMP/llama-upstream/include" -I "$RUNNER_TEMP/llama-upstream/ggml/include" artifacts/token_id.cpp -L "$RUNNER_TEMP/llama-upstream/build/bin" -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" -lllama -lggml-base -o artifacts/token-id
+          artifacts/token-id "models/$MODEL_FILE" > artifacts/token-id.txt
+
+      - name: Run 10 serial same-runner paired A/B tournaments
+        env:
+          OMP_NUM_THREADS: 4
+          MKL_NUM_THREADS: 4
+          RONIN_Q4K_WORKERS: 3
+          RONIN_Q4K_MIN_ROWS: 1536
+        run: |
+          set -euo pipefail
+          export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4
+          echo "runner=$(lscpu | grep 'Model name' | head -1)" | tee artifacts/runner.txt
+          echo "logical_cpus=$(nproc)" | tee -a artifacts/runner.txt
+          echo "affinity=$(taskset -pc $$ | sed 's/.*: //')" | tee -a artifacts/runner.txt
+          grep -m1 '^flags' /proc/cpuinfo | tee artifacts/cpu-flags.txt
+          python3 <<'PY'
+          import json, os, pathlib, re, statistics, subprocess
+          root = pathlib.Path("artifacts")
+          candidates = [
+              ("C00_AVX2_serial", "avx2", 1, 1024),
+              ("C01_AVX512_serial", "avx512", 1, 1024),
+              ("C02_AVXVNNI_serial", "avxvnni", 1, 1024),
+              ("C03_AVX512_W2", "avx512", 2, 1024),
+              ("C04_AVX512_W3", "avx512", 3, 1024),
+              ("C05_AVX512_W4", "avx512", 4, 1024),
+              ("C06_AVX2_W2", "avx2", 2, 1024),
+              ("C07_AVX2_W3", "avx2", 3, 1024),
+              ("C08_AVX2_W4", "avx2", 4, 1024),
+              ("C09_AVX512_W3_T2048", "avx512", 3, 2048),
+          ]
+          llama_bin = "artifacts/llama-full-model-bench"
+          ronin_bin = "engine/ronin-core/target/release/full_model_bench"
+          model = "models/" + os.environ["MODEL_FILE"]
+          token = "artifacts/token-id.txt"
+          rows = []
+          for name, simd, workers, threshold in candidates:
+              print(f"START {name}: simd={simd} workers={workers} min_rows={threshold}", flush=True)
+              llama_runs, ronin_runs = [], []
+              for rep in range(1, 6):
+                  order = ("llama", "ronin") if rep % 2 else ("ronin", "llama")
+                  for engine in order:
+                      env = os.environ.copy()
+                      if engine == "ronin":
+                          env.update({
+                              "RONIN_Q8_SIMD": simd,
+                              "RONIN_Q8_WORKERS": str(workers),
+                              "RONIN_Q8_MIN_ROWS": str(threshold),
+                              "RONIN_Q4K_WORKERS": "3",
+                              "RONIN_Q4K_MIN_ROWS": "1536",
+                          })
+                          cmd = ["taskset", "-c", "0-3", ronin_bin, model, token]
+                      else:
+                          cmd = ["taskset", "-c", "0-3", llama_bin, model]
+                      proc = subprocess.run(cmd, check=True, text=True, stdout=subprocess.PIPE,
+                                            stderr=subprocess.STDOUT, env=env)
+                      (root / f"{name}-{engine}-{rep}.txt").write_text(proc.stdout)
+                      speed = float(re.search(r"^tokens_per_second=(.+)$", proc.stdout, re.M).group(1))
+                      next_token = re.search(r"^greedy_next_token_id=(.+)$", proc.stdout, re.M).group(1)
+                      (ronin_runs if engine == "ronin" else llama_runs).append((speed, next_token))
+              lm = statistics.median(x[0] for x in llama_runs)
+              rm = statistics.median(x[0] for x in ronin_runs)
+              parity = all(a[1] == b[1] for a, b in zip(llama_runs, ronin_runs))
+              row = {
+                  "candidate": name, "simd_requested": simd, "q8_workers": workers,
+                  "q8_min_rows": threshold, "ronin_median_tok_s": round(rm, 5),
+                  "llama_median_tok_s": round(lm, 5), "ratio": round(rm/lm, 5),
+                  "delta_percent": round((rm/lm-1)*100, 2), "parity": parity,
+                  "ronin_tokens": [x[1] for x in ronin_runs],
+                  "llama_tokens": [x[1] for x in llama_runs],
+              }
+              rows.append(row)
+              print(json.dumps(row), flush=True)
+          rows.sort(key=lambda x: (x["parity"], x["ratio"]), reverse=True)
+          (root / "q8-tournament-ranking.json").write_text(json.dumps(rows, indent=2) + "\\n")
+          with (root / "q8-tournament-ranking.txt").open("w") as f:
+              f.write("rank candidate ronin_tok_s llama_tok_s ratio delta parity\\n")
+              for i, row in enumerate(rows, 1):
+                  f.write(f"{i:02d} {row['candidate']} {row['ronin_median_tok_s']:.5f} {row['llama_median_tok_s']:.5f} {row['ratio']:.5f} {row['delta_percent']:+.2f}% {'PASS' if row['parity'] else 'FAIL'}\\n")
+          if not rows or not all(row["parity"] for row in rows):
+              raise SystemExit("At least one candidate failed greedy-token parity")
+          PY
+
+      - name: Upload Q8 tournament evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ronin-q8-kernel-10-hypotheses
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
