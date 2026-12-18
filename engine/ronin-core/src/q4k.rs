@@ -96,9 +96,9 @@ fn q4k_parallel_config() -> (usize, usize) {
     static CONFIG: OnceLock<(usize, usize)> = OnceLock::new();
     *CONFIG.get_or_init(|| {
         let workers = std::env::var("RONIN_Q4K_WORKERS").ok()
-            .and_then(|v| v.parse::<usize>().ok()).unwrap_or(4).clamp(1, 4);
+            .and_then(|v| v.parse::<usize>().ok()).unwrap_or(2).clamp(1, 4);
         let min_rows = std::env::var("RONIN_Q4K_MIN_ROWS").ok()
-            .and_then(|v| v.parse::<usize>().ok()).unwrap_or(512);
+            .and_then(|v| v.parse::<usize>().ok()).unwrap_or(1024);
         (workers, min_rows)
     })
 }
