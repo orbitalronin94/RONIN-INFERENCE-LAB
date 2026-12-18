@@ -89,6 +89,7 @@ fn read_q4k_block(bytes: &[u8]) -> Result<BlockQ4K, String> {
     })
 }
 
+// H02-seeded tournament controls: keep the selected worker/threshold pair fixed per process.
 // Read per-process tuning once so environment lookup never enters the GEMV hot path.
 fn q4k_parallel_config() -> (usize, usize) {
     use std::sync::OnceLock;
