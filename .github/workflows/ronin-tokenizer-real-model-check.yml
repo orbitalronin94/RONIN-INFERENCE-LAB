@@ -130,6 +130,14 @@ jobs:
           test -n "$TOKEN_ID"
           test "$(cat artifacts/oracle-token-id.txt)" = "$TOKEN_ID"
 
+      - name: Diagnose Q4_K projections against exact llama.cpp activations
+        run: |
+          set -euo pipefail
+          cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin q4k_oracle_projection_diff -- \
+            "models/$MODEL_FILE" artifacts/layer-inputs/stages \
+            | tee artifacts/ronin-q4k-oracle-projection-diff.txt
+          grep -Fxq 'q4k_oracle_projection_diagnostics=COMPLETE' artifacts/ronin-q4k-oracle-projection-diff.txt
+
       - name: Compare Ronin recurrent layer 0 against pinned llama.cpp
         run: |
           set -euo pipefail
