@@ -201,7 +201,8 @@ jobs:
               f.write("- Scope: full-model single-token forward, not autoregressive decode/KV-cache generation.\n")
               f.write("- No automatic promotion; require parity PASS and a confirmatory rerun.\n")
           print(open("ranking.md").read())
-          for x in rows+[("PRE",*pre),("POST",*post)]:
+          if not pre[3] or not post[3]: raise SystemExit("token parity failed: PRE/POST control")
+          for x in rows:
               if not x[4]: raise SystemExit(f"token parity failed: {x[0]}")
           PY
           cat ranking.md >> "$GITHUB_STEP_SUMMARY"
