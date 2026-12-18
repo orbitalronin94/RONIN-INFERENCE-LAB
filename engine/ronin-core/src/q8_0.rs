@@ -718,6 +718,33 @@ mod tests {
     }
 
     #[test]
+    fn prequantized_gemv_matches_regular_gemv() {
+        let mut tensor = Vec::new();
+        for row in 0..3 {
+            for block in 0..2 {
+                let values = core::array::from_fn(|i| {
+                    ((row * 64 + block * 32 + i) as f32 * 0.047).cos()
+                });
+                let q = quantize_q8_0(&values);
+                let mut bytes = [0u8; Q8_0_BLOCK_BYTES];
+                q.write_bytes(&mut bytes).unwrap();
+                tensor.extend_from_slice(&bytes);
+            }
+        }
+        let input: Vec<f32> = (0..64).map(|i| (i as f32 * 0.083).sin()).collect();
+        let activations = Q8_0Activations::from_f32(&input).unwrap();
+        let regular = q8_0_gemv_f32(&tensor, &[64, 3], &input).unwrap();
+        let reused = q8_0_gemv_prequantized(&tensor, &[64, 3], &activations).unwrap();
+        assert_eq!(regular, reused);
+    }
+
+    #[test]
+    fn prequantized_gemv_rejects_mismatched_activation_width() {
+        let activations = Q8_0Activations::from_f32(&[0.0; 32]).unwrap();
+        assert!(q8_0_gemv_prequantized(&[], &[64, 1], &activations).is_err());
+    }
+
+    #[test]
     fn gemv_validates_shape_and_runs_multiple_rows() {
         let mut tensor = Vec::new();
         for row in 0..2 {
