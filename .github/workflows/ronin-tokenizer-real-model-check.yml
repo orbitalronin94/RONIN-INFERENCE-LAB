@@ -154,13 +154,13 @@ jobs:
             echo 'stage_trace_diff_command=FAIL' >> artifacts/ronin-stage-differential.txt
           fi
 
-      - name: Diagnose Q4_K projections with oracle and Ronin activations
+      - name: Diagnose Q4_K and Q8_0 projections with oracle and Ronin activations
         run: |
           set -euo pipefail
           if ! cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin q4k_oracle_projection_diff -- \
             "models/$MODEL_FILE" artifacts/layer-inputs/stages artifacts/ronin-stages \
-            | tee artifacts/ronin-q4k-oracle-projection-diff.txt; then
-            echo 'q4k_oracle_projection_diagnostics=FAIL' >> artifacts/ronin-q4k-oracle-projection-diff.txt
+            | tee artifacts/ronin-qwen35-oracle-projection-diff.txt; then
+            echo 'qwen35_oracle_projection_diagnostics=FAIL' >> artifacts/ronin-q4k-oracle-projection-diff.txt
           fi
 
       - name: Compare Ronin full-attention layer 3 against pinned llama.cpp
