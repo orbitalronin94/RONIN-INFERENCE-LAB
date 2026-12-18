@@ -38,8 +38,11 @@ jobs:
       - name: Checkout SHA-256 repository
         run: |
           set -euo pipefail
-          git clone --object-format=sha256 --depth 1 --branch "$GITHUB_REF_NAME" \
-            "https://github.com/$GITHUB_REPOSITORY.git" .
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -c protocol.version=2 fetch --depth=1 origin \
+            "+refs/heads/$GITHUB_REF_NAME:refs/remotes/origin/$GITHUB_REF_NAME"
+          git checkout -B "$GITHUB_REF_NAME" "refs/remotes/origin/$GITHUB_REF_NAME"
           git rev-parse --show-object-format | grep -qx sha256
 
       - uses: dtolnay/rust-toolchain@stable
