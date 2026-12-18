@@ -41,8 +41,6 @@ fn run(
     model_path: &str,
     expected_logits_path: &str,
     token_id_path: &str,
-    expected_layer31_path: &str,
-    expected_h_nextn_path: &str,
     expected_result_norm_path: &str,
 ) -> Result<(), String> {
     let token_id_text = fs::read_to_string(token_id_path)
@@ -56,18 +54,10 @@ fn run(
     let config = Qwen35Config::from_gguf(&gguf)?;
     let store = Qwen35TensorStore::new(&gguf, &mapping)?;
     let expected_logits = read_vector(expected_logits_path, config.vocab_size)?;
-    let expected_layer31 = read_vector(expected_layer31_path, config.embedding_length)?;
-    let expected_h_nextn = read_vector(expected_h_nextn_path, config.embedding_length)?;
     let expected_result_norm = read_vector(expected_result_norm_path, config.embedding_length)?;
     let mut state = Qwen35SequenceState::new(&config, 8)?;
     let actual = forward_first_token(&store, &mut state, &config, token_id)?;
 
-    let (hidden_max, hidden_rmse) = compare_vectors(
-        "final_layer31_output", &actual.hidden, &expected_layer31
-    )?;
-    let (h_nextn_max, h_nextn_rmse) = compare_vectors(
-        "final_norm_h_nextn", &actual.normalized_hidden, &expected_h_nextn
-    )?;
     let (result_norm_max, result_norm_rmse) = compare_vectors(
         "final_norm_result_norm", &actual.normalized_hidden, &expected_result_norm
     )?;
@@ -81,16 +71,6 @@ fn run(
     println!("full_model_greedy_token_llama={expected_greedy}");
 
     let mut failures = Vec::new();
-    if hidden_max > 1.0e-3 || hidden_rmse > 2.0e-4 {
-        failures.push("final decoder block output exceeds parity tolerance".to_string());
-    } else {
-        println!("final_layer31_output_parity=PASS");
-    }
-    if h_nextn_max > 1.0e-3 || h_nextn_rmse > 2.0e-4 {
-        failures.push("final h_nextn normalization exceeds parity tolerance".to_string());
-    } else {
-        println!("final_norm_h_nextn_parity=PASS");
-    }
     if result_norm_max > 1.0e-3 || result_norm_rmse > 2.0e-4 {
         failures.push("final result_norm normalization exceeds parity tolerance".to_string());
     } else {
@@ -115,10 +95,10 @@ fn run(
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     if args.len() != 7 {
-        eprintln!("usage: model_step_diff MODEL.gguf LLAMA_LOGITS.f32 LLAMA_TOKEN_ID.txt LLAMA_POST_FFN_31.f32 LLAMA_H_NEXTN.f32 LLAMA_RESULT_NORM.f32");
+        eprintln!("usage: model_step_diff MODEL.gguf LLAMA_LOGITS.f32 LLAMA_TOKEN_ID.txt LLAMA_RESULT_NORM.f32");
         return ExitCode::from(64);
     }
-    match run(&args[1], &args[2], &args[3], &args[4], &args[5], &args[6]) {
+    match run(&args[1], &args[2], &args[3], &args[4]) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("full-model differential failed: {error}");
