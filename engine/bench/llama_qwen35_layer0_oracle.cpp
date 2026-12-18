@@ -7,6 +7,40 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <array>
+
+struct TraceCapture {
+    std::string directory;
+    size_t written = 0;
+};
+
+static bool trace_eval_callback(ggml_tensor * tensor, bool ask, void * user_data) {
+    auto * capture = static_cast<TraceCapture *>(user_data);
+    const std::string name(tensor->name);
+    const bool target_layer = name.ends_with("-28") || name.ends_with("-30");
+    if (!target_layer || tensor->type != GGML_TYPE_F32) return false;
+    static const std::array<const char *, 20> wanted = {
+        "attn_norm", "linear_attn_qkv_mixed", "z", "alpha", "beta",
+        "beta_sigmoid", "gate", "conv_output_raw", "conv_output_silu",
+        "q_conv_predelta", "k_conv_predelta", "v_conv_predelta",
+        "attn_output", "final_output", "linear_attn_out", "attn_residual",
+        "attn_post_norm", "ffn_out", "post_ffn", "ffn_gate"
+    };
+    bool selected = false;
+    for (const char * label : wanted) {
+        if (name.rfind(label, 0) == 0) { selected = true; break; }
+    }
+    if (!selected) return false;
+    if (ask) return true;
+    if (!tensor->data) return false;
+    const std::string path = capture->directory + "/" + name + ".f32";
+    std::ofstream output(path, std::ios::binary);
+    if (!output) return false;
+    output.write(reinterpret_cast<const char *>(tensor->data), static_cast<std::streamsize>(ggml_nbytes(tensor)));
+    if (!output.good()) return false;
+    capture->written++;
+    return true;
+}
 
 static bool write_vector(const std::string & path, const float * values, size_t count) {
     std::ofstream output(path, std::ios::binary);
@@ -31,7 +65,13 @@ int main(int argc, char ** argv) {
         return 1;
     }
 
+    TraceCapture trace_capture;
+    trace_capture.directory = (std::filesystem::path(argv[8]) / "stages").string();
+    std::filesystem::create_directories(trace_capture.directory);
+
     auto context_params = llama_context_default_params();
+    context_params.cb_eval = trace_eval_callback;
+    context_params.cb_eval_user_data = &trace_capture;
     context_params.n_ctx = 64;
     context_params.n_batch = 1;
     context_params.n_ubatch = 1;
@@ -119,6 +159,9 @@ int main(int argc, char ** argv) {
     }
 
     std::cout << "oracle_all_layer_inputs_capture=PASS\n";
+
+    std::cout << "oracle_stage_capture_count=" << trace_capture.written << "\n";
+    if (trace_capture.written == 0) { std::cerr << "no recurrent stage tensors captured\n"; return 11; }
 
     const int32_t vocab_size = llama_vocab_n_tokens(vocab);
     const float * logits = llama_get_logits_ith(context, 0);
