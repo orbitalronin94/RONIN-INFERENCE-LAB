@@ -1,5 +1,7 @@
 #include "llama.h"
 
+#include <algorithm>
+
 #include <cstdint>
 #include <fstream>
 #include <filesystem>
