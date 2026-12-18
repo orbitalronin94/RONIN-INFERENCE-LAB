@@ -133,48 +133,54 @@ jobs:
       - name: Diagnose Q4_K projections against exact llama.cpp activations
         run: |
           set -euo pipefail
-          cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin q4k_oracle_projection_diff -- \
+          if ! cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin q4k_oracle_projection_diff -- \
             "models/$MODEL_FILE" artifacts/layer-inputs/stages \
-            | tee artifacts/ronin-q4k-oracle-projection-diff.txt
-          grep -Fxq 'q4k_oracle_projection_diagnostics=COMPLETE' artifacts/ronin-q4k-oracle-projection-diff.txt
+            | tee artifacts/ronin-q4k-oracle-projection-diff.txt; then
+            echo 'q4k_oracle_projection_diagnostics=FAIL' >> artifacts/ronin-q4k-oracle-projection-diff.txt
+          fi
 
       - name: Compare Ronin recurrent layer 0 against pinned llama.cpp
         run: |
           set -euo pipefail
-          cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin recurrent_layer_diff -- \
+          if ! cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin recurrent_layer_diff -- \
             "models/$MODEL_FILE" artifacts/layer0-input.f32 artifacts/layer1-input.f32 \
             "$(cat artifacts/oracle-token-id.txt)" \
-            | tee artifacts/ronin-layer0-differential.txt
-          grep -Fxq 'token_embedding_parity=PASS' artifacts/ronin-layer0-differential.txt
-          grep -Fxq 'recurrent_layer0_parity=PASS' artifacts/ronin-layer0-differential.txt
+            | tee artifacts/ronin-layer0-differential.txt; then
+            echo 'recurrent_layer0_diff_command=FAIL' >> artifacts/ronin-layer0-differential.txt
+          fi
 
       - name: Compare every intermediate Qwen3.5 block against pinned llama.cpp
         run: |
           set -euo pipefail
-          cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin layer_step_diff -- \
+          if ! cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin layer_step_diff -- \
             "models/$MODEL_FILE" artifacts/layer-inputs artifacts/ronin-stages \
-            | tee artifacts/ronin-all-layers-differential.txt
-          cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin stage_trace_diff -- \
+            | tee artifacts/ronin-all-layers-differential.txt; then
+            echo 'layer_step_diff_command=FAIL' >> artifacts/ronin-all-layers-differential.txt
+          fi
+          if ! cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin stage_trace_diff -- \
             artifacts/layer-inputs/stages artifacts/ronin-stages \
-            | tee artifacts/ronin-stage-differential.txt
-          grep -Fxq 'all_intermediate_layers_parity=PASS' artifacts/ronin-all-layers-differential.txt
+            | tee artifacts/ronin-stage-differential.txt; then
+            echo 'stage_trace_diff_command=FAIL' >> artifacts/ronin-stage-differential.txt
+          fi
 
       - name: Compare Ronin full-attention layer 3 against pinned llama.cpp
         run: |
           set -euo pipefail
-          cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin attention_layer_diff -- \
+          if ! cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin attention_layer_diff -- \
             "models/$MODEL_FILE" artifacts/layer3-input.f32 artifacts/layer4-input.f32 \
-            | tee artifacts/ronin-attention-layer3-differential.txt
-          grep -Fxq 'full_attention_layer3_parity=PASS' artifacts/ronin-attention-layer3-differential.txt
+            | tee artifacts/ronin-attention-layer3-differential.txt; then
+            echo 'full_attention_diff_command=FAIL' >> artifacts/ronin-attention-layer3-differential.txt
+          fi
 
       - name: Compare full-model first-token logits against pinned llama.cpp
         run: |
           set -euo pipefail
-          cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin model_step_diff -- \
+          if ! cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin model_step_diff -- \
             "models/$MODEL_FILE" artifacts/llama-logits.f32 artifacts/oracle-token-id.txt \
             artifacts/layer-inputs/final-stages/result_norm.f32 \
-            | tee artifacts/ronin-full-model-differential.txt
-          grep -Fxq 'full_model_logits_parity=PASS' artifacts/ronin-full-model-differential.txt
+            | tee artifacts/ronin-full-model-differential.txt; then
+            echo 'full_model_diff_command=FAIL' >> artifacts/ronin-full-model-differential.txt
+          fi
 
       - name: Run Ronin tokenizer and embedded chat-template smoke check
         run: |
@@ -223,6 +229,20 @@ jobs:
           diff -u artifacts/llama-tokenizer-ids.txt artifacts/ronin-tokenizer-ids.txt
           echo 'tokenizer_parity=PASS' | tee artifacts/tokenizer-parity.txt
           echo 'corpus_cases=12' | tee -a artifacts/tokenizer-parity.txt
+
+      - name: Gate complete correctness evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          grep -Fxq 'q4k_oracle_projection_diagnostics=COMPLETE' artifacts/ronin-q4k-oracle-projection-diff.txt
+          grep -Fxq 'token_embedding_parity=PASS' artifacts/ronin-layer0-differential.txt
+          grep -Fxq 'recurrent_layer0_parity=PASS' artifacts/ronin-layer0-differential.txt
+          grep -Fxq 'all_intermediate_layers_parity=PASS' artifacts/ronin-all-layers-differential.txt
+          grep -Fxq 'stage_trace_diff=PASS' artifacts/ronin-stage-differential.txt
+          grep -Fxq 'full_attention_layer3_parity=PASS' artifacts/ronin-attention-layer3-differential.txt
+          grep -Fxq 'full_model_logits_parity=PASS' artifacts/ronin-full-model-differential.txt
+          grep -Fxq 'status=PASS' artifacts/ronin-tokenizer-smoke.txt
+          grep -Fxq 'tokenizer_parity=PASS' artifacts/tokenizer-parity.txt
 
       - name: Upload tokenizer correctness evidence
         if: always()
