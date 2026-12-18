@@ -27,7 +27,7 @@ static bool trace_eval_callback(ggml_tensor * tensor, bool ask, void * user_data
         "beta_sigmoid", "gate", "conv_output_raw", "conv_output_silu",
         "q_conv_predelta", "k_conv_predelta", "v_conv_predelta",
         "attn_output", "final_output", "linear_attn_out", "attn_residual",
-        "attn_post_norm", "ffn_gate", "ffn_up", "ffn_hidden", "ffn_out", "post_ffn",
+        "attn_post_norm", "ffn_gate", "ffn_up", "ffn_swiglu", "ffn_out", "post_ffn",
         "h_nextn", "result_norm", "result_output"
     };
     const std::string base_name = target_final ? name : name.substr(0, name.size() - 3);
