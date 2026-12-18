@@ -94,7 +94,7 @@ fn run(
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
-    if args.len() != 7 {
+    if args.len() != 5 {
         eprintln!("usage: model_step_diff MODEL.gguf LLAMA_LOGITS.f32 LLAMA_TOKEN_ID.txt LLAMA_RESULT_NORM.f32");
         return ExitCode::from(64);
     }
