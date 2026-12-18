@@ -32,17 +32,19 @@ static bool trace_eval_callback(ggml_tensor * tensor, bool ask, void * user_data
     }
     // The pinned Qwen3.5-4B trunk has recurrent Gated DeltaNet blocks at
     // every index except the full-attention interval (3, 7, ..., 31).
-    const bool target_layer = layer_index >= 0 && layer_index < 31 && layer_index % 4 != 3;
+    const bool target_layer = layer_index >= 0 && layer_index < 32;
     const bool target_final_block = name == "post_ffn-31";
     const bool target_final = name == "h_nextn" || name == "result_norm" || name == "result_output";
     if ((!target_layer && !target_final_block && !target_final) || tensor->type != GGML_TYPE_F32) return false;
-    static const std::array<const char *, 25> wanted = {
+    static const std::array<const char *, 34> wanted = {
         "attn_norm", "linear_attn_qkv_mixed", "z", "alpha", "beta",
         "beta_sigmoid", "gate", "conv_output_raw", "conv_output_silu",
         "q_conv_predelta", "k_conv_predelta", "v_conv_predelta",
         "attn_output", "final_output", "linear_attn_out", "attn_residual",
         "attn_post_norm", "ffn_gate", "ffn_up", "ffn_swiglu", "ffn_out", "post_ffn",
-        "h_nextn", "result_norm", "result_output"
+        "h_nextn", "result_norm", "result_output", "attn_qg", "attn_k_raw",
+        "attn_v", "attn_query_raw", "attn_gate", "attn_query", "attn_key",
+        "attn_context", "post_attention_norm"
     };
     const std::string base_name = target_final ? name : name.substr(0, layer_separator);
     bool selected = false;
