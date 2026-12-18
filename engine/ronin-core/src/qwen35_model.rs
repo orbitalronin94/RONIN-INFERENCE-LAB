@@ -33,17 +33,31 @@ pub fn forward_first_token(
     if config.recurrent_layers.len() != config.block_count {
         return Err("Qwen3.5 recurrent mask length does not match block count".into());
     }
+    let embedding_start = crate::profile::enabled().then(std::time::Instant::now);
     let mut hidden = token_embedding(store, config, token_id)?;
+    if let Some(start) = embedding_start { crate::profile::record(crate::profile::EMBEDDING, start.elapsed()); }
     for layer_index in 0..config.block_count {
-        hidden = if config.recurrent_layers[layer_index] {
+        let recurrent = config.recurrent_layers[layer_index];
+        let layer_start = crate::profile::enabled().then(std::time::Instant::now);
+        hidden = if recurrent {
             forward_recurrent_layer_token(store, state, config, layer_index, &hidden)?
         } else {
             forward_full_attention_layer_token(store, state, config, layer_index, &hidden)?
         };
+        if let Some(start) = layer_start {
+            crate::profile::record(
+                if recurrent { crate::profile::LAYER_RECURRENT } else { crate::profile::LAYER_ATTENTION },
+                start.elapsed(),
+            );
+        }
     }
     state.commit_token()?;
+    let norm_start = crate::profile::enabled().then(std::time::Instant::now);
     let normalized_hidden = output_normalized_hidden(store, config, &hidden)?;
+    if let Some(start) = norm_start { crate::profile::record(crate::profile::OUTPUT_NORM, start.elapsed()); }
+    let head_start = crate::profile::enabled().then(std::time::Instant::now);
     let logits = output_logits_from_normalized(store, config, &normalized_hidden)?;
     let next_token_id = greedy_token(&logits)?;
+    if let Some(start) = head_start { crate::profile::record(crate::profile::LM_HEAD, start.elapsed()); }
     Ok(Qwen35ModelStep { hidden, normalized_hidden, logits, next_token_id })
 }
