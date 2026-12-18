@@ -1,4 +1,5 @@
 name: Ronin native engine — Rust core
+# Re-run strict checks after Q8 activation-reuse lint cleanup.
 
 on:
   push:
