@@ -166,7 +166,7 @@ jobs:
             const std::string s = "Hello"; std::vector<llama_token> t(16);
             int n = llama_tokenize(v, s.data(), (int)s.size(), t.data(), (int)t.size(), false, true);
             if (n <= 0) return 2;
-            std::printf("%d\\n", t[0]);
+            std::printf("%d\n", t[0]);
             llama_model_free(m); llama_backend_free(); return 0;
           }
           EOF
@@ -194,9 +194,9 @@ jobs:
           for i in 1 2 3 4 5; do
             if (( i % 2 == 1 )); then
               taskset -c 0-3 artifacts/llama-full-model-bench "models/$MODEL_FILE" > "artifacts/llama-$i.txt"
-              taskset -c 0-3 env BENCH_THREADS=4 RONIN_Q4K_WORKERS="$RONIN_Q4K_WORKERS" RONIN_Q4K_MIN_ROWS="$RONIN_Q4K_MIN_ROWS" engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" $(cat artifacts/token-id.txt) > "artifacts/ronin-$i.txt"
+              taskset -c 0-3 env BENCH_THREADS=4 RONIN_Q4K_WORKERS="$RONIN_Q4K_WORKERS" RONIN_Q4K_MIN_ROWS="$RONIN_Q4K_MIN_ROWS" engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" artifacts/token-id.txt > "artifacts/ronin-$i.txt"
             else
-              taskset -c 0-3 env BENCH_THREADS=4 RONIN_Q4K_WORKERS="$RONIN_Q4K_WORKERS" RONIN_Q4K_MIN_ROWS="$RONIN_Q4K_MIN_ROWS" engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" $(cat artifacts/token-id.txt) > "artifacts/ronin-$i.txt"
+              taskset -c 0-3 env BENCH_THREADS=4 RONIN_Q4K_WORKERS="$RONIN_Q4K_WORKERS" RONIN_Q4K_MIN_ROWS="$RONIN_Q4K_MIN_ROWS" engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" artifacts/token-id.txt > "artifacts/ronin-$i.txt"
               taskset -c 0-3 artifacts/llama-full-model-bench "models/$MODEL_FILE" > "artifacts/llama-$i.txt"
             fi
           done
