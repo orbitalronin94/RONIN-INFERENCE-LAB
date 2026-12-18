@@ -121,12 +121,16 @@ fn q4k_gemv_into(
         .ok_or_else(|| "Q4_K GEMV tensor byte count overflow".to_string())?;
     if tensor.len() != expected { return Err("Q4_K GEMV tensor byte length mismatch".into()); }
 
+    let profile_enabled = crate::profile::enabled();
+    let quantize_start = profile_enabled.then(std::time::Instant::now);
     let mut activations = Vec::with_capacity(blocks_per_row);
     for chunk in input.chunks(256) {
         let values: &[f32; 256] = chunk.try_into().map_err(|_| "invalid activation block")?;
         activations.push(quantize_q8k_block(values));
     }
+    if let Some(start) = quantize_start { crate::profile::record(crate::profile::Q4K_QUANTIZE, start.elapsed()); }
     output.fill(0.0);
+    let kernel_start = profile_enabled.then(std::time::Instant::now);
 
     #[cfg(target_arch = "x86_64")]
     if !reference {
@@ -165,6 +169,11 @@ fn q4k_gemv_into(
                         });
                     }
                 });
+                if let Some(start) = kernel_start {
+                    let elapsed = start.elapsed();
+                    crate::profile::record(crate::profile::Q4K_PARALLEL_WALL, elapsed);
+                    crate::profile::record(crate::profile::Q4K_KERNEL, elapsed);
+                }
             } else {
                 let activation_bytes = activations.as_ptr().cast::<u8>();
                 for (row, result) in output.iter_mut().enumerate() {
@@ -179,6 +188,7 @@ fn q4k_gemv_into(
                     };
                 }
             }
+            if let Some(start) = kernel_start { crate::profile::record(crate::profile::Q4K_KERNEL, start.elapsed()); }
             return Ok(());
         }
     }
@@ -196,6 +206,7 @@ fn q4k_gemv_into(
             *result += dot;
         }
     }
+    if let Some(start) = kernel_start { crate::profile::record(crate::profile::Q4K_KERNEL, start.elapsed()); }
     Ok(())
 }
 
