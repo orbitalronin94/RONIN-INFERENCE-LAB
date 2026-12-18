@@ -151,7 +151,7 @@ fn q4k_gemv_into(
                     }
                 });
             } else {
-                let activation_bytes = activations_ref.as_ptr().cast::<u8>();
+                let activation_bytes = activations.as_ptr().cast::<u8>();
                 for (row, result) in output.iter_mut().enumerate() {
                     let row_start = row * blocks_per_row * 144;
                     // SAFETY: tensor and activation lengths were validated above.
