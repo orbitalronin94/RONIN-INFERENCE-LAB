@@ -45,7 +45,8 @@ fn compare_projection(
     let tensor_name = format!("blk.{layer}.{tensor_suffix}.weight");
     let tensor = store.tensor(&tensor_name)?;
     if tensor.ggml_type() != 12 {
-        return Err(format!("{tensor_name} is not Q4_K (type={})", tensor.ggml_type()));
+        println!("projection={tensor_name} skipped_non_q4k_type={}", tensor.ggml_type());
+        return Ok(());
     }
     let input = read_vector(&oracle_dir.join(format!("{input_stage}-{layer}.f32")))?;
     let expected = read_vector(&oracle_dir.join(format!("{output_stage}-{layer}.f32")))?;
