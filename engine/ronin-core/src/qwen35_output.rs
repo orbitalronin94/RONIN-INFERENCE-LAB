@@ -30,8 +30,8 @@ pub fn token_embedding(
         .map_err(|error| format!("Qwen3.5 token embedding lookup failed: {error}"))
 }
 
-/// Apply final RMSNorm and the tied Q4_K token-embedding matrix to obtain logits.
-pub fn output_logits(
+/// Apply the model's final RMSNorm and return the exact hidden vector consumed by the LM head.
+pub fn output_normalized_hidden(
     store: &Qwen35TensorStore<'_>,
     config: &Qwen35Config,
     hidden: &[f32],
@@ -57,13 +57,40 @@ pub fn output_logits(
     let weight: Vec<f32> = norm.bytes().as_chunks::<4>().0.iter()
         .map(|chunk| f32::from_le_bytes(*chunk))
         .collect();
-    let normalized = rms_norm(hidden, &weight, config.rms_norm_epsilon)?;
+    rms_norm(hidden, &weight, config.rms_norm_epsilon)
+}
+
+/// Apply the tied Q4_K token-embedding matrix to an already normalized hidden vector.
+pub fn output_logits_from_normalized(
+    store: &Qwen35TensorStore<'_>,
+    config: &Qwen35Config,
+    normalized: &[f32],
+) -> Result<Vec<f32>, String> {
+    if normalized.len() != config.embedding_length {
+        return Err(format!(
+            "Qwen3.5 normalized output length {} does not match embedding length {}",
+            normalized.len(), config.embedding_length
+        ));
+    }
+    if normalized.iter().any(|value| !value.is_finite()) {
+        return Err("Qwen3.5 normalized output contains non-finite values".into());
+    }
     let embedding = store.tensor("token_embd.weight")?;
     if embedding.ggml_type() != 12 {
         return Err(format!("Qwen3.5 tied output matrix must be Q4_K, got {}", embedding.ggml_type()));
     }
-    q4k_gemv_f32(embedding.bytes(), embedding.dimensions(), &normalized)
+    q4k_gemv_f32(embedding.bytes(), embedding.dimensions(), normalized)
         .map_err(|error| format!("Qwen3.5 tied output projection failed: {error}"))
+}
+
+/// Apply final RMSNorm and the tied Q4_K token-embedding matrix to obtain logits.
+pub fn output_logits(
+    store: &Qwen35TensorStore<'_>,
+    config: &Qwen35Config,
+    hidden: &[f32],
+) -> Result<Vec<f32>, String> {
+    let normalized = output_normalized_hidden(store, config, hidden)?;
+    output_logits_from_normalized(store, config, &normalized)
 }
 
 /// Deterministic greedy selection; ties resolve to the lowest token ID.
