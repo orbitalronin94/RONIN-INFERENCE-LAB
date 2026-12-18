@@ -130,7 +130,7 @@ fn q4k_gemv_into(
                 let rows_per_worker = rows.div_ceil(workers);
                 std::thread::scope(|scope| {
                     for (worker_index, output_chunk) in output.chunks_mut(rows_per_worker).enumerate() {
-                        let weights = &tensor[..];
+                        let weights = tensor;
                         let q8 = &activations[..];
                         let first_row = worker_index * rows_per_worker;
                         scope.spawn(move || {
