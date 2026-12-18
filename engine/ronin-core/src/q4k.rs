@@ -927,3 +927,81 @@ mod tests {
 }
 
 
+
+
+/// Parallel full-row Q4_K GEMV. Activation quantization is shared once, while
+/// independent output-row ranges are distributed across a fixed worker pool.
+#[no_mangle]
+pub unsafe extern "C" fn ronin_q4k_gemv_parallel_ffi(
+    tensor: *const u8, k: usize, rows: usize, input: *const f32,
+    output: *mut f32, threads: usize,
+) -> i32 {
+    if tensor.is_null() || input.is_null() || output.is_null()
+        || k == 0 || rows == 0 || threads == 0 || !k.is_multiple_of(256) {
+        return -1;
+    }
+    let Some(tensor_len) = rows.checked_mul(k / 256).and_then(|n| n.checked_mul(144)) else {
+        return -1;
+    };
+    let weights = unsafe { std::slice::from_raw_parts(tensor, tensor_len) };
+    let activations_f32 = unsafe { std::slice::from_raw_parts(input, k) };
+    let destination = unsafe { std::slice::from_raw_parts_mut(output, rows) };
+    let blocks_per_row = k / 256;
+    let mut activations = Vec::with_capacity(blocks_per_row);
+    for chunk in activations_f32.chunks(256) {
+        let values: &[f32; 256] = match chunk.try_into() {
+            Ok(values) => values,
+            Err(_) => return -2,
+        };
+        activations.push(quantize_q8k_block(values));
+    }
+    let worker_count = threads.min(rows);
+    let rows_per_worker = rows.div_ceil(worker_count);
+    #[cfg(target_arch = "x86_64")]
+    let simd_kind = q4k_simd_kind();
+    #[cfg(not(target_arch = "x86_64"))]
+    let simd_kind = 0u8;
+
+    std::thread::scope(|scope| {
+        for (worker, out_chunk) in destination.chunks_mut(rows_per_worker).enumerate() {
+            let row_base = worker * rows_per_worker;
+            let weights = weights;
+            let activations = &activations;
+            scope.spawn(move || {
+                for (local_row, result) in out_chunk.iter_mut().enumerate() {
+                    let row_start = (row_base + local_row) * blocks_per_row * 144;
+                    #[cfg(target_arch = "x86_64")]
+                    if simd_kind != 0 {
+                        *result = unsafe {
+                            if simd_kind == 2 {
+                                q4k_row_dot_avx512vnni(
+                                    weights.as_ptr().add(row_start),
+                                    activations.as_ptr().cast::<u8>(),
+                                    blocks_per_row,
+                                )
+                            } else {
+                                q4k_row_dot_avx2(
+                                    weights.as_ptr().add(row_start),
+                                    activations.as_ptr().cast::<u8>(),
+                                    blocks_per_row,
+                                )
+                            }
+                        };
+                        continue;
+                    }
+                    let mut sum = 0.0f32;
+                    for (block_index, activation) in activations.iter().enumerate() {
+                        let start = row_start + block_index * 144;
+                        let weight = match read_q4k_block(&weights[start..start + 144]) {
+                            Ok(weight) => weight,
+                            Err(_) => return,
+                        };
+                        sum += dot_q4k_q8k_scalar(&weight, activation);
+                    }
+                    *result = sum;
+                }
+            });
+        }
+    });
+    0
+}
