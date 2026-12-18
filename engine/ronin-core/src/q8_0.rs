@@ -463,6 +463,8 @@ pub fn q8_0_gemv_f32(
     if !remainder.is_empty() {
         return Err("Q8_0 GEMV activation tail is not block-aligned".into());
     }
+    let profile_enabled = crate::profile::enabled();
+    let quantize_start = profile_enabled.then(std::time::Instant::now);
     let mut activations = Vec::with_capacity(input_blocks.len());
     for values in input_blocks {
         let block = quantize_q8_0(values);
@@ -470,16 +472,19 @@ pub fn q8_0_gemv_f32(
         block.write_bytes(&mut bytes)?;
         activations.push(bytes);
     }
+    if let Some(start) = quantize_start { crate::profile::record(crate::profile::Q8_QUANTIZE, start.elapsed()); }
 
     let row_bytes = blocks_per_row * Q8_0_BLOCK_BYTES;
     let mut output = vec![0.0f32; rows];
     // Resolve CPUID once per GEMV rather than once per output row.
     let simd_kind = q8_0_simd_kind();
+    let kernel_start = profile_enabled.then(std::time::Instant::now);
     for (row, result) in output.iter_mut().enumerate() {
         let row_start = row * row_bytes;
         *result = dot_q8_0_row_bytes_with_kind(
             &tensor[row_start..row_start + row_bytes], &activations, simd_kind);
     }
+    if let Some(start) = kernel_start { crate::profile::record(crate::profile::Q8_KERNEL, start.elapsed()); }
     Ok(output)
 }
 
