@@ -95,7 +95,7 @@ jobs:
             engine/bench/llama_qwen35_layer0_oracle.cpp \
             -L "$RUNNER_TEMP/llama-upstream/build/bin" \
             -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" \
-            -lllama -o artifacts/llama-qwen35-layer0-oracle
+            -lllama -lggml-base -o artifacts/llama-qwen35-layer0-oracle
 
       - name: Capture pinned llama.cpp real-weight layer-0 input/output
         run: |
@@ -192,7 +192,7 @@ jobs:
             engine/bench/llama_tokenizer_corpus.cpp \
             -L "$RUNNER_TEMP/llama-upstream/build/bin" \
             -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" \
-            -lllama -o artifacts/llama-tokenizer-corpus
+            -lllama -lggml-base -o artifacts/llama-tokenizer-corpus
 
       - name: Compare token IDs against pinned llama.cpp
         run: |
