@@ -19,6 +19,21 @@ pub fn forward_full_attention_layer_token(
     layer_index: usize,
     hidden: &[f32],
 ) -> Result<Vec<f32>, String> {
+    forward_full_attention_layer_token_trace(store, state, config, layer_index, hidden, |_, _| {})
+}
+
+/// Executes a full-attention block and exposes named intermediate tensors.
+pub fn forward_full_attention_layer_token_trace<F>(
+    store: &Qwen35TensorStore<'_>,
+    state: &mut Qwen35SequenceState,
+    config: &Qwen35Config,
+    layer_index: usize,
+    hidden: &[f32],
+    mut trace: F,
+) -> Result<Vec<f32>, String>
+where
+    F: FnMut(&str, &[f32]),
+{
     if layer_index >= config.block_count || config.recurrent_layers[layer_index] {
         return Err(format!("Qwen3.5 layer {layer_index} is not a full-attention layer"));
     }
@@ -53,9 +68,13 @@ pub fn forward_full_attention_layer_token(
 
     let attn_norm_weight = read_f32_vector(store, &format!("blk.{layer_index}.attn_norm.weight"))?;
     let normalized_input = rms_norm(hidden, &attn_norm_weight, epsilon)?;
+    trace("attn_norm", &normalized_input);
     let qg = project(store, &format!("blk.{layer_index}.attn_q.weight"), &normalized_input)?;
     let key_raw = project(store, &format!("blk.{layer_index}.attn_k.weight"), &normalized_input)?;
     let value = project(store, &format!("blk.{layer_index}.attn_v.weight"), &normalized_input)?;
+    trace("attn_qg", &qg);
+    trace("attn_k_raw", &key_raw);
+    trace("attn_v", &value);
     if qg.len() != q_width * 2 || key_raw.len() != kv_width || value.len() != kv_width {
         return Err(format!(
             "Qwen3.5 full-attention projection shape mismatch: QG {}, K {}, V {}, expected {}, {}, {}",
@@ -69,6 +88,8 @@ pub fn forward_full_attention_layer_token(
         return Err("Qwen3.5 full-attention Q/K norm shape mismatch".into());
     }
     let (query_raw, gate) = split_qg_projection(&qg, heads, head_dim)?;
+    trace("attn_query_raw", &query_raw);
+    trace("attn_gate", &gate);
     let mut query = vec![0.0f32; q_width];
     for head in 0..heads {
         let start = head * head_dim;
@@ -83,6 +104,9 @@ pub fn forward_full_attention_layer_token(
         let end = start + head_dim;
         key[start..end].copy_from_slice(&rms_norm(&key_raw[start..end], &k_norm_weight, epsilon)?);
     }
+
+    trace("attn_query", &query);
+    trace("attn_key", &key);
 
     // The pinned llama.cpp CPU context uses F16 K/V cache by default. Keep
     // the sequence-state backing buffers as F32, but round-trip through IEEE
@@ -116,19 +140,28 @@ pub fn forward_full_attention_layer_token(
         }
     }
 
+    trace("attn_context", &context);
     let attention_output = project(store, &format!("blk.{layer_index}.attn_output.weight"), &context)?;
+    trace("attn_output", &attention_output);
     if attention_output.len() != config.embedding_length {
         return Err("Qwen3.5 full-attention output projection shape mismatch".into());
     }
     let attention_residual = residual_add(hidden, &attention_output)?;
+    trace("attn_residual", &attention_residual);
 
     let post_norm_weight = read_f32_vector(store, &format!("blk.{layer_index}.post_attention_norm.weight"))?;
     let post_norm = rms_norm(&attention_residual, &post_norm_weight, epsilon)?;
+    trace("post_attention_norm", &post_norm);
     let ffn_gate = project(store, &format!("blk.{layer_index}.ffn_gate.weight"), &post_norm)?;
     let ffn_up = project(store, &format!("blk.{layer_index}.ffn_up.weight"), &post_norm)?;
+    trace("ffn_gate", &ffn_gate);
+    trace("ffn_up", &ffn_up);
     let ffn_hidden = swiglu(&ffn_gate, &ffn_up)?;
+    trace("ffn_swiglu", &ffn_hidden);
     let ffn_output = project(store, &format!("blk.{layer_index}.ffn_down.weight"), &ffn_hidden)?;
+    trace("ffn_out", &ffn_output);
     let output = residual_add(&attention_residual, &ffn_output)?;
+    trace("post_ffn", &output);
     if output.iter().any(|value| !value.is_finite()) {
         return Err(format!("Qwen3.5 full-attention layer {layer_index} produced non-finite output"));
     }
