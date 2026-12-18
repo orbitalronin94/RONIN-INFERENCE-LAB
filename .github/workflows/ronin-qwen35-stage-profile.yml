@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ronin-qwen35-full-model-ab
+  group: ronin-qwen35-stage-profile
   cancel-in-progress: true
 
 env:
@@ -25,7 +25,7 @@ env:
   UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
 
 jobs:
-  full-model-ab:
+  full-model-profile:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -107,14 +107,14 @@ jobs:
             const std::string s = "Hello"; std::vector<llama_token> t(16);
             int n = llama_tokenize(v, s.data(), (int)s.size(), t.data(), (int)t.size(), false, true);
             if (n <= 0) return 2;
-            std::printf("%d\n", t[0]);
+            std::printf("%d\\n", t[0]);
             llama_model_free(m); llama_backend_free(); return 0;
           }
           EOF
           c++ -O2 -std=c++17 -I "$RUNNER_TEMP/llama-upstream/include" -I "$RUNNER_TEMP/llama-upstream/ggml/include" artifacts/token_id.cpp -L "$RUNNER_TEMP/llama-upstream/build/bin" -Wl,-rpath,"$RUNNER_TEMP/llama-upstream/build/bin" -lllama -lggml-base -o artifacts/token-id
           artifacts/token-id "models/$MODEL_FILE" > artifacts/token-id.txt
 
-      - name: Run five paired full-model A/B repetitions and one profiled pass
+      - name: Run five paired A/B repetitions and one profiled pass
         env:
           OMP_NUM_THREADS: 4
           MKL_NUM_THREADS: 4
@@ -125,7 +125,7 @@ jobs:
           export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4
           echo "runner=$(lscpu | grep 'Model name' | head -1)" | tee artifacts/ab-summary.txt
           echo "logical_cpus=$(nproc)" | tee -a artifacts/ab-summary.txt
-          echo "affinity=$(taskset -pc $ | sed 's/.*: //')" | tee -a artifacts/ab-summary.txt
+          echo "affinity=$(taskset -pc $$ | sed 's/.*: //')" | tee -a artifacts/ab-summary.txt
           echo "token_id=$(cat artifacts/token-id.txt)" | tee -a artifacts/ab-summary.txt
           for rep in 1 2 3 4 5; do
             if (( rep % 2 == 1 )); then
@@ -163,22 +163,13 @@ jobs:
               if line.startswith("RONIN_PROFILE|"):
                   print(line)
           PY
-          grep -q '^five_pair_token_parity=PASS
-      - name: Upload full-model A/B evidence
+          grep -q '^five_pair_token_parity=PASS$' artifacts/ab-summary.txt
+
+      - name: Upload stage profile and paired A/B evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ronin-qwen35-stage-profile
-          path: artifacts/
-          if-no-files-found: warn
-          retention-days: 30
- artifacts/ab-summary.txt
-
-      - name: Upload full-model A/B evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ronin-qwen35-full-model-ab
           path: artifacts/
           if-no-files-found: warn
           retention-days: 30
