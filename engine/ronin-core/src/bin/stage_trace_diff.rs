@@ -47,7 +47,14 @@ fn compare(reference_dir: &str, ronin_dir: &str) -> Result<(), String> {
         }
         let rmse = (sum_squared / actual.len().max(1) as f64).sqrt();
         println!("stage={} elements={} max_abs={:.9e} rmse={:.9e}", name.to_string_lossy(), actual.len(), max_abs, rmse);
-        matched += 1;
+        if !max_abs.is_finite() || !rmse.is_finite() || max_abs > 1.0e-3 || rmse > 2.0e-4 {
+            failures.push(format!(
+                "stage {} exceeds parity tolerance: max_abs={max_abs:.9e}, rmse={rmse:.9e}",
+                name.to_string_lossy()
+            ));
+        } else {
+            matched += 1;
+        }
     }
     println!("stage_trace_matched={matched}");
     if !failures.is_empty() {
