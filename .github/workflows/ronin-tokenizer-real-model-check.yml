@@ -77,6 +77,12 @@ jobs:
           git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
           test "$(git -C "$RUNNER_TEMP/llama-upstream" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
 
+      - name: Restore pinned llama.cpp build cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llama-upstream/build
+          key: llama-qwen35-${{ runner.os }}-ubuntu24-${{ env.UPSTREAM_COMMIT }}-native-openmp-off
+
       - name: Build pinned llama.cpp library
         run: |
           set -euo pipefail
