@@ -7,7 +7,8 @@
 #include <string.h>
 #include <time.h>
 
-extern int32_t ronin_q4k_gemv_ffi(const uint8_t *, size_t, size_t, const float *, float *);\nextern int32_t ronin_q4k_gemv_parallel_ffi(const uint8_t *, size_t, size_t, const float *, float *, size_t);
+extern int32_t ronin_q4k_gemv_ffi(const uint8_t *, size_t, size_t, const float *, float *);
+extern int32_t ronin_q4k_gemv_parallel_ffi(const uint8_t *, size_t, size_t, const float *, float *, size_t);
 static double now_ns(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC_RAW,&ts);
     return (double)ts.tv_sec*1.0e9+(double)ts.tv_nsec;
