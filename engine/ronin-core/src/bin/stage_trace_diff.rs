@@ -5,9 +5,6 @@ use std::process::ExitCode;
 
 fn read_f32(path: &Path) -> Result<Vec<f32>, String> {
     let bytes = fs::read(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-    if bytes.len() % 4 != 0 {
-        return Err(format!("{} is not an f32-aligned file", path.display()));
-    }
     let (chunks, remainder) = bytes.as_chunks::<4>();
     if !remainder.is_empty() { return Err(format!("{} has trailing bytes", path.display())); }
     Ok(chunks.iter().map(|chunk| f32::from_le_bytes(*chunk)).collect())
