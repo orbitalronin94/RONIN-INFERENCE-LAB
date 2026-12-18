@@ -11,6 +11,7 @@
 
 struct TraceCapture {
     std::string directory;
+    std::string final_directory;
     size_t written = 0;
 };
 
@@ -18,15 +19,18 @@ static bool trace_eval_callback(ggml_tensor * tensor, bool ask, void * user_data
     auto * capture = static_cast<TraceCapture *>(user_data);
     const std::string name(tensor->name);
     const bool target_layer = (name.size() >= 3 && (name.compare(name.size() - 3, 3, "-28") == 0 || name.compare(name.size() - 3, 3, "-30") == 0));
-    if (!target_layer || tensor->type != GGML_TYPE_F32) return false;
-    static const std::array<const char *, 19> wanted = {
+    const bool target_final_block = name == "post_ffn-31";
+    const bool target_final = name == "h_nextn" || name == "result_norm" || name == "result_output";
+    if ((!target_layer && !target_final_block && !target_final) || tensor->type != GGML_TYPE_F32) return false;
+    static const std::array<const char *, 22> wanted = {
         "attn_norm", "linear_attn_qkv_mixed", "z", "alpha", "beta",
         "beta_sigmoid", "gate", "conv_output_raw", "conv_output_silu",
         "q_conv_predelta", "k_conv_predelta", "v_conv_predelta",
         "attn_output", "final_output", "linear_attn_out", "attn_residual",
-        "attn_post_norm", "ffn_out", "post_ffn"
+        "attn_post_norm", "ffn_out", "post_ffn",
+        "h_nextn", "result_norm", "result_output"
     };
-    const std::string base_name = name.substr(0, name.size() - 3);
+    const std::string base_name = target_final ? name : name.substr(0, name.size() - 3);
     bool selected = false;
     for (const char * label : wanted) {
         if (base_name == label) { selected = true; break; }
@@ -34,7 +38,8 @@ static bool trace_eval_callback(ggml_tensor * tensor, bool ask, void * user_data
     if (!selected) return false;
     if (ask) return true;
     if (!tensor->data) return false;
-    const std::string path = capture->directory + "/" + name + ".f32";
+    const std::string target_directory = (target_final || target_final_block) ? capture->final_directory : capture->directory;
+    const std::string path = target_directory + "/" + name + ".f32";
     std::ofstream output(path, std::ios::binary);
     if (!output) return false;
     output.write(reinterpret_cast<const char *>(tensor->data), static_cast<std::streamsize>(ggml_nbytes(tensor)));
@@ -68,7 +73,9 @@ int main(int argc, char ** argv) {
 
     TraceCapture trace_capture;
     trace_capture.directory = (std::filesystem::path(argv[8]) / "stages").string();
+    trace_capture.final_directory = (std::filesystem::path(argv[8]) / "final-stages").string();
     std::filesystem::create_directories(trace_capture.directory);
+    std::filesystem::create_directories(trace_capture.final_directory);
 
     auto context_params = llama_context_default_params();
     context_params.cb_eval = trace_eval_callback;
