@@ -141,7 +141,7 @@ fn q4k_gemv_into(
                                 // each worker writes a disjoint output-row range.
                                 *result = unsafe {
                                     if simd_kind == 2 {
-                                        q4k_row_dot_avx512vnni(weights_ref.as_ptr().add(row_start), activation_bytes, blocks_per_row)
+                                        q4k_row_dot_avx512vnni(weights.as_ptr().add(row_start), activation_bytes, blocks_per_row)
                                     } else {
                                         q4k_row_dot_avx2(weights.as_ptr().add(row_start), activation_bytes, blocks_per_row)
                                     }
@@ -959,6 +959,7 @@ pub unsafe extern "C" fn ronin_q4k_gemv_parallel_ffi(
         };
         activations.push(quantize_q8k_block(values));
     }
+    let activations = std::sync::Arc::new(activations);
     let worker_count = threads.min(rows);
     let rows_per_worker = rows.div_ceil(worker_count);
     #[cfg(target_arch = "x86_64")]
@@ -969,8 +970,7 @@ pub unsafe extern "C" fn ronin_q4k_gemv_parallel_ffi(
     std::thread::scope(|scope| {
         for (worker, out_chunk) in destination.chunks_mut(rows_per_worker).enumerate() {
             let row_base = worker * rows_per_worker;
-            let weights_ref = weights;
-            let activations_ref = &activations;
+            let activations_ref = std::sync::Arc::clone(&activations);
             scope.spawn(move || {
                 for (local_row, result) in out_chunk.iter_mut().enumerate() {
                     let row_start = (row_base + local_row) * blocks_per_row * 144;
@@ -980,7 +980,7 @@ pub unsafe extern "C" fn ronin_q4k_gemv_parallel_ffi(
                             if simd_kind == 2 {
                                 q4k_row_dot_avx512vnni(
                                     weights.as_ptr().add(row_start),
-                                    activations.as_ptr().cast::<u8>(),
+                                    activations_ref.as_ptr().cast::<u8>(),
                                     blocks_per_row,
                                 )
                             } else {
@@ -996,7 +996,7 @@ pub unsafe extern "C" fn ronin_q4k_gemv_parallel_ffi(
                     let mut sum = 0.0f32;
                     for (block_index, activation) in activations.iter().enumerate() {
                         let start = row_start + block_index * 144;
-                        let weight = match read_q4k_block(&weights_ref[start..start + 144]) {
+                        let weight = match read_q4k_block(&weights[start..start + 144]) {
                             Ok(weight) => weight,
                             Err(_) => return,
                         };
