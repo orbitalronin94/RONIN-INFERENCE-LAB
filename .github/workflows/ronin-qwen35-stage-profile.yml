@@ -7,7 +7,7 @@ on:
     paths:
       - 'engine/ronin-core/**'
       - 'engine/bench/**'
-      - '.github/workflows/ronin-qwen35-full-model-ab.yml'
+      - '.github/workflows/ronin-qwen35-stage-profile.yml'
   workflow_dispatch:
 
 permissions:
