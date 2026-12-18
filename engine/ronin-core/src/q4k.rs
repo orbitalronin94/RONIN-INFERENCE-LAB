@@ -141,7 +141,7 @@ fn q4k_gemv_into(
                                 // each worker writes a disjoint output-row range.
                                 *result = unsafe {
                                     if simd_kind == 2 {
-                                        q4k_row_dot_avx512vnni(weights.as_ptr().add(row_start), activation_bytes, blocks_per_row)
+                                        q4k_row_dot_avx512vnni(weights_ref.as_ptr().add(row_start), activation_bytes, blocks_per_row)
                                     } else {
                                         q4k_row_dot_avx2(weights.as_ptr().add(row_start), activation_bytes, blocks_per_row)
                                     }
@@ -151,7 +151,7 @@ fn q4k_gemv_into(
                     }
                 });
             } else {
-                let activation_bytes = activations.as_ptr().cast::<u8>();
+                let activation_bytes = activations_ref.as_ptr().cast::<u8>();
                 for (row, result) in output.iter_mut().enumerate() {
                     let row_start = row * blocks_per_row * 144;
                     // SAFETY: tensor and activation lengths were validated above.
@@ -170,7 +170,7 @@ fn q4k_gemv_into(
 
     for (row, result) in output.iter_mut().enumerate() {
         let row_start = row * blocks_per_row * 144;
-        for (block_index, activation) in activations.iter().enumerate() {
+        for (block_index, activation) in activations_ref.iter().enumerate() {
             let start = row_start + block_index * 144;
             let weight = read_q4k_block(&tensor[start..start + 144])?;
             let dot = if reference {
@@ -931,7 +931,11 @@ mod tests {
 
 /// Parallel full-row Q4_K GEMV. Activation quantization is shared once, while
 /// independent output-row ranges are distributed across a fixed worker pool.
-#[no_mangle]
+///
+/// # Safety
+/// `tensor` must reference `rows * (k / 256) * 144` readable bytes, `input`
+/// must reference `k` readable floats, and `output` must reference `rows`
+/// writable floats. All regions must remain valid for the duration of the call.
 pub unsafe extern "C" fn ronin_q4k_gemv_parallel_ffi(
     tensor: *const u8, k: usize, rows: usize, input: *const f32,
     output: *mut f32, threads: usize,
@@ -965,8 +969,8 @@ pub unsafe extern "C" fn ronin_q4k_gemv_parallel_ffi(
     std::thread::scope(|scope| {
         for (worker, out_chunk) in destination.chunks_mut(rows_per_worker).enumerate() {
             let row_base = worker * rows_per_worker;
-            let weights = weights;
-            let activations = &activations;
+            let weights_ref = weights;
+            let activations_ref = &activations;
             scope.spawn(move || {
                 for (local_row, result) in out_chunk.iter_mut().enumerate() {
                     let row_start = (row_base + local_row) * blocks_per_row * 144;
@@ -992,7 +996,7 @@ pub unsafe extern "C" fn ronin_q4k_gemv_parallel_ffi(
                     let mut sum = 0.0f32;
                     for (block_index, activation) in activations.iter().enumerate() {
                         let start = row_start + block_index * 144;
-                        let weight = match read_q4k_block(&weights[start..start + 144]) {
+                        let weight = match read_q4k_block(&weights_ref[start..start + 144]) {
                             Ok(weight) => weight,
                             Err(_) => return,
                         };
