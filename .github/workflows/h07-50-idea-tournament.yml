@@ -194,9 +194,9 @@ jobs:
           for i in 1 2 3 4 5; do
             if (( i % 2 == 1 )); then
               taskset -c 0-3 artifacts/llama-full-model-bench "models/$MODEL_FILE" > "artifacts/llama-$i.txt"
-              taskset -c 0-3 env BENCH_THREADS=4 RONIN_Q4K_WORKERS="$RONIN_Q4K_WORKERS" RONIN_Q4K_MIN_ROWS="$RONIN_Q4K_MIN_ROWS" engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" artifacts/token-id.txt > "artifacts/ronin-$i.txt"
+              taskset -c 0-3 env BENCH_THREADS=4 RONIN_Q4K_WORKERS="$RONIN_Q4K_WORKERS" RONIN_Q4K_MIN_ROWS="$RONIN_Q4K_MIN_ROWS" engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" $(cat artifacts/token-id.txt) > "artifacts/ronin-$i.txt"
             else
-              taskset -c 0-3 env BENCH_THREADS=4 RONIN_Q4K_WORKERS="$RONIN_Q4K_WORKERS" RONIN_Q4K_MIN_ROWS="$RONIN_Q4K_MIN_ROWS" engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" artifacts/token-id.txt > "artifacts/ronin-$i.txt"
+              taskset -c 0-3 env BENCH_THREADS=4 RONIN_Q4K_WORKERS="$RONIN_Q4K_WORKERS" RONIN_Q4K_MIN_ROWS="$RONIN_Q4K_MIN_ROWS" engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" $(cat artifacts/token-id.txt) > "artifacts/ronin-$i.txt"
               taskset -c 0-3 artifacts/llama-full-model-bench "models/$MODEL_FILE" > "artifacts/llama-$i.txt"
             fi
           done
