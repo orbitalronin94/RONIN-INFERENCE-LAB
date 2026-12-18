@@ -185,7 +185,7 @@ where
     trace("ffn_gate", &ffn_gate);
     trace("ffn_up", &ffn_up);
     let ffn_hidden = swiglu(&ffn_gate, &ffn_up)?;
-    trace("ffn_hidden", &ffn_hidden);
+    trace("ffn_swiglu", &ffn_hidden);
     let ffn_output = project(store, &format!("blk.{layer_index}.ffn_down.weight"), &ffn_hidden)?;
     trace("ffn_out", &ffn_output);
     let output = residual_add(&attention_residual, &ffn_output)?;
