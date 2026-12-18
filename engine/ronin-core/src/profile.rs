@@ -2,7 +2,7 @@
 //! Enabled only when RONIN_PROFILE=1; disabled benchmarks avoid Instant calls.
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const Q4K_QUANTIZE: usize = 0;
 pub const Q4K_KERNEL: usize = 1;
