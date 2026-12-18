@@ -157,6 +157,9 @@ jobs:
           set -euo pipefail
           cargo run --locked --manifest-path engine/ronin-core/Cargo.toml --release --bin model_step_diff -- \
             "models/$MODEL_FILE" artifacts/llama-logits.f32 artifacts/oracle-token-id.txt \
+            artifacts/layer-inputs/final-stages/post_ffn-31.f32 \
+            artifacts/layer-inputs/final-stages/h_nextn.f32 \
+            artifacts/layer-inputs/final-stages/result_norm.f32 \
             | tee artifacts/ronin-full-model-differential.txt
           grep -Fxq 'full_model_logits_parity=PASS' artifacts/ronin-full-model-differential.txt
 
