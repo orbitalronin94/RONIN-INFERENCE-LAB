@@ -22,12 +22,12 @@ static bool trace_eval_callback(ggml_tensor * tensor, bool ask, void * user_data
     const bool target_final_block = name == "post_ffn-31";
     const bool target_final = name == "h_nextn" || name == "result_norm" || name == "result_output";
     if ((!target_layer && !target_final_block && !target_final) || tensor->type != GGML_TYPE_F32) return false;
-    static const std::array<const char *, 22> wanted = {
+    static const std::array<const char *, 25> wanted = {
         "attn_norm", "linear_attn_qkv_mixed", "z", "alpha", "beta",
         "beta_sigmoid", "gate", "conv_output_raw", "conv_output_silu",
         "q_conv_predelta", "k_conv_predelta", "v_conv_predelta",
         "attn_output", "final_output", "linear_attn_out", "attn_residual",
-        "attn_post_norm", "ffn_out", "post_ffn",
+        "attn_post_norm", "ffn_gate", "ffn_up", "ffn_hidden", "ffn_out", "post_ffn",
         "h_nextn", "result_norm", "result_output"
     };
     const std::string base_name = target_final ? name : name.substr(0, name.size() - 3);
