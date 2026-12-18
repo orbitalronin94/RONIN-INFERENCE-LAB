@@ -13,11 +13,14 @@ pub fn rms_norm(input: &[f32], weight: &[f32], epsilon: f32) -> Result<Vec<f32>,
     if input.is_empty() { return Err("RMSNorm input must not be empty".into()); }
     if input.len() != weight.len() { return Err("RMSNorm input and weight lengths must match".into()); }
     if !epsilon.is_finite() || epsilon <= 0.0 { return Err("RMSNorm epsilon must be finite and positive".into()); }
+    let profile_start = crate::profile::enabled().then(std::time::Instant::now);
     let mut sum_squares = 0.0f64;
     for &value in input { sum_squares += f64::from(value * value); }
     let mean_square = (sum_squares / input.len() as f64) as f32;
     let scale = 1.0f32 / (mean_square + epsilon).sqrt();
-    Ok(input.iter().zip(weight).map(|(&x, &w)| (x * scale) * w).collect())
+    let output = input.iter().zip(weight).map(|(&x, &w)| (x * scale) * w).collect();
+    if let Some(start) = profile_start { crate::profile::record(crate::profile::RMS_NORM, start.elapsed()); }
+    Ok(output)
 }
 
 /// Elementwise SiLU, x * sigmoid(x).
@@ -82,7 +85,10 @@ pub fn gated_rms_norm(
 /// SwiGLU activation: SiLU(gate) multiplied elementwise by up.
 pub fn swiglu(gate: &[f32], up: &[f32]) -> Result<Vec<f32>, String> {
     if gate.len() != up.len() { return Err("SwiGLU gate and up lengths must match".into()); }
-    Ok(gate.iter().zip(up).map(|(&g, &u)| silu(g) * u).collect())
+    let profile_start = crate::profile::enabled().then(std::time::Instant::now);
+    let output = gate.iter().zip(up).map(|(&g, &u)| silu(g) * u).collect();
+    if let Some(start) = profile_start { crate::profile::record(crate::profile::SWIGLU, start.elapsed()); }
+    Ok(output)
 }
 
 /// Elementwise residual addition.
