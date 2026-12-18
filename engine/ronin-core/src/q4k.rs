@@ -993,3 +993,26 @@ pub unsafe extern "C" fn ronin_q4k_gemv_parallel_ffi(
         Err(_) => -2,
     }
 }
+
+
+#[cfg(all(test, target_arch = "x86_64"))]
+mod simd_dispatch_tests {
+    use super::q4k_simd_kind;
+
+    #[test]
+    fn dispatch_selects_only_features_supported_by_the_host() {
+        let kind = q4k_simd_kind();
+        assert!(kind <= 2, "unknown Q4_K SIMD dispatch kind {kind}");
+        if kind == 2 {
+            assert!(std::is_x86_feature_detected!("avx512f"));
+            assert!(std::is_x86_feature_detected!("avx512vl"));
+            assert!(std::is_x86_feature_detected!("avx512vnni"));
+            assert!(std::is_x86_feature_detected!("fma"));
+            assert!(std::is_x86_feature_detected!("f16c"));
+        } else if kind == 1 {
+            assert!(std::is_x86_feature_detected!("avx2"));
+            assert!(std::is_x86_feature_detected!("fma"));
+            assert!(std::is_x86_feature_detected!("f16c"));
+        }
+    }
+}
