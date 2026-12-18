@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -19,7 +20,13 @@ int main(int argc, char ** argv) {
     if (!model) { std::cerr << "model load failed\n"; llama_backend_free(); return 1; }
     auto cp = llama_context_default_params();
     cp.n_ctx = 64; cp.n_batch = 1; cp.n_ubatch = 1; cp.n_seq_max = 1;
-    cp.n_threads = 4; cp.n_threads_batch = 4; cp.no_perf = true;
+    const char * thread_env = std::getenv("BENCH_THREADS");
+    const int bench_threads = thread_env ? std::stoi(thread_env) : 4;
+    if (bench_threads < 1 || bench_threads > 4) {
+        std::cerr << "BENCH_THREADS must be between 1 and 4\n";
+        llama_model_free(model); llama_backend_free(); return 64;
+    }
+    cp.n_threads = bench_threads; cp.n_threads_batch = bench_threads; cp.no_perf = true;
     auto * ctx = llama_init_from_model(model, cp);
     if (!ctx) { std::cerr << "context creation failed\n"; llama_model_free(model); llama_backend_free(); return 2; }
     const llama_vocab * vocab = llama_model_get_vocab(model);
@@ -53,7 +60,8 @@ int main(int argc, char ** argv) {
     std::sort(samples.begin(), samples.end());
     const double median = percentile(samples, 0.50);
     std::cout << "engine=llama.cpp\n";
-    std::cout << "scope=full_model_single_token_forward\n";
+    std::cout << "scope=full_model_single_token_forward\\n";
+    std::cout << "threads=" << bench_threads << "\\n";
     std::cout << "warmup_iterations=3\nmeasured_iterations=15\n";
     std::cout << "median_ms=" << median << "\np90_ms=" << percentile(samples, 0.90) << "\n";
     std::cout << "tokens_per_second=" << 1000.0 / median << "\n";
