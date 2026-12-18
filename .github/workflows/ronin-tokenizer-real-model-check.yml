@@ -119,6 +119,10 @@ jobs:
           grep -Fxq 'oracle_attention_layer_capture=PASS' artifacts/llama-layer0-oracle.txt
           grep -Fxq 'oracle_all_layer_inputs_capture=PASS' artifacts/llama-layer0-oracle.txt
           grep -Fxq 'oracle_logits_capture=PASS' artifacts/llama-layer0-oracle.txt
+          test -s artifacts/layer-inputs/final-stages/post_ffn-31.f32
+          test -s artifacts/layer-inputs/final-stages/h_nextn.f32
+          test -s artifacts/layer-inputs/final-stages/result_norm.f32
+          test -s artifacts/layer-inputs/final-stages/result_output.f32
           TOKEN_ID="$(sed -n 's/^oracle_token_id=//p' artifacts/llama-layer0-oracle.txt)"
           test -n "$TOKEN_ID"
           test "$(cat artifacts/oracle-token-id.txt)" = "$TOKEN_ID"
