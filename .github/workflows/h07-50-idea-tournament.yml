@@ -71,11 +71,11 @@ jobs:
             workers: 4
             min_rows: 2048
           - id: W3T256
-            hypothesis: combination: 3 workers + 256-row threshold
+            hypothesis: "combination: 3 workers + 256-row threshold"
             workers: 3
             min_rows: 256
           - id: W4T512
-            hypothesis: combination: 4 workers + 512-row threshold
+            hypothesis: "combination: 4 workers + 512-row threshold"
             workers: 4
             min_rows: 512
 
