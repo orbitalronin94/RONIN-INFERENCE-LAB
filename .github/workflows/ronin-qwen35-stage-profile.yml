@@ -107,7 +107,7 @@ jobs:
             const std::string s = "Hello"; std::vector<llama_token> t(16);
             int n = llama_tokenize(v, s.data(), (int)s.size(), t.data(), (int)t.size(), false, true);
             if (n <= 0) return 2;
-            std::printf("%d\\n", t[0]);
+            std::printf("%d\n", t[0]);
             llama_model_free(m); llama_backend_free(); return 0;
           }
           EOF
