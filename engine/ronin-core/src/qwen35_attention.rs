@@ -7,7 +7,7 @@
 
 use crate::ops::{residual_add, rms_norm, sigmoid, swiglu};
 use crate::q4k::{f32_to_fp16, fp16_to_f32, q4k_gemv_f32};
-use crate::q8_0::{q8_0_gemv_f32, q8_0_gemv_prequantized, Q8_0Activations};
+use crate::q8_0::{q8_0_gemv_prequantized, Q8_0Activations};
 use crate::qwen35_config::Qwen35Config;
 use crate::qwen35_state::Qwen35SequenceState;
 use crate::qwen35_tensors::Qwen35TensorStore;
@@ -209,10 +209,12 @@ fn project_many(
     };
     names.iter().zip(tensors).map(|(name, tensor)| {
         match tensor.ggml_type() {
-            8 => q8_0_gemv_prequantized(
-                tensor.bytes(), tensor.dimensions(),
-                activations.as_ref().expect("Q8_0 activation buffer was prepared"),
-            ).map_err(|error| format!("Q8_0 projection {name} failed: {error}")),
+            8 => {
+                let shared = activations.as_ref()
+                    .ok_or_else(|| "missing shared Q8_0 activation buffer".to_string())?;
+                q8_0_gemv_prequantized(tensor.bytes(), tensor.dimensions(), shared)
+                    .map_err(|error| format!("Q8_0 projection {name} failed: {error}"))
+            },
             12 => q4k_gemv_f32(tensor.bytes(), tensor.dimensions(), input)
                 .map_err(|error| format!("Q4_K projection {name} failed: {error}")),
             kind => Err(format!("unsupported projection type {kind} for {name}")),
