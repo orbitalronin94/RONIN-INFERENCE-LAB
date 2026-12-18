@@ -19,16 +19,17 @@ static bool trace_eval_callback(ggml_tensor * tensor, bool ask, void * user_data
     const std::string name(tensor->name);
     const bool target_layer = (name.size() >= 3 && (name.compare(name.size() - 3, 3, "-28") == 0 || name.compare(name.size() - 3, 3, "-30") == 0));
     if (!target_layer || tensor->type != GGML_TYPE_F32) return false;
-    static const std::array<const char *, 20> wanted = {
+    static const std::array<const char *, 19> wanted = {
         "attn_norm", "linear_attn_qkv_mixed", "z", "alpha", "beta",
         "beta_sigmoid", "gate", "conv_output_raw", "conv_output_silu",
         "q_conv_predelta", "k_conv_predelta", "v_conv_predelta",
         "attn_output", "final_output", "linear_attn_out", "attn_residual",
-        "attn_post_norm", "ffn_out", "post_ffn", "ffn_gate"
+        "attn_post_norm", "ffn_out", "post_ffn"
     };
+    const std::string base_name = name.substr(0, name.size() - 3);
     bool selected = false;
     for (const char * label : wanted) {
-        if (name.rfind(label, 0) == 0) { selected = true; break; }
+        if (base_name == label) { selected = true; break; }
     }
     if (!selected) return false;
     if (ask) return true;
