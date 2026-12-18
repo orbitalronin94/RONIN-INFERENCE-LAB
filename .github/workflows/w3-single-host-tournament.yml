@@ -92,7 +92,7 @@ jobs:
             -lllama -lggml-base -o artifacts/llama-full-model-bench
           cargo build --locked --release --manifest-path engine/ronin-core/Cargo.toml --bin full_model_bench
 
-      - name: Generate one shared input token
+      # The token file must end with a real newline for Rust's integer parser.\n      - name: Generate one shared input token
         run: |
           set -euo pipefail
           cat > artifacts/token_id.cpp <<'EOF'
