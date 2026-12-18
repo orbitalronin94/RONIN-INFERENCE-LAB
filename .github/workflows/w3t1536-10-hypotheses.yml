@@ -1,0 +1,219 @@
+name: W3T1536 seeded 10-hypothesis tournament
+
+on:
+  push:
+    branches:
+      - tournament/w3t1536-10-hypotheses
+    paths:
+      - '.github/workflows/w3t1536-10-hypotheses.yml'
+      - 'engine/ronin-core/**'
+      - 'engine/bench/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ronin-w3t1536-seeded-tournament
+  cancel-in-progress: false
+
+env:
+  MODEL_REPO: ggml-org/Qwen3.5-4B-GGUF
+  MODEL_REVISION: 8d43d97
+  MODEL_FILE: Qwen3.5-4B-Q4_K_M.gguf
+  MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+  UPSTREAM_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  BENCH_THREADS: 4
+  OMP_NUM_THREADS: 4
+  MKL_NUM_THREADS: 4
+
+jobs:
+  serial-tournament:
+    name: W3T1536 + 10 hypotheses · serial paired A/B
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      # This repository uses SHA-256 Git object IDs. actions/checkout initializes SHA-1
+      # and fails with "mismatched algorithms"; clone explicitly with SHA-256 instead.
+      - name: Checkout SHA-256 repository
+        run: |
+          set -euo pipefail
+          git clone --object-format=sha256 --depth 1 --branch "$GITHUB_REF_NAME" \
+            "https://github.com/$GITHUB_REPOSITORY.git" .
+          git rev-parse --show-object-format | grep -qx sha256
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Record host identity and affinity
+        run: |
+          set -euo pipefail
+          lscpu | tee runner-cpu.txt
+          taskset -c 0-3 true
+          printf 'Host: %s\n' "$(lscpu | grep 'Model name' | head -1)" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Affinity: %s\n' "$(taskset -pc $$)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Restore pinned model cache
+        uses: actions/cache@v4
+        with:
+          path: models/${{ env.MODEL_FILE }}
+          key: qwen35-4b-q4km-${{ env.MODEL_SHA256 }}
+
+      - name: Download and verify pinned model
+        run: |
+          set -euo pipefail
+          mkdir -p models artifacts/raw
+          if [[ ! -s "models/$MODEL_FILE" ]]; then
+            curl --fail --location --retry 5 --retry-delay 3 \
+              "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$MODEL_FILE" \
+              -o "models/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum --check
+
+      - name: Restore pinned llama.cpp build cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llama-build
+          key: llama-qwen35-${{ runner.os }}-ubuntu24-${{ env.UPSTREAM_COMMIT }}-native-openmp-off
+
+      - name: Build pinned llama.cpp
+        run: |
+          set -euo pipefail
+          if [[ ! -d "$RUNNER_TEMP/llama-upstream/.git" ]]; then
+            git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama-upstream"
+          fi
+          git -C "$RUNNER_TEMP/llama-upstream" checkout --detach "$UPSTREAM_COMMIT"
+          cmake -S "$RUNNER_TEMP/llama-upstream" -B "$RUNNER_TEMP/llama-build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build "$RUNNER_TEMP/llama-build" --target llama -j4
+
+      - name: Compile both benchmark binaries once
+        env:
+          RUSTFLAGS: "-C target-cpu=native"
+        run: |
+          set -euo pipefail
+          c++ -O3 -DNDEBUG -std=c++17 \
+            -I "$RUNNER_TEMP/llama-upstream/include" -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            engine/bench/llama_qwen35_full_model_bench.cpp \
+            -L "$RUNNER_TEMP/llama-build/bin" -Wl,-rpath,"$RUNNER_TEMP/llama-build/bin" \
+            -lllama -lggml-base -o artifacts/llama-full-model-bench
+          cargo build --locked --release --manifest-path engine/ronin-core/Cargo.toml --bin full_model_bench
+
+      - name: Generate shared token ID
+        run: |
+          set -euo pipefail
+          cat > artifacts/token_id.cpp <<'EOF'
+          #include "llama.h"
+          #include <cstdio>
+          #include <string>
+          #include <vector>
+          int main(int argc, char **argv) {
+            if (argc != 2) return 64;
+            llama_backend_init();
+            auto p = llama_model_default_params(); p.n_gpu_layers = 0;
+            auto *m = llama_model_load_from_file(argv[1], p); if (!m) return 1;
+            const auto *v = llama_model_get_vocab(m);
+            const std::string s = "Hello"; std::vector<llama_token> t(16);
+            int n = llama_tokenize(v, s.data(), (int)s.size(), t.data(), (int)t.size(), false, true);
+            if (n <= 0) return 2;
+            std::printf("%d\\n", t[0]);
+            llama_model_free(m); llama_backend_free(); return 0;
+          }
+          EOF
+          c++ -O2 -std=c++17 -I "$RUNNER_TEMP/llama-upstream/include" -I "$RUNNER_TEMP/llama-upstream/ggml/include" \
+            artifacts/token_id.cpp -L "$RUNNER_TEMP/llama-build/bin" \
+            -Wl,-rpath,"$RUNNER_TEMP/llama-build/bin" -lllama -lggml-base -o artifacts/token-id
+          artifacts/token-id "models/$MODEL_FILE" > artifacts/token-id.txt
+          test -s artifacts/token-id.txt
+          grep -Eq '^[0-9]+$' artifacts/token-id.txt
+
+      - name: Run seeded serial tournament
+        run: |
+          set -euo pipefail
+          cat > artifacts/configs.tsv <<'EOF'
+          W3T1536_BASE 3 1536
+          H01_T1280 3 1280
+          H02_T1792 3 1792
+          H03_T2048 3 2048
+          H04_T2560 3 2560
+          H05_T3072 3 3072
+          H06_W2_T1536 2 1536
+          H07_W4_T1536 4 1536
+          H08_W2_T2048 2 2048
+          H09_W4_T2048 4 2048
+          H10_W1_T1536 1 1536
+          EOF
+          run_config() {
+            local id="$1" workers="$2" threshold="$3" phase="$4"
+            echo "::group::${phase} ${id} (workers=${workers}, min_rows=${threshold})"
+            for i in 1 2 3 4 5; do
+              local tag="${phase}-${id}-${i}"
+              if (( i % 2 == 1 )); then
+                taskset -c 0-3 artifacts/llama-full-model-bench "models/$MODEL_FILE" > "artifacts/raw/llama-${tag}.txt"
+                taskset -c 0-3 env BENCH_THREADS=4 RONIN_Q4K_WORKERS="$workers" RONIN_Q4K_MIN_ROWS="$threshold" \
+                  engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" artifacts/token-id.txt > "artifacts/raw/ronin-${tag}.txt"
+              else
+                taskset -c 0-3 env BENCH_THREADS=4 RONIN_Q4K_WORKERS="$workers" RONIN_Q4K_MIN_ROWS="$threshold" \
+                  engine/ronin-core/target/release/full_model_bench "models/$MODEL_FILE" artifacts/token-id.txt > "artifacts/raw/ronin-${tag}.txt"
+                taskset -c 0-3 artifacts/llama-full-model-bench "models/$MODEL_FILE" > "artifacts/raw/llama-${tag}.txt"
+              fi
+            done
+            echo "::endgroup::"
+          }
+          run_config W3T1536_BASE 3 1536 PRE
+          while read -r id workers threshold; do
+            run_config "$id" "$workers" "$threshold" CANDIDATE
+          done < artifacts/configs.tsv
+          run_config W3T1536_BASE 3 1536 POST
+          python3 - <<'PY'
+          import glob, re, statistics
+          def field(path,key):
+              s=open(path,encoding="utf-8").read()
+              m=re.search(r"^"+re.escape(key)+r"=(.+)$",s,re.M)
+              if not m: raise RuntimeError(f"missing {key}: {path}")
+              return m.group(1).strip()
+          def measure(phase,ident):
+              lp=sorted(glob.glob(f"artifacts/raw/llama-{phase}-{ident}-*.txt"))
+              rp=sorted(glob.glob(f"artifacts/raw/ronin-{phase}-{ident}-*.txt"))
+              if len(lp)!=5 or len(rp)!=5: raise RuntimeError(f"incomplete {phase}/{ident}: {len(lp)}/{len(rp)}")
+              l=[float(field(p,"tokens_per_second")) for p in lp]
+              r=[float(field(p,"tokens_per_second")) for p in rp]
+              lt=[field(p,"greedy_next_token_id") for p in lp]
+              rt=[field(p,"greedy_next_token_id") for p in rp]
+              return statistics.median(r),statistics.median(l),statistics.median(r)/statistics.median(l),all(a==b for a,b in zip(lt,rt)),lt,rt
+          ids=["W3T1536_BASE","H01_T1280","H02_T1792","H03_T2048","H04_T2560","H05_T3072","H06_W2_T1536","H07_W4_T1536","H08_W2_T2048","H09_W4_T2048","H10_W1_T1536"]
+          rows=[]
+          for ident in ids:
+              r,l,q,p,lt,rt=measure("CANDIDATE",ident)
+              rows.append((ident,r,l,q,p,lt,rt))
+          rows.sort(key=lambda x:x[3],reverse=True)
+          pre=measure("PRE","W3T1536_BASE")
+          post=measure("POST","W3T1536_BASE")
+          with open("ranking.md","w") as f:
+              f.write("# W3T1536 seeded 10-hypothesis tournament\n\n")
+              f.write("Single-host sequential A/B; pinned Qwen3.5-4B Q4_K_M; same binaries, 4-core affinity; five alternating pairs per configuration; token parity checked.\n\n")
+              f.write("| Rank | Candidate | Workers | Min rows | Ronin median tok/s | llama median tok/s | Ratio | Delta | Parity |\n|---:|---|---:|---:|---:|---:|---:|---:|---|\n")
+              cfg={line.split()[0]:line.split()[1:] for line in open("artifacts/configs.tsv")}
+              for rank,x in enumerate(rows,1):
+                  ident,r,l,q,p,_,_=x; w,t=cfg[ident]
+                  f.write(f"| {rank} | {ident} | {w} | {t} | {r:.5f} | {l:.5f} | {q:.5f}x | {(q-1)*100:.2f}% | {'PASS' if p else 'FAIL'} |\n")
+              f.write(f"\n- PRE base ratio: {pre[2]:.5f}x; POST base ratio: {post[2]:.5f}x.\n")
+              f.write("- Scope: full-model single-token forward, not autoregressive decode/KV-cache generation.\n")
+              f.write("- No automatic promotion; require parity PASS and a confirmatory rerun.\n")
+          print(open("ranking.md").read())
+          for x in rows+[("PRE",*pre),("POST",*post)]:
+              if not x[4]: raise SystemExit(f"token parity failed: {x[0]}")
+          PY
+          cat ranking.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload raw evidence and ranking
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: w3t1536-10-hypotheses-evidence
+          path: |
+            ranking.md
+            runner-cpu.txt
+            artifacts/
+          if-no-files-found: warn
+          retention-days: 30
